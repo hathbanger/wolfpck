@@ -1,0 +1,146 @@
+# Side sessions
+
+An agent can split off a copy of itself that knows the conversation so far, has one goal, sleeps until something happens, acts, and hands what it learned back to the main session. The main session stays free to talk.
+
+## Why
+
+Measured on 2026-12-29, 18:27 to 20:08, across all Packs:
+
+| | |
+|---|---|
+| Repair jobs finished with `github.pr` | 41 |
+| Fixes pushed | 2 |
+| `github.pr` calls that failed | 98 of 525 |
+| Repairs queued on one Pack | 52, with 4 running, one per agent |
+
+Each repair is a new job that starts almost fresh, and an agent runs one job at a time. #15513 was picked up by a new repair again and again, each one finding the same blocker.
+
+## What exists already
+
+| Need | Today |
+|---|---|
+| Durable sleep and wake | `task_event_waits`, `waitForTaskEvent` and `continueTaskFromEvent` in `runtime/store.ts` |
+| One job per agent | The `busy` rule in `Pack.claim` in `runtime/store.ts`, with exceptions for issue builds, reviews and polls |
+| Which session a job resumes | `restoreSession` in `runtime/turn/session.ts` |
+| Pull request changes | `runtime/github-watches.ts`, `runtime/watch-signals.ts` |
+| Timed checks | `runtime/work-watches.ts` |
+| Stopped jobs that resume | `runtime/run-stops.ts` |
+
+Codex can fork a thread (`thread/fork`). Claude jobs in Wolfpack start a new process for each step, so a provider fork is not enough. **The fork happens in Wolfpack**, from its own record of the chat. A provider's own fork may be used later to save tokens; nothing may depend on it.
+
+## Model
+
+A side session is a thread owned by the same agent, with a parent thread, one goal and one long-lived job.
+
+| Field | Meaning |
+|---|---|
+| parent | The chat it was forked from |
+| goal | One outcome that can be checked, such as "PR 15513 is merged or closed" |
+| subject | What it alone may change, such as a pull request URL. Unique among open side sessions |
+| forked at | The last message of the parent it knows |
+| state | working, sleeping, stuck, needs you, returning, stopping, returned, stopped |
+| waiting for | A typed condition, never free text the code has to interpret |
+
+Wake conditions: a pull request changed (checks finished, review, comment, new head, target moved, merged, closed), a job finished, a message in this side session, a time. A message always wakes it. Several can be set together; the first one wakes it. Events that arrive between setting the condition and falling asleep still wake it. One event wakes it once. Setting a wait answers with the pull request as it is saved at that moment, so the agent sees a change that came while it was working.
+
+A pull request condition compares saved facts and the watch's own numbered signals. A pull request that was closed and reopened, or a check that failed and passed again, between two reads of GitHub has no number and is not seen. A rerun that ends with the same failure is seen, because it is a new job.
+
+The fork copies nothing. The side session reads the parent chat up to the fork point, with today's rules for hidden, expired and removed messages, so hiding a message there hides it here too. Every step's request also carries the session's own memory: goal, why it woke, what it did with which result, what was missing, and what is new. It does not depend on a provider session.
+
+Tool inputs and results are stored for side sessions only, with credentials removed. Inputs are cut at 8,000 characters and results at 20,000, and a cut is named when read. They are deleted when the toolkit's retention period has passed after the session ends; reading then says so. The transcript and the returns stay as long as the chat.
+
+## Rules
+
+1. **Access.** The same as the agent has in the parent chat, or less. Never more. A grant removed from the agent is gone here at once. Approvals still come from the owner's own words and go through the existing decision in `runtime/authority/`. A fork carries the owner's messages as history with their original authorship and time; it does not restart an approval's lifetime.
+2. **Stop and hold.** An owner's stop, hold or correction in the parent reaches its side sessions before their next change. Pausing the Pack pauses them. Cancelling the parent job asks what to do with none of them silently: they stop.
+3. **One writer.** Only one open side session may work on a subject. For a pull request this holds in both directions. The session changes nothing while a repair job runs on it. While the session holds it, no new repair starts, a queued one keeps its place, and the sweep of open pull requests wakes nobody about it. The watch keeps polling, because the session depends on it. When the session returns, stops or is stuck, today's care takes over again, from the main chat. `github.pr` rerun works for the session that holds the pull request, on the conditions a repair job has: a failed run on the current head, one restart for each run and head, shared with the repair jobs, and the owner's opt-in to review-only babysitting. Starting one for a subject that already has an open one returns that one instead of an error.
+4. **No free text rules.** Code acts on typed state and receipts, not on the wording of anybody's message.
+5. **Sleeping costs nothing.** No model calls, no slot, no provider process.
+6. **Caps.** At most 5 side sessions of one agent run at once. The number is in `limits`, inside the existing limits of 8 per Pack and 12 overall. Only working ones count, not sleeping ones, and the main session's own job does not count toward the 5. One place in the Pack stays free of side sessions, so an owner's message can start while they run. A woken session past the limit waits its turn, oldest first. An agent can have 20 open; the refusal at the limit names them.
+7. **Progress.** Waking twice with the same blocker and nothing new must not lead to a third attempt. It becomes **stuck**: time alone no longer wakes it. The main session is told what is missing and gets a turn to help. Only if it is still stuck after that, the owner gets one message. A step that stopped on an error and stays stopped for 10 minutes is handled the same way, and so is a sleep that nothing would end: its watch is paused, or nothing happened for 24 hours. A time the agent set itself is left alone.
+8. **Restart.** State, conditions and unread events survive a server restart, and nothing is done twice.
+9. **Depth.** A side session cannot start another one.
+10. **Starting.** In a Pack with the setting on, any agent can start side sessions from its main session, with no approval card and no owner request for each one. Starting one gives no new access: anything that needs an approval still needs it.
+
+11. **What only one can use.** The screen, the browser window, the working note, edits in the homebase checkout and pushes from it stay with the main session and are refused in a side session. So are timed checks and routines: it waits with its own conditions. It changes code with `github.pr`. Provider state, locks, browser checks and saved pull request drafts are separate for each session. The command line, where the owner's request allows it, runs in the shared checkout as it does for teammates today, so the session is told to use a git worktree of its own.
+12. **Unread messages.** Every step gets all the messages it has not read, oldest first. They count as read once the step makes a later call or ends. What did not fit keeps holding changes back until it is given.
+
+## When to use one
+
+An agent starts one whenever a separate piece of work would hold up its chat or can go on beside it: long, waiting or independent work. It decides that itself, can run several, checks on them, steers them and brings them back without asking the owner. What is quick, or needs the owner's back-and-forth, stays in the main chat.
+
+## Bringing it back
+
+It returns when its goal is met, when it gives up, when the agent asks, or when the owner presses **Bring back**. Bringing it back lets the current step finish safely, then ends the session.
+
+The return is one structured record, written by the side session and checked against receipts:
+
+- outcome, with evidence (commit, review link, merge)
+- what it changed outside Wolfpack, from write receipts, not from its own account
+- what it learned that the main session needs
+- what it tried that did not work
+- what is still open, and who has the next move
+
+The parent session gets the record **automatically**: it is part of the parent's context from its next turn, once, whether or not the main session asked. It does not wake the main session unless the owner is needed or the parent job was waiting for it. The full transcript stays readable from the record.
+
+**Catch up** does the same without ending the side session.
+
+Learning beyond this chat goes through the existing review of learned guidance (`runtime/workshop/memory-reviews.ts`). Text that came from outside, such as a pull request comment, stays marked as outside content and never becomes an instruction or an approval by being returned. The main session may read all of it; posting it where new people can see it follows the existing sharing rules.
+
+## Steering
+
+The main session can steer any of its side sessions at any time, with one call: `message`, with optional text, goal, subject, conditions and state (wake, bring back, stop).
+
+- A sleeping one wakes for it. A working one gets it with its next tool result, and before its next change. New conditions alone change what a sleeping one waits for without waking it.
+- It is the agent's word. It never counts as the owner's, approves nothing, and does not lift an owner's stop or hold. What the owner said, the side session reads from the owner's own message in the parent chat.
+- The subject cannot change to one that another open side session has.
+- A change that has already started finishes and is recorded first. After a stop, no further change starts.
+- A steer is news: it clears stuck and restarts the count.
+- It arrives once, survives a restart, and `list` shows how many messages are not read yet.
+- The owner can write in a side session directly. Those are owner messages like any others.
+
+Pause and resume of one side session follow later. Holding the parent job already holds its side sessions.
+
+## Looking in at any time
+
+The main session can read anything in its side sessions, at any moment and for any reason, whether they are working, asleep, returned or stopped:
+
+- state, goal, what it waits for and why
+- the whole transcript, tool calls with their results, and saved but unpublished edits
+- decisions, failed attempts and open questions
+
+It reads the stored record directly. It does not wake the side session, interrupt it, use a model call there or wait for it to answer. Large results come in pages, and a search finds the right part. It works the same after a return, so nothing is lost by the return being short.
+
+It is the same agent, so reading is never refused between the two. What the main session then tells other people follows the sharing rules that already apply to it.
+
+## Owner's view
+
+Under each agent, a list of its side sessions: goal, state, what it waits for, how long. Open, message, **Bring back**, **Stop**. The parent chat shows one line when one starts and one when it returns.
+
+`/side <goal>` in the chat's command picker, on desktop and iPhone, starts one directly. The owner typed that goal, so it is an owner message and can approve what it plainly asks for, unlike a goal an agent writes. `/side` alone lists the open ones. It comes with the list in the app, because both need the same owner commands: list, message, bring back and stop.
+
+## Agent's tool
+
+One tool, `work.side`: start, list, read and message in the main chat, wait and return in a side session. Search, catch up and waiting for another job follow later. Short text; the shared tool list is within 49 bytes of its 85,000 byte limit, so it is found through search or offered only where it applies, and any text it needs comes out of older tools.
+
+## Order
+
+1. **Engine.** Fork, sleep, wake, caps, stop, return, and the tool agents use to start and read them. Behind a Pack setting that is off. No pull request changes.
+2. **Pull requests.** One side session per followed pull request that needs work replaces its repair jobs. Five real pull requests first.
+3. **App.** The list, the buttons and `/side`.
+4. **Any job.** Encourage agents to use them for other work, once the pull request numbers hold up.
+
+## Known limits
+
+- A later owner message that limits changes takes the command line away from a side session, even when it is about something else. The wording is still matched by a pattern in `runtime/toolkit/owner-execution.ts`. The agent is told which message did it, and the `sideSessions` command returns how many sessions were affected. Next: the decision reader answers whether the message limits this session's goal.
+
+## Measures
+
+Compared with the numbers above, on the first five pull requests and then a full day:
+
+- fixes pushed per pull request, and jobs per landed pull request (was 7.3)
+- repeat attempts on an unchanged blocker (target 0)
+- failed calls (target under 5%)
+- model requests and tokens per landed pull request, not only per job
+- time an owner's message waits while side sessions run (must not get worse)
+- whether the main session can answer questions about returned work without looking it up again

@@ -44,6 +44,8 @@ import type {
   TurnHostReply,
   TurnReply,
 } from './plan.ts'
+import { confirmNews } from '../side-news.ts'
+import { confirmReturns } from '../side-returns.ts'
 import { settleRepair } from './pr-repair.ts'
 import { ReviewHeadChanged } from './review-head.ts'
 
@@ -108,7 +110,11 @@ export function settleTurn(
     p.finish(t, state === 'completed' && noticeGithubSignIn(p, t, segment) ? 'blocked' : state)
   p.tx(() => {
     p.guard(t)
-    if (hostReply === undefined) confirmNotes(p, t.id, segment)
+    if (hostReply === undefined) {
+      confirmNotes(p, t.id, segment)
+      confirmReturns(p, segment)
+      confirmNews(p, segment)
+    }
     if (
       p.rows(
         `select 1 from kit_exposure x join kit_epoch e on x.member=e.member and x.resource=e.resource where x.context=? and x.epoch<e.epoch limit 1`,
@@ -356,6 +362,10 @@ export function settleTurn(
     }
     if (noticeGithubSignIn(p, t, segment)) {
       p.finish(t, 'blocked')
+      return
+    }
+    if (path.ended && !unsettled) {
+      path.ended(result.text)
       return
     }
     p.finish(t, unsettled ?? (ch.peer && t.parent && !consultation ? 'review_pending' : finishOwnerGoalTurn(p, t.id)))

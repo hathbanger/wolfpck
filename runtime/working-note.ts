@@ -125,7 +125,8 @@ export function agentWorking(
   if (!content.parse(text).trim()) throw Error('A working note needs text.')
   const s = p.one(
     `select s.manifest,t.owner,a.name from segments s join tasks t on t.id=s.task join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
-    where s.id=? and t.id=? and t.owner=? and t.parent is null and h.peer is null and h.owner=t.owner and not exists(select 1 from groups g where g.id=h.id)`,
+    where s.id=? and t.id=? and t.owner=? and t.parent is null and h.peer is null and h.owner=t.owner and not exists(select 1 from groups g where g.id=h.id)
+      and not exists(select 1 from side_sessions side where side.thread=h.id)`,
     segment,
     task.id,
     task.owner,

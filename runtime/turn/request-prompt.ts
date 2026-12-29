@@ -1,3 +1,4 @@
+import { sideContext } from '../side-prompt.ts'
 import { notePrompt } from '../watering-notes.ts'
 import type { Pack } from '../store.ts'
 import { openQuestionsPrompt } from '../open-questions.ts'
@@ -213,7 +214,8 @@ export function writeRequest(
         t.input
       : '') +
     checksPrompt(teammateChecks) +
-    notePrompt(p, t.id, principal.run)
+    notePrompt(p, t.id, principal.run) +
+    sideContext(p, t, principal.run)
   const composeInstructions =
     'Write just the shareable message the owner asked you to choose. Invent one original, memorable line. Keep private records and credentials out of the message. The host delivers the exact text and confirms storage separately. No greeting, label, explanation or quotation marks.'
   const historyCandidates =

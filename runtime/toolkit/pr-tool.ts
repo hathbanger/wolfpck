@@ -1,3 +1,4 @@
+import { sideRepair } from '../side-repair.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { failedCheck } from '../apps/pr-observation.ts'
@@ -243,7 +244,9 @@ function savedNote(p: Pack, c: Principal, seen: Seen) {
 const whileChecksRun = (c: Principal) =>
   c.care
     ? 'Wolfpack is following this pull request and starts you again when its checks finish, so report now instead of waiting here.'
-    : 'Checks take minutes, so do not wait here. github.watch start follows them and brings the result back; care=true also repairs what fails.'
+    : c.side === 'side'
+      ? 'Checks take minutes, so do not wait here. Follow it with github.watch start and care=false, then use work.side wait on its checks.'
+      : 'Checks take minutes, so do not wait here. github.watch start follows them and brings the result back; care=true also repairs what fails.'
 
 class Stopped extends Error {
   readonly receipt: Receipt
@@ -621,7 +624,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         posted?.comment ?? thread?.url ?? '',
       )
     }
-    if (!c.care)
+    if (!c.care && !sideRepair(p, c, url))
       throw new KitError(
         'failed',
         'Only a job that looks after this pull request can restart its checks. A push starts new ones.',

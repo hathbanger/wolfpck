@@ -1,3 +1,5 @@
+import { commandLineLosses, setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
+import { ownerToSide } from '../side-work.ts'
 import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
 import { answerable } from '../answerable.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
@@ -187,6 +189,9 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         p.run("insert into owner_inputs(key,value) values('sidebar-agent-order',?) on conflict(key) do update set value=excluded.value",JSON.stringify(order))
         return true
       }
+      case 'sideSessions':
+        setSideSessions(p, z.boolean().parse(a.on))
+        return { on: sideSessionsOn(p), ...commandLineLosses(p) }
       case 'agentColor':
         p.one('select id from active_agents where id=?', uid(a.id))
         return p.run(
@@ -236,6 +241,8 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         if (p.id===commandCenterPack && chiefChat(p)?.thread===home)
           throw Error('Send the request from Chief’s chat in Command Center.')
         const thread = slack ? slackConversation(p, rt.slackWorkspace.parse(a.team), home) : home
+        const side = slack ? undefined : sideOfThread(p, thread)
+        if (side) return ownerToSide(p, side, uid(a.key), rt.str(a.text), a.peopleOwner === true)
         if (!slack) p.one('select id from app_threads where id=?', thread)
         const key = uid(a.key)
         const text=rt.str(a.text)

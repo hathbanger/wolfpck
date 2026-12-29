@@ -2,6 +2,7 @@ import { executionTool } from './contracts.ts'
 import { connectedTool } from '../extensions/connected.ts'
 import { prInterfaceAllowed } from './host.ts'
 import { jobBudgetSignal } from '../resource-budget.ts'
+import { newSideMessages } from '../side-news.ts'
 import { takeNotes } from '../watering-notes.ts'
 import { asksWithoutStopping } from '../open-questions.ts'
 import { newLeadWording, newOwnerAnswers } from './host.ts'
@@ -191,8 +192,9 @@ function withHostFields<T extends object>(p:Pack,c:Principal,provider:'managed' 
   const operatorNote = suspended ? undefined : takeNotes(p,c)
   const ownerAnswers = suspended ? undefined : newOwnerAnswers(p,c)
   const leadUpdates = suspended ? undefined : newLeadWording(p,c)
-  const note = (operatorNote || ownerAnswers || leadUpdates) &&
-    {...(operatorNote && {operatorNote}), ...(ownerAnswers && {ownerAnswers}), ...(leadUpdates && {leadUpdates})}
+  const sideNews = suspended ? undefined : newSideMessages(p,c)
+  const note = (operatorNote || ownerAnswers || leadUpdates || sideNews) &&
+    {...(operatorNote && {operatorNote}), ...(ownerAnswers && {ownerAnswers}), ...(leadUpdates && {leadUpdates}), ...(sideNews && {sideNews})}
   // First so long output cannot bury it, and again last so the result cannot replace it.
   return {...note, ...result, ...note, ...(jobBudget && {jobBudget})}
 }

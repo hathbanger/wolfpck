@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { Pack } from '../runtime/store.ts'
+import { setSideSessions, startSide, stopSide } from '../runtime/side-sessions.ts'
 import { retryReviewRun } from '../runtime/apps/watch-review-retry.ts'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { inboxUpdates, pendingNotificationItems } from '../runtime/pack-inbox.ts'
@@ -153,6 +154,20 @@ for (const fromPublication of [false,true]) for (const uncertain of [false,true]
   // Simulate a delayed provider read: the durable receipt still prevents a second submission.
   runAttempt=1;runStatus='completed'
   await assert.rejects(retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi),/already recorded/)
+  assert.equal(retryWrites,1)
+  setSideSessions(p,true)
+  const {side}=startSide(p,p.one('select * from tasks where id=?',job.id) as never,{goal:'Merge it',subject:url})
+  const sideJob=p.one('select * from tasks where root=?',side.root), sideRun=randomUUID()
+  p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',sideRun,sideJob.thread,sideJob.id,'{}','{}')
+  const inSide=agentPrincipal(p,sideJob,sideRun)
+  const fromSide=(more={})=>retryReviewRun(p,inSide,{...request,...more},signal,()=>{},retryApi)
+  await assert.rejects(fromSide(),/assigned managed PR/,'not while it is not running')
+  p.run("update tasks set state='running' where id=?",sideJob.id)
+  await assert.rejects(fromSide({revision:'e'.repeat(40)}),/active review-only Babysitter/)
+  await assert.rejects(fromSide(),/already recorded/,'it shares the one restart with the repair job')
+  p.run('update side_sessions set subject=null where id=?',side.id)
+  await assert.rejects(fromSide(),/assigned managed PR/,'only the pull request it holds')
+  p.tx(()=>stopSide(p,side,'Done.'))
   assert.equal(retryWrites,1)
 
   // The receiving repair task is confirmed; fixture GitHub then reports its new head.

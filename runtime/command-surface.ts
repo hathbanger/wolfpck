@@ -281,6 +281,7 @@ export const commands = {
   setPullRequestWatchMerge: { surface: 'runtime', role: 'operator' },
   setPullRequestWatchPaused: { surface: 'runtime', role: 'member' },
   shareMemory: { surface: 'runtime', role: 'member' },
+  sideSessions: { surface: 'runtime', role: 'admin' },
   skillBrowse: { surface: 'runtime', role: 'admin', read: true },
   skillInspect: { surface: 'runtime', role: 'admin', read: true },
   skillInstall: { surface: 'runtime', role: 'admin' },

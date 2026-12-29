@@ -16,6 +16,7 @@ import {
 import { withoutHowlBackground } from '../howl-background.ts'
 import { workingHead } from '../working-note.ts'
 import { taskOperatorLane } from '../operator-lane.ts'
+import { sideGuidance } from '../side-prompt.ts'
 import { readJobPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnJob, TurnWorkspace, TurnConversation } from './plan.ts'
 
@@ -136,7 +137,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
 
   return {
     path,
-    jobGuidance: path.guidance?.() ?? '',
+    jobGuidance: path.guidance?.() ?? sideGuidance(p, t.thread),
     editing,
     telegramContext,
     telegramRepository,

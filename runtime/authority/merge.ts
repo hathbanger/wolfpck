@@ -83,8 +83,9 @@ export const mergeCards = (p: Pack, root: string, target: PullTarget) =>
     `select c.*,json_extract(c.scope,'$.merge.head') head,json_extract(c.scope,'$.merge.base') base,
       e.id event,e.at answered from cards c join tasks t on t.id=c.task
       left join events e on e.task=c.task and e.author='owner' and json_extract(e.body,'$.request')=c.id
-        and not exists(select 1 from hidden_messages where event=e.id) where t.root=? and c.kind='input'
-      and json_extract(c.scope,'$.merge.repo')=? and json_extract(c.scope,'$.merge.number')=? order by c.rowid desc`,
+        and not exists(select 1 from hidden_messages where event=e.id) where (t.root=?1 or t.root in
+          (select s.root from side_sessions s join tasks o on o.id=s.origin where o.root=?1)) and c.kind='input'
+      and json_extract(c.scope,'$.merge.repo')=?2 and json_extract(c.scope,'$.merge.number')=?3 order by c.rowid desc`,
     root,
     target.repo,
     target.number,

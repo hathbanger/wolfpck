@@ -4,6 +4,7 @@ import { recordRefusal, type Refusal } from '../authority/refusals.ts'
 import { captureGoalReceipt, goalReceiptTool } from '../owner-goal-assessment.ts'
 import { fullAccessRun } from '../full-access.ts'
 import { observeCall } from '../outside-content.ts'
+import { recordSideCall } from '../side-calls.ts'
 import { connectedTool } from '../extensions/connected.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import { recordConversationDelivery } from '../conversation-work.ts'
@@ -820,6 +821,7 @@ export function settleInvocation(inv: InvokeState) {
     recordAgentOperation(p, c, t, input, key, result.outcome, inv.handoffReason)
   })
   // After the commit, because a storage error can roll back the whole transaction even when it is caught.
+  recordSideCall(p, c, { id: key, tool: t, input, result, at: finished })
   if (c.actor === 'agent')
     observeCall(p, c.run, {
       id: key,

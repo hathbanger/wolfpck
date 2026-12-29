@@ -10,6 +10,7 @@ import { modelReviewPath } from './model-review.ts'
 import { planWorkPath } from './plan-work.ts'
 import { prRepairPath } from './pr-repair.ts'
 import { publicIssuePath } from './public-issue.ts'
+import { sideSessionPath } from './side-session.ts'
 import { swarmRolePath } from './swarm-role.ts'
 import { toollessReplyPath } from './toolless-reply.ts'
 import { workshopReviewPath } from './workshop-review.ts'
@@ -133,6 +134,8 @@ export type JobPath = {
   ) => ReturnType<typeof finishSwarmWorker> | ReturnType<typeof finishIncompleteSwarmWorker>
   // Records a finished turn itself. False leaves it to the ordinary reply.
   settle?: (text: string, finish: (state: 'completed' | 'blocked') => void) => boolean
+  // Decides what the job does after its reply is posted, instead of completing.
+  ended?: (text: string) => void
   // Records a stopped turn itself. False leaves it to the ordinary error.
   stopped?: (how: { budgetLimit: boolean; aborted: boolean }) => boolean
   // Reports how it ended somewhere other than the chat.
@@ -192,6 +195,7 @@ export function readJobPath(p: Pack, t: Record<string, any>): JobPath {
     ...isolatedWorkPath(p, t),
     ...modelReviewPath(p, t),
     ...publicIssuePath(p, t),
+    ...sideSessionPath(p, t),
   }
 }
 

@@ -1,6 +1,7 @@
 import { routineOwnerOrigin } from '../chat-routines.ts'
 import { chiefAssignmentOrigin } from '../command-center.ts'
 import { chainBriefs } from '../lead-brief.ts'
+import { ownerSinceFork, sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
 import { withoutHowlBackground } from '../howl-background.ts'
 import type { Row } from './contracts.ts'
@@ -40,6 +41,20 @@ export function privateOwnerRequest(p: Pack, task: string) {
 // Reconstruct the chain from the receiving Pack on each use. A handoff can narrow
 // the request. It cannot turn a teammate's question into an owner instruction.
 export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExecution | undefined {
+  const side = sideOfJob(p, p.one('select * from tasks where id=?', task.id))
+  if (side) {
+    const origin = ownerExecution(p, p.one('select * from tasks where id=?', side.origin), scheduled)
+    // The words that started it stay a limit when the goal is changed later.
+    const { input } = p.one('select input from tasks where root=? order by rowid limit 1', side.root)
+    return (
+      origin && {
+        ...origin,
+        delegated: true,
+        instructions: [...origin.instructions, String(input)],
+        answers: [...origin.answers, ...ownerSinceFork(p, side)],
+      }
+    )
+  }
   const chain = task.parent ? handoffChain(p, task.id) : { lead: String(task.id), links: [] }
   if (!chain) return
   const lead = chain.lead
@@ -96,13 +111,15 @@ const restraint =
 const stateCondition =
   /\b(?:if|when|because|since)\s+(?:(?!(?:not|never|no|without|don['’]?t|avoid)\b)[\w’'-]+\s+){1,6}?(?:is|are|was|were)\s+not\s+(?:yet\s+)?(?:installed|deployed|fixed|repaired)\b/giu
 
+export const restrainsText = (text: string) => restraint.test(text.replace(stateCondition, ''))
+
 // Only the owner's words are read this way. A teammate sets a limit with lookOnly, and the worker reads their wording.
 export function restrainsChanges(execution: OwnerExecution) {
   return [
     withoutHowlBackground(execution.instructions[0]!),
     ...execution.updates.map((update) => update.text),
     ...execution.answers,
-  ].some((text) => restraint.test(text.replace(stateCondition, '')))
+  ].some(restrainsText)
 }
 
 // A delegate's run ends when the request behind it changes. An answer to a question the work asked continues that

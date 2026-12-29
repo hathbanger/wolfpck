@@ -2,6 +2,7 @@ import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engi
 import { repairAdvice, trialVersion } from './repair-learning.ts'
 import { heldRepairNeed, repairRestart, restartReason, sortingBrief } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
+import { mainChatOf, sideHolding } from '../side-holds.ts'
 import { managedPRScope, recordManagedPRWait } from './managed-pr-wait.ts'
 import { missingActionsCheck, pendingCheck, pendingSentinelApproval, requiredEntries, requirementMet } from './required-checks.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -139,7 +140,8 @@ function conflictRepairBuilder(p: Pack, w: Row, s: Row) {
     order by chat.id limit 1`,w.id,s.baseBranch,w.member,w.resources ?? '[]')[0]
 }
 
-export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolvedFeedback?: ReadonlySet<string>) {
+export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, resolvedFeedback?: ReadonlySet<string>) {
+  const w: Row = {...watch, thread: mainChatOf(p, watch.thread)}
   const bots = issueReviewsRequired(p,w.repository) ? repositoryReviewBots(p,w.repository) : []
   const care = careRecord(p,w.id)
   if (!care) return
@@ -201,6 +203,7 @@ export function observeCare(p: Pack, w: Row, s: Row, feedback?: string, resolved
   if (care.disposition === 'needs_decision' && care.task &&
       (finishBehaviorDecision(p,p.one('select * from tasks where id=?',care.task)) ||
         p.rows("select 1 from watch_care where watch=? and disposition='waiting'",w.id).length)) return
+  if (sideHolding(p, w.url)) return
   const open: WatchThread[] = s.openThreads ?? []
   const handoffs = open.filter(t => t.disposition === 'access')
   const actionable = open.filter(t => t.disposition !== 'access')

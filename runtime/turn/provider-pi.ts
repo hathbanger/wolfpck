@@ -75,7 +75,7 @@ export async function runPiModel(turn: Turn, plan: TurnReady) {
         )
           return false
         if (!path.chatTools || editing || followup || composing || composeWorking || readNotebookOnly) return false
-        if (tool.name === 'save_working_note' && !personalWork) return false
+        if (tool.name === 'save_working_note' && (!personalWork || principal.side === 'side')) return false
         if (tool.name === 'team_delegate' && !delegation) return false
         if (t.parent || noTools) return tool.name === 'knowledge_search' && !noTools && p.noteNames().length > 0
         if (p.rows("select id from cards where task=? and state='submitted'", t.id).length)

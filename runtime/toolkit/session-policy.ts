@@ -21,6 +21,7 @@ export type Principal = {
   awakeDeadline?: number
   toolQuery?: string
   resident?: boolean
+  side?: 'main' | 'side'
   buildLead?: string
   buildConversation?: boolean
   issueBuild?: { task: string; url: string; repository: string; base?: string | null }
@@ -269,7 +270,30 @@ const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 
 export const mayEditWorkspace = (c: Principal) => sessionAllows(c, 'workspace.edit')
 
+// One session at a time can use the screen, the browser window and the shared checkout. A side session waits with
+// work.side, and its main session decides what repeats.
+const mainSessionOnly = new Set<ToolId>([
+  'desktop.app',
+  'computer.chrome',
+  'computer.window',
+  'workspace.edit',
+  'workspace.push',
+  'work.watch',
+  'routine.chat',
+])
+
 export function sessionAllows(c: Principal, t: ToolId): boolean {
+  if (t === 'work.side')
+    return (
+      c.actor === 'agent' &&
+      !!c.side &&
+      c.privateAccess &&
+      !c.care &&
+      !c.monitorAssist &&
+      !c.council &&
+      !c.externalConversation
+    )
+  if (c.side === 'side' && mainSessionOnly.has(t)) return false
   if (
     c.planWork &&
     ![

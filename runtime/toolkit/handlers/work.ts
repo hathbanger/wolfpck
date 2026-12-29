@@ -3,6 +3,7 @@ import { swarmBoard } from '../../swarm-board.ts'
 import { jobCoordination } from '../../job-coordination.ts'
 import { workWatch } from '../../work-watches.ts'
 import { recordWorkProof } from '../../work-proof.ts'
+import { sideTool } from '../side-tool.ts'
 import { workBrief } from '../../work-brief.ts'
 import { assignmentBrief } from '../../first-assignment.ts'
 import { contextPage } from '../../managed-context.ts'
@@ -94,6 +95,7 @@ async function workBriefTool(inv: InvokeState) {
 }
 
 export const workHandlers = {
+  'work.side': sideTool,
   'work.watch': workWatchTool,
   'work.artifact_publish': artifactTool,
   'work.swarm_read': swarmTool,

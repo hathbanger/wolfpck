@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { manageWatches } from '../github-watches.ts'
 import { landAuthority } from '../authority/merge.ts'
+import { sideHolding } from '../side-holds.ts'
 import type { Pack } from '../store.ts'
 import type { Principal, Row } from '../toolkit/contracts.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
@@ -77,6 +78,7 @@ export async function finishPublished(
   sources: Iterable<string> = [],
   lookup = projectLookup,
   now = Date.now(),
+  care = true,
 ) {
   const link = githubItemLink(url)
   if (link?.kind !== 'PR' || !finishPolicy(p, link.repo) || backlogOwns(p, task.id)) return
@@ -91,7 +93,7 @@ export async function finishPublished(
   await manageWatches(
     p,
     c,
-    { action: 'start', target: link.url, care: true },
+    { action: 'start', target: link.url, care },
     async (number) => {
       const found = await lookup(
         p,
@@ -149,7 +151,8 @@ export async function finishOpened(
     c.member,
   )[0]
   if (!task) return
-  return finishPublished(p, c.member, task, url, signal, resources, lookup)
+  // A side session looks after its own pull request.
+  return finishPublished(p, c.member, task, url, signal, resources, lookup, Date.now(), c.side !== 'side')
 }
 
 // An agent says its pull request is done. Whether it may land still comes from the owner's request, not from the agent.
@@ -237,6 +240,7 @@ export async function sweepOpenPulls(
       pr.head.repo?.full_name?.toLowerCase() !== policy.repository.toLowerCase()
     )
       continue
+    if (sideHolding(p, String(pr.html_url))) continue
     const task = p.rows(
       `select t.* from consultation_pr_targets x join tasks t on t.id=x.task where x.url=? and x.opened=1 order by x.rowid limit 1`,
       String(pr.html_url).toLowerCase(),

@@ -1,0 +1,50 @@
+import { z } from 'zod'
+
+export const pullChanges = ['checks', 'review', 'comment', 'head', 'target', 'merged', 'closed'] as const
+export type PullChange = (typeof pullChanges)[number]
+
+const line = z.string().trim().min(1).max(1000)
+
+export const sideInput = {
+  action: z.enum(['start', 'list', 'read', 'message', 'wait', 'return']),
+  id: z.uuid().optional().describe('The side session'),
+  goal: line.optional().describe('One goal whose result can be checked'),
+  subject: z
+    .string()
+    .trim()
+    .min(1)
+    .max(350)
+    .optional()
+    .describe('What it alone may work on, such as a pull request URL'),
+  brief: z.string().trim().min(1).max(4000).optional().describe('What it should know beyond this chat'),
+  text: z.string().trim().min(1).max(4000).optional(),
+  state: z.enum(['wake', 'bring_back', 'stop']).optional(),
+  offset: z.number().int().min(0).optional(),
+  conditions: z
+    .array(
+      z.discriminatedUnion('on', [
+        z.strictObject({
+          on: z.literal('pull_request'),
+          watch: z.uuid().describe('watchId from github.watch start'),
+          changes: z.array(z.enum(pullChanges)).min(1).max(pullChanges.length),
+        }),
+        z.strictObject({ on: z.literal('time'), minutes: z.number().int().min(1).max(43_200) }),
+      ]),
+    )
+    .max(7)
+    .optional()
+    .describe('Any one of them wakes it. A message always does.'),
+  missing: line.optional().describe('What is still needed before the goal is met'),
+  report: z
+    .strictObject({
+      outcome: z.string().trim().min(1).max(4000),
+      evidence: z.array(z.string().max(80)).max(20).optional().describe('ids of your own results that prove it'),
+      learned: z.array(line).max(20).optional(),
+      failed: z.array(line).max(20).optional(),
+      open: z
+        .array(z.strictObject({ what: line, next: z.enum(['main', 'owner', 'someone else']) }))
+        .max(20)
+        .optional(),
+    })
+    .optional(),
+}

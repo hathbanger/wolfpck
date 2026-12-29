@@ -27,6 +27,7 @@ import { runPi } from './pi.ts'
 import type { PackEnvelope as Envelope } from './pack-envelope.ts'
 import type { PeerConnection } from './extensions/api.ts'
 import { currentPeerTransport } from './peer-transport.ts'
+import { tickSides } from './side-work.ts'
 import { councilTick } from './council.ts'
 import { roundTick } from './group-room.ts'
 import { buildContext } from './turn/context.ts'
@@ -193,6 +194,7 @@ export class Engine {
     const start = packs.findIndex(p => p.id === this.lastOrdinaryClaim) + 1
     for (const p of [...packs.slice(start), ...packs.slice(0, start)]) {
       p.tx(() => settleWaitingTeams(p))
+      tickSides(p)
       councilTick(p)
       roundTick(p)
       deliverCouncilRequests(p)
@@ -281,7 +283,8 @@ export class Engine {
       while (admit && this.active.size < limits.global + issueBuildLimit) {
         const issueBuilds = [...this.active.values()].filter(r=>r.t.issueBuild).length
         const activeTasks = [...this.active.values()].filter(r => r.p === p).map(r => r.t.id)
-        const t = this.routineQuota.claim(p, activeTasks, this.active.size-issueBuilds<limits.global, issueBuilds<issueBuildLimit)
+        const ordinary = this.active.size-issueBuilds
+        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1)
         if (!t) break
         if (!t.issueBuild) this.lastOrdinaryClaim = p.id
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch

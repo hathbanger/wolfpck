@@ -1,6 +1,7 @@
 import { withoutHowlBackground } from '../howl-background.ts'
 import { chainBriefs, readingLimitedBy } from '../lead-brief.ts'
 import { requestedReadOnlyScope } from '../read-only.ts'
+import { sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import type { Row } from '../toolkit/contracts.ts'
@@ -52,6 +53,18 @@ function handoffAbove(p: Pack, task: Row) {
     task.root,
   )[0]
   if (resumed) return { above: resumed }
+  // A side session works on the request of the job that started it. Its goal is the agent's own text.
+  const side = sideOfJob(p, task)
+  if (side)
+    return {
+      above: p.rows('select * from tasks where id=?', side.origin)[0],
+      step: {
+        id: String(side.id),
+        text: [side.goal, side.brief].filter(Boolean).join('\n\n'),
+        position: Number(side.forked_at),
+      },
+      side,
+    }
   if (!task.parent) return
   const link = p.rows(
     `select child.id,child.input,coalesce((select min(x.rowid) from events x where x.task=child.id),e.rowid) position from work_handoffs w join tasks child on child.id=w.child and child.input=w.question
@@ -100,6 +113,7 @@ export function ownerRequest(
   { about, handedOver = false }: { about?: number; handedOver?: boolean } = {},
 ): Asked | undefined {
   const steps: { id: string; text: string; position: number }[] = []
+  const sides: string[] = []
   const chain = [String(task.id)]
   // Callers may hold only part of the task.
   let current = p.one('select * from tasks where id=?', task.id)
@@ -108,6 +122,7 @@ export function ownerRequest(
     if (!link) break
     if (!link.above) return
     if (link.step) steps.push(link.step)
+    if (link.side) sides.push(String(link.side.thread))
     current = link.above
     chain.push(String(current.id))
   }
@@ -138,10 +153,16 @@ export function ownerRequest(
         from events e join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task
         where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text'
           and not exists(select 1 from hidden_messages where event=e.id)
+      union all select e.id,e.rowid,e.at,e.body,e.thread,null,null,null from events e
+        where ? and e.thread in (select value from json_each(?)) and e.author='owner' and e.kind='text'
+          and json_extract(e.body,'$.request') is null and ${typed}
+          and not exists(select 1 from hidden_messages where event=e.id)
       order by position`,
     current.id,
     opening ? 1 : 0,
     JSON.stringify(chain),
+    opening ? 1 : 0,
+    JSON.stringify(sides),
   )
 
   const own = new Set([...(opening ? [opening.id] : []), ...added.map((row) => row.id)])

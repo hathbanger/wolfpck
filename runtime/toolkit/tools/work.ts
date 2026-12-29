@@ -5,6 +5,7 @@ import {
   coordinationReadInput,
   coordinationReadOutput,
 } from '../coordination-contract.ts'
+import { sideInput } from '../side-tool-input.ts'
 import { workBriefInput } from '../../work-brief.ts'
 import { z } from 'zod'
 import { defineTool, tool, workWatchReportFields, str, num, maybe, object } from './fields.ts'
@@ -29,6 +30,16 @@ export const workTools = {
       },
     ),
     z.object({ watches: z.array(object).max(100), changed: z.boolean().optional() }),
+  ),
+  'work.side': defineTool(
+    tool(
+      'Team',
+      'Wolfpack',
+      'record',
+      'Side sessions: copies of you that work on one goal beside this chat. In your main chat: start (goal, optional subject such as a pull request URL, optional brief), list, read (id; next pages with offset), message (id) to steer one at any time: text, a new goal or subject, conditions to wait for instead, or state wake, bring_back or stop. In a side session: wait (conditions, missing) or return (report).',
+      sideInput,
+    ),
+    object,
   ),
   'work.artifact_publish': defineTool(
     tool(

@@ -1,0 +1,32 @@
+import type { Pack } from './store.ts'
+import type { Row } from './toolkit/contracts.ts'
+
+// A side session has only the rights of the job that started it. These find that job. A merge it set up is checked again
+// after it returned, so only stopping it ends the link.
+
+const originOf = `select s.*,o.root origin_root from side_sessions s join tasks o on o.id=s.origin where s.root=? and s.stage!='stopped'`
+
+/** The session a job, or a teammate working for it, belongs to. */
+export const sideOfRoot = (p: Pack, root: string) => p.rows(originOf, root)[0]
+
+/** Whose limits it keeps, also after it was stopped: a stopped one loses every right and no limit. */
+export const limitsRoot = (p: Pack, root: string): string =>
+  p.rows('select o.root from side_sessions s join tasks o on o.id=s.origin where s.root=?', root)[0]?.root ?? root
+
+/** The same, only for its own job and not for a teammate's. */
+export function sideOfJob(p: Pack, task: Row) {
+  const side = sideOfRoot(p, task.root)
+  return side && side.member === task.owner && side.thread === task.thread ? side : undefined
+}
+
+/** What the owner wrote in the main chat after the fork, and in the session itself. Hiding a message does not take back a limit. */
+export const ownerSinceFork = (p: Pack, side: Row): string[] =>
+  p
+    .rows(
+      `select json_extract(body,'$.text') text from events
+        where author='owner' and kind='text' and ((thread=? and rowid>?) or thread=?) order by rowid`,
+      side.parent,
+      side.forked_at,
+      side.thread,
+    )
+    .map(({ text }) => String(text ?? ''))

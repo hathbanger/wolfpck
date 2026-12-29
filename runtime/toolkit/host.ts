@@ -1,3 +1,6 @@
+import { sideRole } from '../side-sessions.ts'
+import { limitsRoot } from '../side-origin.ts'
+import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
 import { isPluginRead, routeEpoch } from '../workshop/permission-routes.ts'
@@ -386,11 +389,12 @@ export function agentPrincipal(
   const buildLead = buildLeadFor(p,c.owner,issueBuild)
   const batchReview=p.rows(`select r.head,w.url from issue_batch_reviews r join github_watches w on w.id=r.watch where r.task=?`,c.id)[0] as Principal['batchReview']
   const batchRepair=p.rows(`select r.head,w.url from issue_batch_repairs r join github_watches w on w.id=r.watch where r.task=?`,c.id)[0] as Principal['batchRepair']
+  // A side session of a routine is as limited as the routine.
   const schedule = p.rows(`
     select origin.objective,origin.read_only_scope,t.id leadTask,w.routine watch from chat_routine_ticks tick join tasks t on t.id=tick.task
     join chat_routines r on r.id=tick.routine join tasks request on request.id=r.request_task
     left join work_watches w on w.routine=r.id
-    join roots origin on origin.id=request.root where t.root=? limit 1`, c.root)[0]
+    join roots origin on origin.id=request.root where t.root=? limit 1`, limitsRoot(p,c.root))[0]
   const scheduledOrigin = c.parent && schedule && routineHandoffOrigin(p, schedule.leadTask)
   const ownerRoutineOccurrence = !!schedule && schedule.leadTask === c.id && !schedule.watch && !!p.rows(`
     select 1 from chat_routine_ticks tick join chat_routines r on r.id=tick.routine
@@ -556,6 +560,7 @@ export function agentPrincipal(
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&
       !!p.rows('select 1 from workshop_alpha where member=? and thread=?',c.owner,c.thread).length,
     actor: 'agent',
+    side: sideRole(p,c),
     packCapacityAlpha: !c.parent && !c.peer && !c.grouped && !schedule && leadership.alpha?.member===c.owner && ownerLed(),
     packSecond: !c.grouped && !schedule && !!leadership.second && leadership.second.member===c.owner &&
       (!c.parent && !c.peer && ownerLed() || !!p.rows('select 1 from goal_consultations g join tasks child on child.id=g.child join tasks lead on lead.id=child.parent where g.child=? and lead.owner=?',c.id,leadership.alpha?.member ?? null).length),
@@ -1515,7 +1520,7 @@ export async function invoke(
     parseToolInput(inv)
     refuseCommandWhileHeld(p,c.root,t)
     noteInspection(p,key,c.root,t,inv.a)
-    if (await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
+    if (holdForSide(inv) || await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
     await recordUse(inv)
   } catch (e) {
     explainFailure(inv, e)

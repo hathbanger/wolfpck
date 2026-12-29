@@ -245,6 +245,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case setPullRequestWatchMerge
     case setPullRequestWatchPaused
     case shareMemory
+    case sideSessions
     case skillBrowse
     case skillInspect
     case skillInstall

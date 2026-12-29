@@ -18,6 +18,7 @@ import { checkWatchMerge, readMergeEvidence } from '../runtime/apps/watch-merge.
 import { packPullRequestWatches, setPullRequestWatchMerge } from '../runtime/github-watches.ts'
 import { reportBuildReview } from '../runtime/issue-autonomy.ts'
 import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
+import { setSideSessions, startSide, stopSide } from '../runtime/side-sessions.ts'
 import type { Pack } from '../runtime/store.ts'
 import { agentPrincipal, ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { updateIssue } from '../runtime/toolkit/issue-update.ts'
@@ -412,6 +413,11 @@ test('the sweep picks up what was left behind, once, and leaves other people’s
   assert.deepEqual(woken(), [], 'recent activity is left alone')
   f.p.run("update tasks set state='completed' where state in ('queued','running')")
   open = [pr(42, 'wolfpack/' + 'c'.repeat(20), 5)]
+  setSideSessions(f.p, true)
+  const { side } = startSide(f.p, task as never, { goal: 'Merge it', subject: url(42) })
+  await sweep()
+  assert.deepEqual(woken(), [], 'a side session has it')
+  f.p.tx(() => stopSide(f.p, side, 'Not needed.'))
   await sweep()
   await sweep()
   assert.equal(woken().length, 1, 'one nudge for each commit')

@@ -1,3 +1,4 @@
+import { heldRepairs } from './side-holds.ts'
 import { bindingSchema } from './binding.ts'
 import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
@@ -100,6 +101,8 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { packEnvelope as envelope,type PackEnvelope as Envelope } from './pack-envelope.ts'
 import { observeSleep,sleepGapsAfter } from './awake-clock.ts'
+import { sideOfRoot } from './side-origin.ts'
+import { parentCancelled } from './side-sessions.ts'
 type Row = Record<string, any>
 export class JobBudgetError extends Error {
   constructor(reached?: string) {
@@ -118,6 +121,9 @@ export const limits = {
   reviews: 2,
   retries: 2,
   computeMs: 3600000,
+  // Running at once, and open at once, for one agent.
+  sideSessions: 5,
+  openSideSessions: 20,
 }
 export { bindingSchema }
 export const digest = (data: string | Buffer) =>
@@ -598,7 +604,8 @@ export class Pack {
     const previousError = this.rows("select body from events where task=? and kind='error' order by rowid desc limit 1", id)[0]
     const reason = previousError && JSON.parse(previousError.body)
     const modelStopped = reason?.budgetLimit || reason?.text === 'Root job budget exhausted'
-    const privateTask = !!this.rows(`select 1 from app_threads h where h.id=? and h.owner=? and h.peer is null
+    const privateTask = !!this.rows(`select 1 from active_threads h where h.id=? and h.owner=? and h.peer is null
+      and (h.id in (select id from app_threads) or h.id in (select thread from side_sessions))
       and not exists(select 1 from groups where id=h.id)
       and not exists(select 1 from issue_build_tasks where task=?)`,t.thread,t.owner,id).length && !t.parent
     if (privateTask) {
@@ -1683,6 +1690,7 @@ export class Pack {
     this.run('insert or ignore into task_pauses(task) values(?)', id)
     const running = this.rows(`with recursive branch(id) as (
       select ? union select t.id from tasks t join branch b on t.parent=b.id
+      union select t.id from side_sessions s join branch b on s.origin=b.id join tasks t on t.thread=s.thread
     ) select t.* from tasks t join branch b on b.id=t.id where t.state='running'`, id)
     for (const attempt of running) this.finish(attempt, 'queued')
     return running.map(attempt => attempt.id)
@@ -1715,15 +1723,16 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
     // Review requests, draft promotion and merge require an exclusive poll.
     // Read-only Builder consultations have isolated provider sessions and cannot write to GitHub.
     const sql = `with recursive paused_branch(id) as (
-      select task from task_pauses union select t.id from tasks t join paused_branch b on t.parent=b.id
+      select task from task_pauses union ${heldRepairs} union select t.id from tasks t join paused_branch b on t.parent=b.id
+      union select t.id from side_sessions s join paused_branch b on s.origin=b.id join tasks t on t.thread=s.thread
     ), active_ids(id) as (select value from json_each(?)), build_pool as materialized (
       select i.worker task,i.batch,parallel.slots,lane.lane,lane.scope from issue_batch_parallel parallel
       join issue_batch_items i on i.batch=parallel.batch join tasks lead on lead.id=parallel.batch
@@ -1755,7 +1764,7 @@ export class Pack {
       join tasks child on child.id=c.child and child.owner=lead.owner and child.parent=worker.id and child.root=worker.root
       where c.answer is null and c.unavailable is null
     ), busy as (
-      select b.id,b.owner,b.thread,build.task build,review.task review,x.task poll,
+      select b.id,b.owner,b.thread,case when x.task is null then (select member from side_sessions where thread=b.thread) end side,build.task build,review.task review,x.task poll,
         consult.url consultation_issue,
         coalesce(repair.repository,review.repository,poll.repository) repository,
         coalesce(repair.number,review.number,poll.number) number
@@ -1778,7 +1787,7 @@ export class Pack {
       as observation_during_repair,
       poll.id is not null and exists(select 1 from busy b where (b.owner=t.owner or
         (b.thread=t.thread and t.thread not in (select id from councils)))
-        and b.repository is null and b.poll is null and b.build is null
+        and b.repository is null and b.poll is null and b.build is null and b.side is null
         and b.consultation_issue is null) as observation_during_work
       from tasks t join roots r on r.id=t.root cross join capacity cap
     left join github_watch_checks x on x.task=t.id left join github_watches poll on poll.id=x.watch
@@ -1786,6 +1795,7 @@ export class Pack {
     left join build_pool pool on pool.task=t.id
     left join reviews review on review.task=t.id
     left join build_consultations consult on consult.task=t.id
+    left join side_sessions side on side.thread=t.thread and x.task is null
     where t.state='queued' and t.thread in (select id from active_threads) and r.cancelled=0
       and t.id not in (select id from paused_branch) and t.id not in (select id from active_ids)
       and (review.task is not null or not exists(select 1 from issue_batch_reviews original where original.task=t.id))
@@ -1800,10 +1810,14 @@ export class Pack {
       and not exists(select 1 from switches s where s.thread=t.thread)
       and not exists(select 1 from busy b where (b.owner=t.owner or
         (b.thread=t.thread and t.thread not in (select id from councils))) and
-        build.task is null and b.build is null and
+        build.task is null and b.build is null and side.id is null and b.side is null and
         consult.task is null and b.consultation_issue is null and
         (poll.id is null or b.poll is not null)
         and (review.task is null or (b.review is null and b.poll is null and b.repository is null)))
+      -- Side sessions run beside the agent's own work, and leave one place for it.
+      and (side.id is null or (side.closed is null and ? and cap.ordinary<${limits.pack - 1}
+        and not exists(select 1 from busy b where b.thread=t.thread)
+        and (select count(*) from busy b where b.side=side.member)<${limits.sideSessions}))
       and not exists(select 1 from busy b where b.owner=t.owner and b.consultation_issue=consult.url collate nocase)
       and not exists(select 1 from busy b where
         (review.repository=b.repository collate nocase and review.number=b.number) or
@@ -1812,7 +1826,12 @@ export class Pack {
       and (review.task is null or (select count(*) from busy b where b.owner=t.owner and b.review is not null)<3)
       and not exists(select 1 from issue_build_chat question join tasks build on build.id=question.build
         where question.task=t.id and build.state in ('queued','running'))
-    order by case when t.epoch=0 and exists(select 1 from watch_care_jobs care where care.task=t.id)
+    order by case when side.id is not null and exists(select 1 from tasks pending join roots root on root.id=pending.root
+        join events e on e.task=pending.id and e.thread=pending.thread and e.kind='text' and e.author='owner'
+        where pending.state='queued' and pending.parent is null and root.cancelled=0
+        and json_extract(e.body,'$.ownerHandoff') is null)
+      then 2
+      when t.epoch=0 and exists(select 1 from watch_care_jobs care where care.task=t.id)
       and not exists(select 1 from app_requests request where request.task=t.id)
       and (exists(select 1 from tasks pending join roots root on root.id=pending.root
         join active_threads h on h.id=pending.thread and h.owner=pending.owner and h.peer is null
@@ -1838,8 +1857,8 @@ export class Pack {
           and h.id not in (select id from groups)
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
-      then 1 else 0 end,t.rowid limit ?`
-    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack,admit ? -1 : 1]
+      then 1 else 0 end,coalesce(side.ready,t.rowid),side.woken,t.rowid limit ?`
+    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack,Number(sides),admit ? -1 : 1]
     const t = admit ? timedSql(this.db,sql,args,() => {
       for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
     }) : this.rows(sql,...args)[0]
@@ -1868,7 +1887,7 @@ export class Pack {
       'select 1 from conversation_work w join tasks lead on lead.id=w.task where lead.root=? and w.revision!=w.applied and w.revision>1',t.root,
     ).length) throw Error('Work instructions changed or cancellation was requested')
     if (
-      !this.rows(
+      parentCancelled(this, t.id) || !this.rows(
         "select 1 from tasks t join roots r on t.root=r.id,pack p where t.id=? and t.epoch=? and t.state='running' and r.cancelled=0 and p.paused=0",
         t.id,
         t.epoch,
@@ -2058,7 +2077,8 @@ export class Pack {
     return routes.length === 1 ? routes[0] : undefined
   }
   ownerQuestionTarget(task: Row) {
-    const lead = this.one('select thread from tasks where root=? and parent is null order by rowid limit 1', task.root)
+    const side = sideOfRoot(this,task.root)
+    const lead = side ? {thread:side.parent} : this.one('select thread from tasks where root=? and parent is null order by rowid limit 1', task.root)
     // Active parallel-build blockers belong to the backlog lead; recovery handles their legacy cards.
     const route = builderQuestionLead(this,task) ? undefined : this.buildQuestionRoute(lead.thread)
     const asker = this.one('select name from active_agents where id=?', task.owner)
@@ -2066,7 +2086,7 @@ export class Pack {
     return {
       thread: route?.thread ?? lead.thread,
       author: alias ? route.member : task.owner,
-      name: alias ? route.name : asker.name,
+      name: alias ? route.name : side ? `${asker.name} (side session: ${side.goal.slice(0,120)})` : asker.name,
       ...(route && { routedBuildQuestion: true }),
     }
   }

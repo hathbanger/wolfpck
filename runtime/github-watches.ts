@@ -427,11 +427,10 @@ export function setPullRequestWatchPaused(p: Pack, id: string, revision: string,
   })
 }
 
-export function stopWatch(p: Pack, id: string) {
-  p.tx(() => {
-    suspendCare(p,id)
-    p.run("update github_watches set status='stopped',generation=generation+1,error=null where id=? and status in ('watching','paused')",id)
-  })
+export function stopWatch(p: Pack, id: string): void {
+  if (!p.db.isTransaction) return p.tx(() => stopWatch(p,id))
+  suspendCare(p,id)
+  p.run("update github_watches set status='stopped',generation=generation+1,error=null where id=? and status in ('watching','paused')",id)
 }
 
 export type ChatMergeRow = {
@@ -848,6 +847,8 @@ export async function manageWatches(
 ) {
   guard()
   if (a.action === 'merge_when_ready') throw new KitError('denied','Merge requests belong to the owner’s personal chat.')
+  if (c.side === 'side' && a.care === true)
+    throw new KitError('denied','This side session does the repairs itself. Follow it with care=false and wait for its changes with work.side.')
   if (a.watcher && (a.action !== 'start' || c.care || c.monitorAssist || c.appDraft))
     throw new KitError('denied','A teammate can be assigned when starting a watch.')
   if (a.action === 'list') {
@@ -1066,7 +1067,7 @@ export async function manageWatches(
       }
       const updated=p.one('select * from github_watches where id=?',canonical.id)
       if (a.care === true && c.actor === 'owner') setCare(p,updated,state,true,now)
-      return {watches:[view(currentWatch(p,updated.id))],truncated:false}
+      return {watches:[{...view(currentWatch(p,updated.id)),watchId:updated.id}],truncated:false}
     })
   }
   const status = state.state === 'OPEN' ? 'watching' : 'finished'

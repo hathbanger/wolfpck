@@ -4,28 +4,30 @@ import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { githubRepositoryApi, GithubWriteRejected } from '../toolkit/github-repository.ts'
 import { reviewReadyPolicy, reviewReadyWatch } from './watch-review-ready.ts'
+import { sideRepair } from '../side-repair.ts'
 import { storedWorkspace } from '../pack-config.ts'
 
 // The owner opts in to repair of their agent-published PRs. A worker can retry
 // one failed Actions run on the exact enrolled head, after reading its failure.
 export async function retryReviewRun(p:Pack,c:Principal,input:Row,signal:AbortSignal,guard:()=>void,openApi=githubRepositoryApi) {
-  const target=githubItemLink(input.target), assignment=c.care
+  const target=githubItemLink(input.target), side=target && sideRepair(p,c,target.url), assignment=c.care ?? side
   const revision=input.revision, runId=input.runId, attempt=input.attempt
   const note=scrub(String(input.note ?? '')).trim()
-  if(!assignment || target?.url!==assignment.url || !/^[a-f0-9]{40}$/.test(revision ?? '') ||
+  if(!assignment || target?.url!==assignment.url.toLowerCase() || !/^[a-f0-9]{40}$/.test(revision ?? '') ||
     !Number.isSafeInteger(runId) || runId<1 || !Number.isSafeInteger(attempt) || attempt<1 || !note)
     throw new KitError('denied','Use the assigned managed PR URL, exact head, failed workflow run ID, attempt and verified failure reason.')
   const policy=reviewReadyPolicy(p), enrollment=reviewReadyWatch(p,assignment.watch)
   const authorized=()=>{
     guard(); access(p,c,'github.pull_request'); signal.throwIfAborted()
-    const w=p.rows(`select w.*,d.provider_id,d.repository_id from github_watches w join watch_care j on j.watch=w.id
-      join tasks worker on worker.id=j.task join watch_details d on d.watch=w.id
+    const holds=!!side && sideRepair(p,c,side.url)?.task===side.task
+    const w=p.rows(`select w.*,d.provider_id,d.repository_id from github_watches w join tasks worker on worker.id=?2
+      join watch_details d on d.watch=w.id
       join watch_review_ready r on r.watch=w.id join review_ready_policy policy on policy.consent=r.consent
-      where w.id=? and worker.id=? and worker.owner=? and worker.state='running' and w.status='watching'
-      and r.consent=? and (select paused from pack)=0
+      where w.id=?1 and (?5 or exists(select 1 from watch_care where watch=w.id and task=worker.id)) and worker.owner=?3 and worker.state='running' and w.status='watching'
+      and r.consent=?4 and (select paused from pack)=0
       and not exists(select 1 from json_each(w.resources) src where
         not exists(select 1 from kit_sources where id=src.value) or
-        exists(select 1 from kit_denials where member in (w.member,?) and resource=src.value))`,assignment.watch,assignment.task,c.member,policy?.consent ?? '',c.member)[0]
+        exists(select 1 from kit_denials where member in (w.member,?3) and resource=src.value))`,assignment.watch,assignment.task,c.member,policy?.consent ?? '',Number(holds))[0]
     if(!policy || !enrollment || policy.homebase!==storedWorkspace(p).homebase || !w || w.url!==target.url ||
       w.repository.toLowerCase()!==policy.repository.toLowerCase() || JSON.parse(w.snapshot).head!==revision || w.provider_id!==enrollment.provider_id || w.repository_id!==enrollment.repository_id)
       throw new KitError('denied','An active review-only Babysitter and matching owner policy are required to retry Actions.')

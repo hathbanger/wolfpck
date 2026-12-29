@@ -1,0 +1,215 @@
+import { z } from 'zod'
+import { failedCheck } from './apps/pr-observation.ts'
+import { pendingCheck } from './apps/required-checks.ts'
+import type { Pack } from './store.ts'
+import { KitError, type Row } from './toolkit/contracts.ts'
+import { pullChanges, type PullChange } from './toolkit/side-tool-input.ts'
+
+// What a side session can sleep on. Every condition is a comparison between facts Wolfpack already saved and the facts
+// at the moment the wait was set, so an early event is still seen, a repeated one changes nothing, and a restart
+// loses nothing.
+export const waitCondition = z.discriminatedUnion('on', [
+  z.strictObject({
+    on: z.literal('pull_request'),
+    watch: z.uuid().describe('Its github.watch ID'),
+    changes: z.array(z.enum(pullChanges)).min(1).max(pullChanges.length),
+  }),
+  z.strictObject({ on: z.literal('job'), task: z.uuid() }),
+  z.strictObject({ on: z.literal('message') }),
+  z.strictObject({ on: z.literal('time'), at: z.number().int().positive() }),
+])
+export const waitConditions = z.array(waitCondition).min(1).max(8)
+export type WaitCondition = z.infer<typeof waitCondition>
+
+/** The chat the session was started from, and its own. */
+export type WaitScope = { member: string; parent: string; thread: string }
+type PullFacts = Record<PullChange, string>
+export type ArmedCondition =
+  | (Extract<WaitCondition, { on: 'pull_request' }> & { facts: PullFacts; signal: number })
+  | Extract<WaitCondition, { on: 'job' }>
+  | Extract<WaitCondition, { on: 'message' }>
+  | Extract<WaitCondition, { on: 'time' }>
+export type Woken =
+  | { on: 'pull_request'; watch: string; changed: PullChange[] }
+  | { on: 'pull_request'; watch: string; ended: true }
+  | { on: 'job'; task: string; state: string }
+  | { on: 'message' }
+  | { on: 'time' }
+
+/** What the owner or the main session wrote in the side session's own chat. */
+export const messageToSide = `(author='owner' or json_extract(body,'$.sideMessage')=1)`
+
+const finished = ['completed', 'cancelled', 'failed', 'blocked', 'interrupted']
+
+function pull(p: Pack, scope: WaitScope, watch: string) {
+  return p.rows(
+    `select w.status,coalesce(l.snapshot,w.snapshot) snapshot from github_watches w
+      left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked
+      where w.id=? and (w.member=? and w.thread in (?,?)
+        or exists(select 1 from watch_subscribers s where s.watch=w.id and s.thread in (?,?)))`,
+    watch,
+    scope.member,
+    scope.parent,
+    scope.thread,
+    scope.parent,
+    scope.thread,
+  )[0]
+}
+
+const others = (note: Row | null | undefined) => (note && !note.mine && !note.emptyReview ? String(note.id) : '')
+
+const running = (s: Row) =>
+  pendingCheck(String(s.ci ?? '')) || (s.checks ?? []).some((check: Row) => pendingCheck(check.state))
+
+function pullFacts(s: Row): PullFacts {
+  // Checks count once they have all finished. Until then a rerun looks the same as the result before it.
+  // A rerun gets a new job, so the same failure from another run is another result.
+  const runs = (s.checks ?? []).flatMap((check: Row) =>
+    failedCheck(check.state) ? [check.run ?? check.url ?? ''] : [],
+  )
+  return {
+    checks: running(s) ? '' : JSON.stringify([s.head, s.ci, [...(s.failed ?? [])].sort(), runs.sort()]),
+    review: JSON.stringify([s.review ?? '', others(s.latestReview)]),
+    comment: JSON.stringify([others(s.latestComment), others(s.latestInline)]),
+    head: String(s.head ?? ''),
+    target: JSON.stringify([s.baseBranch ?? '', s.baseTip ?? '', s.mergeable === 'CONFLICTING']),
+    merged: String(s.state === 'MERGED'),
+    closed: String(s.state === 'CLOSED'),
+  }
+}
+
+// The watch numbers what it is told about, so a commit or review that came and went between two checks still counts.
+const signals: Partial<Record<PullChange, string[]>> = {
+  head: ['head'],
+  review: ['review', 'thread'],
+  comment: ['thread'],
+  target: ['conflict'],
+}
+const lastSignal = (p: Pack, watch: string) =>
+  Number(p.one('select coalesce(max(id),0) n from watch_signals where watch=?', watch).n)
+const signalled = (p: Pack, armed: Extract<ArmedCondition, { on: 'pull_request' }>, change: PullChange) =>
+  !!signals[change] &&
+  p.rows(
+    `select 1 from watch_signals where watch=? and id>? and outcome in ('wake','observed')
+      and reason in (select value from json_each(?)) and (reason!='head' or head!=?) limit 1`,
+    armed.watch,
+    armed.signal,
+    JSON.stringify(signals[change]),
+    armed.facts.head,
+  ).length > 0
+
+const jobState = (p: Pack, scope: WaitScope, task: string) =>
+  p.rows(
+    `select t.state from tasks t left join tasks lead on lead.id=t.parent
+      where t.id=? and (t.owner=? or lead.owner=?)`,
+    task,
+    scope.member,
+    scope.member,
+  )[0]?.state as string | undefined
+
+/** Checks each condition and notes what it is compared with. Call in the transaction that saves the wait. */
+export function armConditions(p: Pack, scope: WaitScope, wanted: WaitCondition[]): ArmedCondition[] {
+  return wanted.map((condition) => {
+    if (condition.on === 'pull_request') {
+      const watch = pull(p, scope, condition.watch)
+      const snapshot = watch && JSON.parse(watch.snapshot)
+      if (watch?.status !== 'watching' || snapshot.kind !== 'pull_request')
+        throw new KitError('failed', 'This chat has no active github.watch with that ID on a pull request.')
+      return { ...condition, facts: pullFacts(snapshot), signal: lastSignal(p, condition.watch) }
+    }
+    if (condition.on === 'job') {
+      const state = jobState(p, scope, condition.task)
+      if (!state) throw new KitError('failed', 'That job is not one of yours or one you assigned.')
+      if (finished.includes(state)) throw new KitError('stale', `That job has already ended: ${state}.`)
+      return condition
+    }
+    return condition
+  })
+}
+
+function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Woken | undefined {
+  if (armed.on === 'time') return armed.at <= now ? { on: 'time' } : undefined
+  if (armed.on === 'job') {
+    const state = jobState(p, scope, armed.task) ?? 'removed'
+    return state === 'removed' || finished.includes(state) ? { on: 'job', task: armed.task, state } : undefined
+  }
+  if (armed.on === 'message')
+    return p.rows(
+      `select 1 from events where thread=? and kind='text' and ${messageToSide}
+        and rowid>(select heard from side_sessions where thread=?) limit 1`,
+      scope.thread,
+      scope.thread,
+    ).length
+      ? { on: 'message' }
+      : undefined
+  const watch = pull(p, scope, armed.watch)
+  const facts = watch && pullFacts(JSON.parse(watch.snapshot))
+  const changed = facts
+    ? armed.changes.filter(
+        (change) =>
+          signalled(p, armed, change) ||
+          (facts[change] !== armed.facts[change] && !(change === 'checks' && !facts.checks)),
+      )
+    : []
+  if (changed.length) return { on: 'pull_request', watch: armed.watch, changed }
+  // Nothing reads the pull request any more, so no later change would arrive.
+  if (watch?.status !== 'watching' && watch?.status !== 'paused')
+    return { on: 'pull_request', watch: armed.watch, ended: true }
+}
+
+/** Every condition that holds now. The first check that returns any of them ends the wait. */
+export const metConditions = (p: Pack, scope: WaitScope, armed: ArmedCondition[], now = Date.now()) =>
+  armed.flatMap((condition) => met(p, scope, condition, now) ?? [])
+
+/** Why nothing it waits for can arrive any more. A time it set always comes. */
+export function nothingComes(p: Pack, armed: ArmedCondition[], quiet: boolean) {
+  const awaited = armed.filter(({ on }) => on !== 'message')
+  if (awaited.some(({ on }) => on === 'time')) return
+  const paused = (condition: ArmedCondition) =>
+    condition.on === 'pull_request' &&
+    p.rows("select 1 from github_watches where id=? and status='paused'", condition.watch).length > 0
+  if (awaited.length && awaited.every(paused)) return 'The watch on the pull request is paused.'
+  if (quiet) return 'Nothing it waits for has happened for a day.'
+}
+
+/**
+ * What there is to act on. Two equal results mean nothing the session waits for has changed, whatever woke it. A target
+ * branch that only moved on is left out, because it changes all the time without helping.
+ */
+export function progressMark(p: Pack, scope: WaitScope, armed: ArmedCondition[]) {
+  const pulls = armed.flatMap((condition) => {
+    const watch = condition.on === 'pull_request' && pull(p, scope, condition.watch)
+    if (!watch) return []
+    const snapshot = JSON.parse(watch.snapshot)
+    const { target: _, ...facts } = pullFacts({ ...snapshot, checks: [], ...(running(snapshot) && { ci: 'PENDING' }) })
+    return [[condition.watch, facts, snapshot.mergeable === 'CONFLICTING', snapshot.baseBranch ?? '']]
+  })
+  // Its own writes count only where no pull request shows their effect.
+  const sent = pulls.length
+    ? 0
+    : p.one(
+        `select count(*) n from side_calls c join side_sessions s on s.id=c.side
+          where s.thread=? and c.outcome='ok' and c.effect in ('publish','send','change')`,
+        scope.thread,
+      ).n
+  return JSON.stringify([pulls, sent])
+}
+
+export function describePull(p: Pack, scope: WaitScope, watch: string) {
+  const saved = pull(p, scope, watch)
+  if (!saved) return []
+  const s = JSON.parse(saved.snapshot)
+  return [
+    {
+      watch,
+      state: s.state,
+      head: s.head,
+      target: s.baseBranch,
+      checks: s.ci,
+      failed: s.failed ?? [],
+      review: s.review,
+      openThreads: s.threads,
+      mergeable: s.mergeable,
+    },
+  ]
+}
