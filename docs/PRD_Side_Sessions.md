@@ -115,9 +115,15 @@ It is the same agent, so reading is never refused between the two. What the main
 
 ## Owner's view
 
-Under each agent, a list of its side sessions: goal, state, what it waits for, how long. Open, message, **Bring back**, **Stop**. The parent chat shows one line when one starts and one when it returns.
+Right above the chat box in the agent's own chat, a strip shows one line per open side session: goal, state and what it waits for. The ones that need the owner come first, then stuck ones. It shows three lines at most, then "2 more", and nothing when none are open. It keeps its height while somebody types, so the chat does not move.
 
-`/side <goal>` in the chat's command picker, on desktop and iPhone, starts one directly. The owner typed that goal, so it is an owner message and can approve what it plainly asks for, unlike a goal an agent writes. `/side` alone lists the open ones. It comes with the list in the app, because both need the same owner commands: list, message, bring back and stop.
+A line opens the record in the right panel, with a message box, **Bring back** and **Stop**. "2 more" and `/side` alone open the whole list there, ended ones included. The parent chat shows one line when one starts and one when it returns, each with a link to the record. The record in the app shows what was said and which tools ran, without their inputs and results.
+
+Members of the Pack may start, message, bring back and stop them. What a member types counts exactly as much as the same message typed in the agent's chat.
+
+`/side <goal>` in the chat's command picker, on desktop and iPhone, starts one directly. The owner typed that goal, so it is an owner message and can approve what it plainly asks for, unlike a goal an agent writes. `/side` alone lists the open ones. If a session cannot start, nothing is saved, and the typed text stays in the chat box with the reason. The same goes for attached files. Files sent with `/side <goal>`, or with the message an agent started the session from, are shown to the session at every step until the owner hides them. A goal with one pull request link gets that pull request as its subject.
+
+The commands are `sideList`, `sideRead` and `sideEnd`. Starting and writing use `message`, like any chat. With the setting off, open ones can still be read, brought back and stopped. The iPhone follows separately: until then `/side <goal>` works there and the list does not.
 
 ## Agent's tool
 

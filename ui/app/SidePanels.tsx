@@ -1,4 +1,5 @@
 import { AgentDetails } from '../AgentDetails'
+import { SidePanel } from '../SideSessions'
 import type { Row } from '../cards'
 import { GroupRoomDetails } from '../GroupRoom'
 import { CouncilDetails } from '../CouncilDetails'
@@ -45,7 +46,7 @@ export function SidePanels({
   const { details, data, pack, thread, connection, setInspected, ch, agent, err, council, agents } = shell
   const { appRoot } = root
   const { councilDetailsTab, setCouncilDetailsTab } = overlays
-  const { selectInspection } = view
+  const { selectInspection, composer } = view
   const { draft } = compose
   const { nav, goWorkspace, M } = navigation
   const { openReceipt } = links
@@ -63,6 +64,22 @@ export function SidePanels({
   const { bind } = models
   return (
     <>
+      {shell.sidePanel && (
+        <SidePanel
+          key={pack + ':' + thread}
+          pack={pack}
+          thread={thread}
+          id={shell.inspected.slice('side:'.length)}
+          agent={agent?.name ?? ''}
+          version={data}
+          editable={connection.role !== 'viewer'}
+          open={shell.openSide}
+          close={() => {
+            selectInspection('')
+            composer.current?.focus({ preventScroll: true })
+          }}
+        />
+      )}
       {details && data && (
         <AgentDetails
           key={pack + ':' + details.id}

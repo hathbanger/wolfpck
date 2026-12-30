@@ -8,7 +8,8 @@ import { chiefLiveStatusInstructions } from '../command-center.ts'
 import { scrub, sessionAllows } from '../toolkit/contracts.ts'
 import { delegatedConnection } from '../toolkit/host.ts'
 import { join } from 'node:path'
-import { handedAttachments, turnAttachments } from '../chat-uploads.ts'
+import { isSideJob, sideOfThread } from '../side-sessions.ts'
+import { handedAttachments, sideAttachments, turnAttachments } from '../chat-uploads.ts'
 import { readsImages } from '../image-models.ts'
 import { issueContextForTask } from '../issue-chat-context.ts'
 import { linkedMessageContextForTask } from '../intake-links.ts'
@@ -64,11 +65,14 @@ export async function readContacts(
     toolkitAllowed,
   } = plan
   const handed = plan.briefForPeer?.ownerFiles
+  const side = sideOfThread(p, ch.id)
   const attachments = !path.attachments
     ? { context: '', images: [] }
     : handed
       ? handedAttachments(p, handed, await readsImages(plan.live.binding))
-      : turnAttachments(p, ch.id, t.id)
+      : side && isSideJob(side, t)
+        ? sideAttachments(p, side)
+        : turnAttachments(p, ch.id, t.id)
   const appContext = p.rows(
     "select json_extract(body,'$.appContext') data from events where task=? and thread=? and json_type(body,'$.appContext')='object' and not exists(select 1 from expired_context where context=?) limit 1",
     t.id,

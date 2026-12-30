@@ -74,6 +74,11 @@ export function noticeContent({
         </Button>
       )}
       {text}
+      {typeof e.body.side === 'string' && (
+        <button type="button" className="side-record-link" onClick={() => shell.openSide(e.body.side)}>
+          Open record
+        </button>
+      )}
       {continueTask && (
         <Button onClick={() => act('retry', { id: e.task, thread, attempt: allowance.attempt })}>
           {allowance.automatic ? 'Continue now' : 'Continue task'}

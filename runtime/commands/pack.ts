@@ -44,6 +44,7 @@ import { improvementsState } from '../workshop/activity.ts'
 import { crewFeed, crewKinds } from '../workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from '../workshop/skills.ts'
 import { chatCommands } from '../chat-commands.ts'
+import { SideRefused, listSides, showSide } from '../side-owner.ts'
 import { linkPreview } from '../link-preview.ts'
 import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
@@ -247,6 +248,9 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'saveOwnerInput') return saveOwnerInput(p, a.entry)
   if (action === 'importOwnerInputs') return importOwnerInputs(p, a.entries)
   if (action === 'chatCommands') return chatCommands(p, uid(a.thread))
+  if (action === 'sideList') return listSides(p, uid(a.thread))
+  if (action === 'sideRead')
+    return showSide(p, uid(a.id), a.from === undefined ? undefined : z.number().int().min(0).parse(a.from))
   if (action === 'agentSkills') {
     const member = uid(a.member)
     p.one('select id from active_agents where id=?', member)
@@ -653,7 +657,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
         // A failed retry cannot settle an earlier request still in transit.
         if (a.attachmentRetry !== true)
           recordAttachmentSend(p, key, thread, attachmentSession, { status: 'rejected', message })
-        return { composerSend: 'rejected-before-acceptance', message }
+        return { composerSend: 'rejected-before-acceptance', message, ...(error instanceof SideRefused && { explained: true }) }
       }
     }
     const selected=messageAppSelection(p,a.thread,a.appSelection)

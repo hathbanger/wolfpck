@@ -51,6 +51,11 @@ export function useShell() {
   const group = data?.groups.find((g: Row) => g.id === thread)
   const council = (data?.councils ?? []).find((c: Row) => c.id === thread)
   const details = page === 'Chats' && member(inspected)
+  const sidePanel = page === 'Chats' && inspected.startsWith('side:')
+  const openSide = (id = '') => {
+    closeTools()
+    setInspected('side:' + id)
+  }
   const origin =
     ch?.peer &&
     data?.threads.find(
@@ -96,6 +101,8 @@ export function useShell() {
     agent,
     member,
     details,
+    sidePanel,
+    openSide,
     loading,
     setDrawer,
     connection,

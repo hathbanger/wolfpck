@@ -1,5 +1,6 @@
 import type { Pack } from './store.ts'
 import { skillCatalog } from './workshop/skills.ts'
+import { sideSessionsOn } from './side-sessions.ts'
 import { enabledExtensions } from './extensions/registry.ts'
 
 export type ChatCommand = {
@@ -11,7 +12,7 @@ export type ChatCommand = {
 }
 
 // The apps answer /skills and /plugins themselves.
-const reserved = ['goal', 'note', 'plugins', 'skills']
+const reserved = ['goal', 'note', 'plugins', 'side', 'skills']
 // The command may follow the "@Name" that addresses a group member.
 const leading = /^(?:@[^\s]+\s+)?\/([a-z0-9][a-z0-9._-]*)(?=\s|$)/i
 
@@ -50,8 +51,13 @@ export function chatCommands(p: Pack, thread: string): ChatCommand[] {
       for (const [id, spec] of Object.entries(extension.definition.tools ?? {}))
         if (!spec.allowed && !blocked(audience, id)) add(id, 'extension', spec.description, member)
   }
+  const side: ChatCommand[] =
+    !group && members.length && sideSessionsOn(p)
+      ? [{ id: 'side', kind: 'extension', description: 'Start a side session on a goal', members, everyone: true }]
+      : []
   return [...found.values()]
     .map((command) => ({ ...command, everyone: command.members.length === members.length }))
+    .concat(side)
     .sort((a, b) => a.id.localeCompare(b.id))
 }
 

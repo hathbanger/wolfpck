@@ -1,5 +1,6 @@
 import { commandLineLosses, setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
 import { ownerToSide } from '../side-work.ts'
+import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone } from '../side-owner.ts'
 import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
 import { answerable } from '../answerable.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
@@ -54,6 +55,15 @@ import { ownerIntent, startOwnerIntent } from '../extensions/registry.ts'
 import { type RuntimeContext } from './context.ts'
 
 export async function transactionCommands(rt: RuntimeContext, p: Pack, action: string, a: Record<string, any>): Promise<any> {
+  try {
+    return await commitCommand(rt, p, action, a)
+  } catch (error) {
+    if (!(error instanceof SideRefused) || a.composerSendReceipt !== true) throw error
+    return { composerSend: 'rejected-before-acceptance', message: error.message, explained: true }
+  }
+}
+
+async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Record<string, any>): Promise<any> {
   return p.tx(() => sendWithMentions(p, action, a, mentions => markOperatorSend(p, action, a, () => {
     switch (action) {
       case 'register': {
@@ -189,6 +199,8 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         p.run("insert into owner_inputs(key,value) values('sidebar-agent-order',?) on conflict(key) do update set value=excluded.value",JSON.stringify(order))
         return true
       }
+      case 'sideEnd':
+        return ownerEndsSide(p, uid(a.id), z.enum(['bring_back', 'stop']).parse(a.how))
       case 'sideSessions':
         setSideSessions(p, z.boolean().parse(a.on))
         return { on: sideSessionsOn(p), ...commandLineLosses(p) }
@@ -247,6 +259,12 @@ export async function transactionCommands(rt: RuntimeContext, p: Pack, action: s
         const key = uid(a.key)
         const text=rt.str(a.text)
         bindDenMessage(p,key,thread,text,den?.id)
+        if (!slack && isSideCommand(text)) {
+          if (a.den !== undefined || a.draft || a.recipient || a.groupRecipient || a.appSelection || a.replyTo ||
+              a.copiedQuote || a.incomingShare || a.linkedMessage)
+            throw new SideRefused(sideAlone)
+          return ownerStartsSide(p, thread, key, text, {peopleOwner: a.peopleOwner === true, connectedOwner: a.connectedOwner === true})
+        }
         const approval = denApproval.exec(text)
         const access = accessApproval.exec(text)
         if (approval || access) {

@@ -154,7 +154,7 @@ function App() {
       style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
       {phoneMenu.open && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation" onClick={phoneMenu.close} />}
       <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} />
-    <div className={page === 'Command Center' ? 'app command-center-home' : details || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
+    <div className={page === 'Command Center' ? 'app command-center-home' : details || shell.sidePanel || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
       {page !== 'Command Center' && <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />}
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
         current={data?.pack ?? packs.find(p => p.id === pack)}

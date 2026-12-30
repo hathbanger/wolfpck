@@ -28,7 +28,7 @@ function callEntry(call: Row) {
 }
 
 /** Everything in the session's record, oldest first. Only reads, so it never wakes or changes the session. */
-function record(p: Pack, side: SideSession) {
+export function sideEntries(p: Pack, side: SideSession) {
   const events = p
     .rows(
       `select e.rowid,e.author,e.kind,e.body,e.at,json_extract(e.body,'$.sideMessage') steered,coalesce((select 1 from hidden_messages where event=e.id),0) hidden,
@@ -79,7 +79,7 @@ function record(p: Pack, side: SideSession) {
 
 /** One page of the full record. Offset counts characters, so a very long entry is still read to its end. */
 export function readSide(p: Pack, side: SideSession, offset = 0) {
-  const text = record(p, side)
+  const text = sideEntries(p, side)
     .map((entry) => JSON.stringify(entry))
     .join('\n')
   const end = Math.min(text.length, offset + page)

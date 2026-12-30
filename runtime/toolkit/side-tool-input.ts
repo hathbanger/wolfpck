@@ -8,7 +8,9 @@ const line = z.string().trim().min(1).max(1000)
 export const sideInput = {
   action: z.enum(['start', 'list', 'read', 'message', 'wait', 'return']),
   id: z.uuid().optional().describe('The side session'),
-  goal: line.optional().describe('One goal whose result can be checked'),
+  goal: line
+    .optional()
+    .describe('The whole outcome the owner asked for, to its last step, with their limits. Its result can be checked'),
   subject: z
     .string()
     .trim()

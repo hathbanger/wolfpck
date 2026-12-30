@@ -30,6 +30,7 @@ import { KitError, type Row } from './toolkit/contracts.ts'
 
 // How a side session sleeps and wakes. It costs nothing while asleep: no model call, no place and no process.
 
+const stopped = 'It was stopped before it reported back.'
 const scopeOf = (side: SideSession): WaitScope => ({ member: side.member, parent: side.parent, thread: side.thread })
 const token = (wait: Row) => 'side-wait/' + wait.id
 /** This many waits in a row with nothing new, and time alone stops waking it. */
@@ -107,7 +108,7 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
   const reported = p.rows("select 1 from side_returns where side=? and kind='return'", side.id).length > 0
   if (current.stage === 'stopping') {
     p.finish(t, 'completed')
-    stopSide(p, current, 'The main session stopped it.', now)
+    stopSide(p, current, stopped, now)
   } else if (current.stage === 'returning') closeReturned(p, current, t, text, now)
   // Something arrived after its last look. It goes on instead of closing over an unread message.
   else if (reported && !unreadMessages(p, current).length) closeReturned(p, current, t, text, now)
@@ -211,9 +212,7 @@ function finishEnding(p: Pack, now: number) {
   for (const row of p.rows("select * from side_sessions where stage in ('returning','stopping') and closed is null")) {
     const side = row as SideSession
     if (sideTask(p, side).state === 'running') continue
-    p.tx(() =>
-      side.stage === 'stopping' ? stopSide(p, side, 'The main session stopped it.', now) : bringBack(p, side, now),
-    )
+    p.tx(() => (side.stage === 'stopping' ? stopSide(p, side, stopped, now) : bringBack(p, side, now)))
   }
 }
 
@@ -314,7 +313,7 @@ export function steerSide(p: Pack, side: SideSession, author: string, steer: Ste
 export function endSide(p: Pack, side: SideSession, now = Date.now()) {
   if (side.closed) return
   if (sideTask(p, side).state === 'running') p.run("update side_sessions set stage='stopping' where id=?", side.id)
-  else stopSide(p, side, 'The main session stopped it.', now)
+  else stopSide(p, side, stopped, now)
 }
 
 /** What the owner writes in its chat is an owner message like any other. */

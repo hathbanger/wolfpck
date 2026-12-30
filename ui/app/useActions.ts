@@ -61,9 +61,11 @@ export function useActions({
         const released = await rejectComposerSend?.()
         const reason = result.message === deploymentDrainMessage ? deploymentDrainMessage : `${result.message}.`
         E(
-          released
-            ? `Wolfpack didn’t send this message. ${reason} Check the reply, task settings, or selected item and try again.`
-            : `Wolfpack rejected this retry, but the earlier send is still unconfirmed. Check the conversation. ${reason}`,
+          released && result.explained
+            ? result.message
+            : released
+              ? `Wolfpack didn’t send this message. ${reason} Check the reply, task settings, or selected item and try again.`
+              : `Wolfpack rejected this retry, but the earlier send is still unconfirmed. Check the conversation. ${reason}`,
         )
         return false
       }

@@ -11,7 +11,7 @@ import { tempPack } from './pack.ts'
 
 export type Call = (tool: string, input: Record<string, unknown>) => Promise<Record<string, any>>
 /** The model of one step: what it does with its tools, and what it says. */
-export type Step = (call: Call, prompt: string, c: Principal) => Promise<string> | string
+export type Step = (call: Call, prompt: string, c: Principal, images: unknown[]) => Promise<string> | string
 
 // The rules and the request travel separately. A step sees both.
 const given = (input: Record<string, unknown>) =>
@@ -83,7 +83,7 @@ export function sideFixture(t: TestContext) {
           readIt(p)
           return result
         }
-        const text = await step(call, given(input), c)
+        const text = await step(call, given(input), c, input.images ?? [])
         return { id, text, file: null, leaf: null, draft: undefined, usage: undefined }
       }
       await new Engine(new Set([p]), async () => ({ type: 'application/json', content: '{}' }), turn as never, {

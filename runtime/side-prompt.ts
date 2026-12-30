@@ -128,7 +128,7 @@ export function sideContext(p: Pack, t: Row, run: string) {
 }
 
 const starting =
-  '\nYou can split off a side session with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. Keep here what is quick or needs the owner’s back-and-forth. Action list says how they are doing.'
+  '\nYou can split off a side session with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. Action list says how they are doing.'
 export const sideGuidance = (p: Pack, thread: string) =>
   sideSessionsOn(p) && !sideOfThread(p, thread) && p.rows('select 1 from app_threads where id=?', thread).length
     ? starting

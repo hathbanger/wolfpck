@@ -27,6 +27,7 @@ import { AttachMenu } from './AttachMenu'
 import { MentionPicker } from './MentionPicker'
 import { useMentionPicker } from './useMentionPicker'
 import { SlashPicker, useSlashPicker } from './SlashPicker'
+import { SideStrip } from '../SideSessions'
 
 export function ComposerDock({
   shell,
@@ -81,7 +82,16 @@ export function ComposerDock({
   const { droppingToChat, editRejectedAttachment, composerValue } = drafting
   const { submit } = sender
   const picker = useMentionPicker({ shell, view, compose, readOnly: !!pendingFile })
-  const slash = useSlashPicker({ pack: shell.pack, thread, draft, setDraft, readOnly: !!pendingFile })
+  const ownChat = !ch.peer && !ch.surface && !group && !council
+  const openSide = (id?: string) => view.selectInspection('side:' + (id ?? ''))
+  const slash = useSlashPicker({
+    pack: shell.pack,
+    thread,
+    draft,
+    setDraft,
+    readOnly: !!pendingFile,
+    openSides: ownChat ? () => openSide() : undefined,
+  })
   const send = () => {
     if (fileBatch || !slash.browse(draft)) void submit()
   }
@@ -101,6 +111,16 @@ export function ComposerDock({
         ch={ch}
         agent={agent}
       />
+      {ownChat && (
+        <SideStrip
+          key={shell.pack + ':' + thread}
+          pack={shell.pack}
+          thread={thread}
+          version={shell.data}
+          typing={() => !!draft && document.activeElement === composer.current}
+          open={openSide}
+        />
+      )}
       {!ch?.peer && !group && <AppLauncher apps={apps} browse={manageApps} />}
       {ch.surface === 'slack' ? (
         <div className="work-status">Continue this conversation in Slack.</div>

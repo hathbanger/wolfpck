@@ -17,12 +17,14 @@ export function useSlashPicker({
   draft,
   setDraft,
   readOnly,
+  openSides,
 }: {
   pack: string
   thread: string
   draft: string
   setDraft: (text: string) => void
   readOnly: boolean
+  openSides?: () => void
 }) {
   const typed = readOnly ? undefined : /^\/([a-z0-9._-]*)$/i.exec(draft)?.[1]?.toLowerCase()
   // Built-in commands are sent as typed, never completed to something similar.
@@ -54,6 +56,11 @@ export function useSlashPicker({
   const open = active && !!current && dismissed !== draft
   const index = cursor.query === query ? Math.min(cursor.index, Math.max(matches.length - 1, 0)) : 0
   const browse = (text: string) => {
+    if (openSides && !readOnly && text.trim().toLowerCase() === '/side') {
+      setDraft('')
+      openSides()
+      return true
+    }
     const request = readOnly ? undefined : browseCommand(text)
     if (!request) return false
     setDraft('')
@@ -61,7 +68,9 @@ export function useSlashPicker({
     return true
   }
   const pick = (command: ChatCommand) => {
-    if (!browse('/' + command.id)) setDraft('/' + command.id + ' ')
+    // Picking /side leaves room for its goal. Typing all of it and pressing Enter opens the list.
+    if (command.id === 'side' ? draft.toLowerCase() !== '/side' || !browse(draft) : !browse('/' + command.id))
+      setDraft('/' + command.id + ' ')
   }
   const keyDown = (event: KeyboardEvent) => {
     if (!open || !matches.length || event.nativeEvent.isComposing) return false
