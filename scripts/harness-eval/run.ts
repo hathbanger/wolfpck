@@ -53,7 +53,14 @@ async function preparePack(lane: Lane) {
   lane.fixture = buildFixture(join(homebase, 'ledgerd'))
   const created = await lane.server.call('createPack', { name: `Harness eval ${lane.provider.spec}`, workspace: { homebase: join(homebase, 'ledgerd') } })
   lane.pack = typeof created === 'string' ? created : created.id ?? created.pack
-  const options = await lane.server.call('modelOptions', { pack: lane.pack, provider: lane.provider.provider }).catch((e: Error) => ({ models: [], issue: e.message }))
+  // The first provider process after a fresh install can start too slowly to answer in time. No trial has begun yet.
+  let options: any
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    options = await lane.server.call('modelOptions', { pack: lane.pack, provider: lane.provider.provider }).catch((e: Error) => ({ models: [], issue: e.message }))
+    if (options.models?.length || attempt === 4) break
+    console.log(`${lane.arm.name} ${lane.provider.spec}: no models on attempt ${attempt}, trying again. ${options.issue ?? ''}`)
+    await sleep(5000)
+  }
   if (!options.models?.some((m: { id: string }) => m.id === lane.provider.model))
     return void (lane.issue = options.issue || `${lane.provider.model} is not in the ${lane.provider.provider} model list on this host (${(options.models ?? []).map((m: { id: string }) => m.id).join(', ') || 'none'})`)
   const started = Date.now()

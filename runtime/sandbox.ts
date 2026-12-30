@@ -2,7 +2,7 @@ import { run as runSeatbelt } from './sandbox/seatbelt.ts'
 import { bubblewrapArgs, type LinuxPolicy } from './sandbox/bubblewrap.ts'
 
 export {
-  browserCache, commandPolicy, offlinePolicy, serenaPolicy, formatterPolicy, testPolicy,
+  browserCache, commandPolicy, ownProcessesOnly, offlinePolicy, serenaPolicy, formatterPolicy, testPolicy,
   packageTestPolicy, packageFetchPolicy, codexPolicy, codexGuardProofPolicy,
 } from './sandbox/seatbelt.ts'
 export type { LinuxPolicy } from './sandbox/bubblewrap.ts'

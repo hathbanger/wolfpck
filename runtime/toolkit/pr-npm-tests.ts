@@ -4,6 +4,7 @@ import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { KitError } from './contracts.ts'
 import { run } from './coding/local.ts'
+import { ownProcessesOnly } from '../sandbox.ts'
 import { findNpmCli } from './npm-trust.ts'
 import { confinedBytes, safeJson } from './sources.ts'
 import { changedLock, LeftToCi } from './pr-test-output.ts'
@@ -78,7 +79,7 @@ export async function stageNpmTestDependencies(root: string, signal: AbortSignal
       '(allow file-read* ' + readable.map(subpath).join(' ') +
       ' ' + [node, '/dev/null', '/dev/urandom'].map(literal).join(' ') + ')' +
       '(allow file-write* ' + subpath(stage) + ' (literal "/dev/null"))' +
-      '(allow process-exec ' + literal(node) + ')'
+      '(allow process-exec ' + literal(node) + ')' + ownProcessesOnly
     const result = await withNpmDiskReserve(stage,signal,installSignal=>run('/usr/bin/sandbox-exec', ['-p', policy, node, cli,
       'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
       '--userconfig=' + join(stage, 'empty-user'), '--globalconfig=' + join(stage, 'empty-global'),

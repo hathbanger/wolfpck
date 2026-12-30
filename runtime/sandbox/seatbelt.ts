@@ -19,6 +19,11 @@ export function run<T>(policy: string, { argv, launch, guard }: Command<T>): T {
   return launch('/usr/bin/sandbox-exec', ['-p', policy, ...argv])
 }
 
+// Agent and pull request code sees the arguments and environment of its own processes only. Listing processes by name
+// still works. Keep this after every allow rule. macOS answers when either kind of rule lets it, so both are needed.
+export const ownProcessesOnly =
+  '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))(deny process-info*)(allow process-info* (target self) (target same-sandbox))'
+
 type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
 
 export const browserCache = join(userInfo().homedir, 'Library', 'Caches', 'ms-playwright')
@@ -97,6 +102,7 @@ export function commandPolicy(
         tree(path) +
         ')',
     ),
+    ownProcessesOnly,
   ].join('\n')
 }
 
@@ -114,7 +120,7 @@ export function serenaPolicy(dir: string, allow: string[]) {
 export function formatterPolicy(node: string, pkg: string) {
   return '(version 1)(deny default)(import "system.sb")(allow sysctl-read)(allow file-read-metadata)'+
     '(allow file-read* (subpath "/System") (subpath "/usr/lib") (literal "/dev/null") (literal "/dev/urandom") (literal '+
-    JSON.stringify(node)+') (subpath '+JSON.stringify(pkg)+'))(allow process-exec (literal '+JSON.stringify(node)+'))'
+    JSON.stringify(node)+') (subpath '+JSON.stringify(pkg)+'))(allow process-exec (literal '+JSON.stringify(node)+'))'+ownProcessesOnly
 }
 
 export function testPolicy(node: string, py: string, scratch: string, writable: string, shell = false) {
@@ -132,7 +138,7 @@ export function testPolicy(node: string, py: string, scratch: string, writable: 
     (shell ? '(allow process-exec (subpath "/bin") (subpath "/usr/bin"))(allow file-read* (subpath "/bin") (subpath "/usr/bin"))' : '') +
     '(allow file-read* (subpath ' + literal(writable) + '))(allow file-write* (subpath ' +
     literal(writable) +
-    ') (literal "/dev/null"))'
+    ') (literal "/dev/null"))' + ownProcessesOnly
 }
 
 export function packageTestPolicy(node: string, root: string, readable: string[], writable: string[], install: boolean) {
@@ -154,7 +160,7 @@ export function packageTestPolicy(node: string, root: string, readable: string[]
           : '(subpath "/bin")(subpath "/usr/bin")(subpath ' +
             quote(root) +
             ')') +
-        ')'
+        ')' + ownProcessesOnly
 }
 
 // The host's lockfile-only download: the package manager may reach HTTPS and DNS, and run nothing else.
