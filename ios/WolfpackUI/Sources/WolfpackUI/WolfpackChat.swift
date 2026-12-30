@@ -459,6 +459,7 @@ public struct WolfpackChat: View {
     private let isReadOnly: Bool
     private let location: WolfpackChatLocation?
     private let notificationReveal: UUID?
+    private let notificationMessageVisible: ((UUID) -> Void)?
     private let chatSwitcherEnabled: Bool
     private let navigationActive: Bool
     private let unreadMembers: [String: Int]
@@ -599,7 +600,8 @@ public struct WolfpackChat: View {
         packPicker: WolfpackPackPicker? = nil,
         openSettings: (() -> Void)? = nil,
         openWolfProfile: (() -> Void)? = nil,
-        actions: Actions
+        actions: Actions,
+        notificationMessageVisible: ((UUID) -> Void)? = nil
     ) {
         self.packName = packName
         self.packIconURL = packIconURL
@@ -618,6 +620,7 @@ public struct WolfpackChat: View {
         self.isReadOnly = isReadOnly
         self.location = location
         self.notificationReveal = notificationReveal
+        self.notificationMessageVisible = notificationMessageVisible
         self.chatSwitcherEnabled = chatSwitcherEnabled
         self.navigationActive = navigationActive
         self.unreadMembers = unreadMembers
@@ -1666,6 +1669,8 @@ public struct WolfpackChat: View {
                 return false
             }?.id
             let destination = transcriptDestination
+            let notificationEntry = destination == location ? location?.entry : nil
+            let reveal = notificationReveal
             let content = ScrollView {
                 LazyVStack(spacing: 0) {
                     if entries.isEmpty {
@@ -1699,6 +1704,13 @@ public struct WolfpackChat: View {
                             if operatorRuns[entry.id].map({ expandedOperatorLanes.contains($0.head) }) ?? true {
                                 row(entry, palette: palette, isLatestReply: entry.id == latestReply,
                                     continuesRun: continuations.contains(entry.id))
+                                    .onGeometryChange(for: UUID?.self) { proxy in
+                                        guard reveal != nil, entry.id == notificationEntry else { return nil }
+                                        return NotificationMessageViewport.visibleRequest(reveal, row: CGRect(origin: .zero, size: proxy.size),
+                                                                                         viewport: proxy.bounds(of: .scrollView))
+                                    } action: { request in
+                                        if let request { notificationMessageVisible?(request) }
+                                    }
                                     .background {
                                         if highlightedEntry == entry.id {
                                             RoundedRectangle(cornerRadius: 16).fill(palette.accent.opacity(0.12))

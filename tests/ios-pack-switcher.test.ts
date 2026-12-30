@@ -39,7 +39,7 @@ test('a Chats selection animates only the final push-menu route commit, not deep
   assert.match(open, /animateMenuSelection: Bool = false/)
   assert.match(open, /guard !Task\.isCancelled, packSwitchAttempt == attempt else \{ return \}\s*if animateMenuSelection && \(!showsHome \|\| pushMenuInMotion\) \{ throw CancellationError\(\) \}\s*guard case \.snapshot/)
   assert.match(open, /guard selectedPack\?\.id == target\.pack[^\n]*\n\s*homePack = nil\s*openChat\([^\n]*updateNavigationRoute: false\)\s*\/\/[^\n]*\n\s*if animateMenuSelection, navigationRoute == \.menu \{\s*pushMenuRequest = \.init\(destination: \.close\)\s*\} else \{\s*navigate\(to: \.chat\)/)
-  assert.match(root, /updateNavigationRoute: Bool = true\) \{[\s\S]*?if updateNavigationRoute \{ navigate\(to: \.chat\) \}/)
+  assert.match(root, /updateNavigationRoute: Bool = true, keepNotificationCover: Bool = false\) \{[\s\S]*?if !keepNotificationCover \{ cancelNotificationOpening\(\) \}[\s\S]*?if updateNavigationRoute \{ navigate\(to: \.chat\) \}/)
 })
 
 test('a hidden mounted transcript cannot acknowledge incoming replies or write or clear its scroll checkpoint', () => {

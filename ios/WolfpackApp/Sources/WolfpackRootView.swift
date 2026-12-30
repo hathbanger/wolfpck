@@ -514,10 +514,21 @@ struct WolfpackRootView: View {
         .overlay {
             // Covers the previous chat from the tap, including a cold launch, until the message is ready.
             if let destination = model.notifications.destination {
-                PackOpeningView(name: "message", palette: palette,
-                                detail: loadError ?? (reconnecting || waitingForNotification == destination
-                                    ? "Waiting for a connection…" : "Loading the conversation…"),
-                                error: nil, retry: {}, close: cancelNotificationOpening)
+                WolfpackLaunchScreen(status: loadError ?? (reconnecting || waitingForNotification == destination
+                    ? "Waiting for a connection…" : "Opening message…"))
+                    .overlay(alignment: .bottom) {
+                        Button("Cancel", action: cancelNotificationOpening)
+                            .font(WolfpackType.font(15, relativeTo: .body, weight: .semibold))
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: 44)
+                            .background(.regularMaterial, in: Capsule())
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 24)
+                    }
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, cancelNotificationOpening)
+                    .accessibilityIdentifier("notification-opening-screen")
+                    .transition(.identity)
             } else if let openingPack, let pack = packs.first(where: { $0.id == openingPack }) {
                 PackOpeningView(name: pack.name, palette: palette, error: packError,
                                 retry: { requestPackSwitch(pack.id) }, close: dismissPackOpening)
@@ -548,8 +559,8 @@ struct WolfpackRootView: View {
         .task(id: scenePhase != .background) {
             if scenePhase != .background { await model.notifications.sync(model.client) }
         }
-        .task(id: (loadedPacks || loadError != nil) && scenePhase != .background ? model.notifications.destination : nil) {
-            guard scenePhase != .background, let destination = model.notifications.destination else { return }
+        .task(id: notificationLoadTarget) {
+            guard let destination = notificationLoadTarget else { return }
             if loadedPacks {
                 await openNotification(destination)
             } else if loadError != nil {
@@ -604,6 +615,12 @@ struct WolfpackRootView: View {
             if resumableThread(thread.id, in: snapshot) != nil { lastThreadByPack?[selectedPack.id] = thread.id }
             await model.startupCache.save(pack: selectedPack, thread: thread, snapshot: snapshot, in: startupScope)
         }
+    }
+
+    private var notificationLoadTarget: RemoteNotifications.Destination? {
+        guard (loadedPacks || loadError != nil), scenePhase != .background,
+              let destination = model.notifications.destination, destination.id != notificationReveal else { return nil }
+        return destination
     }
 
     private var watchKey: String? {
@@ -903,7 +920,13 @@ struct WolfpackRootView: View {
                     showsSettings = true
                 },
                 openWolfProfile: chatProfileAction(pack: pack, timeline: timeline, isGroup: group != nil),
-                actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil)
+                actions: chatActions(pack: pack, timeline: timeline, isGroup: group != nil),
+                notificationMessageVisible: { id in
+                    guard let pending = model.notifications.destination, pending.id == id,
+                          pending.pack == pack.id, pending.thread == timeline.thread?.id,
+                          notificationReveal == id else { return }
+                    cancelNotificationOpening()
+                }
             )
             .environment(\.loadLinkPreview, { url in try? await model.client.linkPreview(pack: pack.id, url: url) })
             .chatPhotoCache(photos, pack: pack.id, thread: showingChatPreview ? nil : timeline.thread?.id)
@@ -2012,7 +2035,9 @@ struct WolfpackRootView: View {
         showsLibrary = false
         navigate(to: .chat)
         notificationReveal = destination.id
-        openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true)
+        waitingForNotification = nil
+        openChat(member: thread.owner, thread: thread.id, entry: entry, catchUp: true,
+                 keepNotificationCover: entry != nil)
     }
 
     private func cancelNotificationOpening() {
@@ -2063,8 +2088,8 @@ struct WolfpackRootView: View {
 
     private func openChat(member: String, thread: String? = nil, entry: String? = nil,
                           quoteTrail: [ChatPosition] = [], catchUp: Bool = false, showsConsultationReplies: Bool = false,
-                          updateNavigationRoute: Bool = true) {
-        cancelNotificationOpening()
+                          updateNavigationRoute: Bool = true, keepNotificationCover: Bool = false) {
+        if !keepNotificationCover { cancelNotificationOpening() }
         model.drafts.flush()
         if updateNavigationRoute { navigate(to: .chat) }
         packDetailsReturnToHome = false
