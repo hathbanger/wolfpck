@@ -111,13 +111,35 @@ function visibleVersions(w: Pack, p: Pack, member: string) {
   })
 }
 
-// History is valid for a set of visible source versions, not just for the current search terms.
+const stampOf = (lessons: Row[]) =>
+  lessons.length ? createHash('sha256').update(JSON.stringify(lessons.map((v) => [v.id, v.source]))).digest('hex') : null
+
+/**
+ * The stamps of replies this agent may still read. A reply carries the lessons that were in use when it was written. It
+ * stays readable when lessons are added or refined later, and goes once one of its own lessons is withdrawn: undone,
+ * marked wrong, or learned from a message that is no longer available. Replaying the lessons that remain, in the order
+ * they were learned, gives every stamp without a withdrawn one.
+ */
+function readableStamps(w: Pack, p: Pack, member: string) {
+  const inUse = new Map<string, Row>()
+  const stamps = new Set<string>()
+  for (const v of w.rows('select rowid,id,topic,source from workshop_memory_versions where pack=? and member=? and dismissed=0 order by rowid', p.id, member)) {
+    const source = ownerEvidence(p, member, v.source)
+    // As in visibleVersions, the latest correction replaces the old topic even when its source is hidden.
+    inUse.delete(v.topic)
+    if (source && !oneOff(source.text)) inUse.set(v.topic, v)
+    const stamp = stampOf([...inUse.values()].reverse())
+    if (stamp) stamps.add(stamp)
+  }
+  return [...stamps]
+}
+
 export function guidanceContext(p: Pack, member: string, context?: string) {
   const w = workshopOf(p)
-  if (!w || !w.rows("select 1 from sqlite_master where name='workshop_memory_versions'").length || !subscribed(w, p)) return { learned:[], learnedVersion:null }
+  if (!w || !w.rows("select 1 from sqlite_master where name='workshop_memory_versions'").length || !subscribed(w, p)) return { learned:[], learnedVersion:null, readableVersions:[] }
   const words = context === undefined ? undefined : terms(context)
   const visible = visibleVersions(w, p, member)
-  const learnedVersion = visible.length ? createHash('sha256').update(JSON.stringify(visible.map(({v}) => [v.id,v.source]))).digest('hex') : null
+  const learnedVersion = stampOf(visible.map(({v}) => v))
   const ranked = visible.flatMap(({v,source}) => {
     const topic = terms(v.topic), detail = terms(v.guidance)
     let score = 0
@@ -125,7 +147,7 @@ export function guidanceContext(p: Pack, member: string, context?: string) {
     if (words && !score && !/\b(?:in|for) (?:every|all) (?:reply|replies|responses)\b/i.test(source.text)) return []
     return [{ v, score }]
   }).sort((a,b) => b.score - a.score)
-  return { learned:ranked.slice(0,5).map(({v}) => ({topic:v.topic,guidance:v.guidance})), learnedVersion }
+  return { learned:ranked.slice(0,5).map(({v}) => ({topic:v.topic,guidance:v.guidance})), learnedVersion, readableVersions:readableStamps(w, p, member) }
 }
 
 export function learnedGuidance(p: Pack, member: string, context?: string) {

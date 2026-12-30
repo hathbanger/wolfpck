@@ -152,11 +152,12 @@ export function noteUnread(p: Pack, watched: Watched, now = Date.now()) {
 export const declinedOnCard = (p: Pack, w: Row, consent: string) =>
   p.rows(
     `select 1 from watch_events e join tasks t on t.id=e.task join tasks asked on asked.root=t.root join cards c on c.task=asked.id
-      where e.watch=? and e.stamp in (?,?) and c.state='submitted' and json_extract(c.scope,'$.merge.number')=?
+      where e.watch=? and (e.stamp in (?,?) or e.stamp like ?) and c.state='submitted' and json_extract(c.scope,'$.merge.number')=?
         and json_extract(c.answer,'$.answer')=?`,
     w.id,
     stampOf(consent),
     unreadStamp(consent),
+    `new-commit:${consent}:%`,
     w.number,
     notNowAnswer,
   ).length

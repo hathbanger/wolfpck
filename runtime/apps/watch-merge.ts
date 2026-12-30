@@ -10,6 +10,8 @@ import { githubItemLink, homeClosingIssue, homeClosingIssueFields } from '../too
 import type { Pack } from '../store.ts'
 import { storedWorkspace } from '../pack-config.ts'
 import { clearUnread, declinedOnCard, mayBeConditional, namedHold, noteUnread, tellAgent, wordsUnread } from './named-condition.ts'
+import { checkedEarlier, newCommitHold } from './new-commit.ts'
+import type { carriesOver } from './carried-commit.ts'
 import { resultsOn } from '../authority/named-results.ts'
 import { approvedOnCondition, type MergeApprovalGate } from '../authority/merge.ts'
 import { rereadMergeApproval, savedMergeApproval, savedMergeApprovalHold, unreadMergeApproval } from './saved-merge-approval.ts'
@@ -432,6 +434,7 @@ export async function checkWatchMerge(
   createApi = githubRepositoryApi,
   resolveRepo = repository,
   markReady = markPullRequestReady,
+  carries?: typeof carriesOver,
 ) {
   const policy = p.rows('select * from watch_merge where watch=?', w.id)[0]
   if (!policy || state.kind !== 'pull_request' || state.state !== 'OPEN')
@@ -481,6 +484,27 @@ export async function checkWatchMerge(
     const approval = saved()
     if (policy.needs_saved_approval && !approval) return 'Saved merge approval is missing · merge is on hold'
     return (approval && savedMergeApprovalHold(p,w,policy.base,approval)) ?? declinedOnCard(p,w,policy.consent) ?? mergeRequestHold(p,w,policy.consent,state.head)
+  }
+  if (typeof inspect === 'function' && !pausedBatchMerge(p,w.id,policy.consent)) {
+    try {
+      const { repository: slug } = w
+      const hold = await newCommitHold(p,w,state,{carries,
+        api:() => createApi(slug,signal),
+        evidence:() => inspect(slug,w.number,signal),
+        guard:() => {
+          signal.throwIfAborted()
+          for (const tool of ['github.watch','github.issues','github.pull_request'] as const) access(p,c,tool)
+        }},signal)
+      if (hold) {
+        record(hold)
+        return false
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      console.error('New commit on '+w.url+':',error instanceof Error ? error.message : error)
+      record('Merge checks unavailable · retrying on the next poll')
+      return false
+    }
   }
   const requestHold = authorizationHold()
   if (requestHold) {
@@ -752,6 +776,7 @@ export async function checkWatchMerge(
       record('Review policy changed · rechecking merge conditions')
       return false
     }
+    const earlier = checkedEarlier(p,w,state)
     record('Submitting merge to GitHub')
     submitted = 'merge'
     const result = await api('pulls/' + w.number + '/merge', 'PUT', {
@@ -762,7 +787,7 @@ export async function checkWatchMerge(
       record('Awaiting GitHub merge confirmation')
       return false
     }
-    record('Merged into ' + policy.base)
+    record(['Merged into ' + policy.base, earlier].filter(Boolean).join(' · '))
     return true
   } catch (error) {
     signal.throwIfAborted()

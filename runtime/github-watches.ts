@@ -1,4 +1,5 @@
 import { conditionToAsk } from './apps/named-condition.ts'
+import { checkedEarlier, newCommitPending } from './apps/new-commit.ts'
 import { recordPushCi } from './pr-push-tests.ts'
 import { leadLimitText } from './lead-brief.ts'
 import { leftOpen, ownerSetsMerge } from './apps/pr-finish.ts'
@@ -694,6 +695,9 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
       where w.status='watching' and w.number=? and w.repository=? collate nocase and m.base=? and s.expires>? and (r.head is null or r.head=?)`,
       pull.number,pull.repo,pull.base,Date.now(),pull.head)[0]
     if (on) return {ids:[String(on.id)],text:'Merge when ready is already on for [PR #'+pull.number+']('+on.url+'), from the owner’s other request. Nothing is left to do for this merge.'}
+    const moved = personalMergeWatches(p,lead.lead,pull.number,pull.repo).find(w=>w.status==='watching' &&
+      newCommitPending(p,w,{baseBranch:pull.base,head:pull.head}))
+    if (moved) return {ids:[String(moved.id)],text:'Merge when ready is on for [PR #'+pull.number+']('+moved.url+'), and the owner approved an earlier commit on a card. Wolfpack compares the new commit with it. It asks the owner by itself if there is more in it than '+pull.base+'. Do not ask them.'}
     const other = await otherwise?.()
     if (other) return other
     if (authority.state !== 'ask') throw new KitError('stale','Try this merge again.')
@@ -1513,7 +1517,7 @@ export async function runWatchCheck(
       state={...state,state:'MERGED'}
     }
     message = changes(JSON.parse(w.snapshot), state)
-    if (mergedByWatch) message='Babysitter merged into '+state.baseBranch+' · '+String(state.head).slice(0,7)
+    if (mergedByWatch) message=['Babysitter merged into '+state.baseBranch+' · '+String(state.head).slice(0,7),checkedEarlier(p,w,state)].filter(Boolean).join(' · ')
     if (w.error)
       message = ['checks resumed', message].filter(Boolean).join(' · ')
     access(p, c, 'github.watch')

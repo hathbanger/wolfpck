@@ -3,11 +3,12 @@ import Foundation
 /// One side session as the chat's strip and list show it.
 public struct SideSession: Equatable, Identifiable, Sendable {
     public enum State: String, Sendable {
-        case working, sleeping, stuck, needsYou = "needs you", returning, stopping, returned, stopped
+        case working, waiting, sleeping, stuck, needsYou = "needs you", returning, stopping, returned, stopped, resting
 
         public var label: String {
             switch self {
             case .working: "Working"
+            case .waiting: "Waiting for a teammate"
             case .sleeping: "Asleep"
             case .stuck: "Stuck"
             case .needsYou: "Needs you"
@@ -15,6 +16,7 @@ public struct SideSession: Equatable, Identifiable, Sendable {
             case .stopping: "Stopping"
             case .returned: "Brought back"
             case .stopped: "Stopped"
+            case .resting: "Resting"
             }
         }
 
@@ -25,11 +27,12 @@ public struct SideSession: Equatable, Identifiable, Sendable {
             switch self {
             case .needsYou: 0
             case .stuck: 1
-            case .working: 2
-            case .returning: 3
-            case .stopping: 4
-            case .sleeping: 5
-            case .returned, .stopped: 6
+            case .waiting: 2
+            case .working: 3
+            case .returning: 4
+            case .stopping: 5
+            case .sleeping: 6
+            case .returned, .stopped, .resting: 7
             }
         }
     }
@@ -46,6 +49,39 @@ public struct SideSession: Equatable, Identifiable, Sendable {
     let missing: String?
     let lastSaid: String?
     let waits: [Wait]
+    private let question: Question?
+
+    // The server lists outstanding questions oldest first. Only the first supplies the clock and status.
+    private struct Question: Equatable, Sendable {
+        let who: String
+        let since: Date?
+        let phase: String
+
+        init?(_ questions: [JSONValue]) {
+            guard let first = questions.first, let name = first["name"]?.string, !name.isEmpty else { return nil }
+            who = questions.count == 1 ? name : "\(name) +\(questions.count - 1)"
+            since = first["at"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) }
+            phase = switch first["state"]?.string {
+            case "queued": "Question queued"
+            case "awaiting_delivery": "Sending question"
+            case "running": "Checking now"
+            case "waiting_for_approval": "Needs approval"
+            case "waiting_for_input": "Needs an answer"
+            case "paused": "Question paused"
+            case "waiting_for_teammate": "Waiting for another teammate"
+            case "completed": "Returning answer"
+            default: "Reply pending"
+            }
+        }
+    }
+
+    public func label(at now: Date) -> String {
+        guard let question else { return state.label }
+        let label = "Waiting on " + question.who
+        guard let since = question.since,
+              let minutes = Int(exactly: (now.timeIntervalSince(since) / 60).rounded(.down)), minutes > 0 else { return label }
+        return label + (minutes < 60 ? " · \(minutes)m" : " · \(minutes / 60)h \(minutes % 60)m")
+    }
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.string, let goal = value["goal"]?.string,
@@ -54,6 +90,7 @@ public struct SideSession: Equatable, Identifiable, Sendable {
         self.goal = goal
         self.state = state
         ended = value["ended"]?.string != nil
+        question = state == .waiting ? Question(value["waitingOn"]?.array ?? []) : nil
         missing = value["missing"]?.string
         lastSaid = value["lastSaid"]?.string
         waits = (value["waitingFor"]?.array ?? []).compactMap { wait in
@@ -64,6 +101,8 @@ public struct SideSession: Equatable, Identifiable, Sendable {
     /// What it waits for, or what it asked.
     public var wait: String? {
         switch state {
+        case .waiting:
+            return question?.phase
         case .needsYou:
             return lastSaid
         case .sleeping, .stuck:
@@ -114,10 +153,11 @@ public struct SideRecord: Equatable, Sendable {
         public let content: Content
     }
 
-    public let id: String
+    public let session: SideSession
+    public var id: String { session.id }
+    public var goal: String { session.goal }
+    public var state: SideSession.State { session.state }
     public let thread: String
-    public let goal: String
-    public let state: SideSession.State
     public let open: Bool
     public let from: Int
     public let missing: String?
@@ -126,21 +166,18 @@ public struct SideRecord: Equatable, Sendable {
     public var canEnd: Bool { open && !state.isEnding }
 
     init?(_ value: JSONValue) {
-        guard let id = value["id"]?.string, let thread = value["thread"]?.string, let goal = value["goal"]?.string,
-              let state = value["state"]?.string.flatMap(SideSession.State.init),
+        guard let session = SideSession(value), let thread = value["thread"]?.string,
               let rows = value["entries"]?.array, let from = value["from"]?.number.flatMap({ Int(exactly: $0) }) else { return nil }
-        self.id = id
+        self.session = session
         self.thread = thread
-        self.goal = goal
-        self.state = state
         self.from = from
         open = value["open"]?.bool == true
-        let waiting = state == .sleeping || state == .stuck
+        let waiting = session.state == .sleeping || session.state == .stuck
             ? rows.lastIndex { $0["type"]?.string == "wait" && $0["ended"]?.string == nil } : nil
         missing = waiting.flatMap { rows[$0]["missing"]?.string }
         // The state above the record already says what it waits for now, and the goal.
         entries = rows.enumerated().compactMap { at, row in
-            guard at != waiting, !(row["from"]?.string == "system" && row["text"]?.string == goal),
+            guard at != waiting, !(row["from"]?.string == "system" && row["text"]?.string == session.goal),
                   let content = Self.content(row) else { return nil }
             return Entry(id: from + at, at: SideSessions.date(row["at"]), content: content)
         }

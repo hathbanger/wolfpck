@@ -123,6 +123,9 @@ function poll(
     looks?: () => object[]
     draft?: boolean
     before?: () => void
+    carries?: (repo: string, base: string, approved: string[], head: string) => Promise<boolean>
+    compare?: (path: string) => object
+    required?: object[]
   } = {},
 ) {
   const { p } = run
@@ -154,13 +157,14 @@ function poll(
       head,
       checkedAt: Date.now(),
       complete: true,
-      checks: [],
+      checks: options.required ?? [],
       workflows: [],
     },
   }
   const api =
     async () =>
     async (path: string, method = 'GET') => {
+      if (path.startsWith('compare/')) return options.compare!(path)
       if (method === 'GET')
         return {
           node_id: 'pr42',
@@ -198,6 +202,7 @@ function poll(
         headRefOid: head,
       }
     }) as never,
+    options.carries ?? (async () => assert.fail('no card approval to carry')),
   ).then((merged) => ({ merged, writes, detail: String(p.one('select detail from watch_merge').detail) }))
 }
 
@@ -279,9 +284,9 @@ test('pressing Merge needs no reading, and covers that commit only', async (t) =
   assert.match(((await ask(run)) as { text: string }).text, /Merge when ready is on/)
   assert.equal(run.readings.length, before)
   assert.equal(run.p.one("select source from owner_decisions where decision='approved'").source, 'button')
-  const moved = await poll(run, { head: second })
+  const moved = await poll(run, { head: second, carries: async () => false })
   assert.deepEqual([moved.merged, moved.writes], [false, []])
-  assert.match(moved.detail, /ask the owner to approve the new head/)
+  assert.match(moved.detail, /You approved a{12} · the pull request is now at b{12}/)
   assert.equal((await poll(run)).merged, true)
 })
 
@@ -1552,6 +1557,215 @@ test('a changed base stops the merge, and one card approves the new branch', asy
   assert.equal(run.cards().length, 1)
   const again = await poll(run, { contexts: [unit], base: 'release' })
   assert.equal(again.merged, true, again.detail)
+})
+
+const third = 'c'.repeat(40)
+const onlyMain = async () => true
+const ownChange = async () => false
+const outage = async (): Promise<boolean> => {
+  throw Error('GitHub is down')
+}
+
+/** What GitHub lists when somebody pushed a fix and merged main in as well. */
+const pushed = (path: string) => {
+  const commit = (sha: string, message: string) => ({ sha, commit: { message } })
+  const file = (filename: string, patch: string) => ({ filename, status: 'modified', sha: 'x', patch })
+  const [mine, fix, merge, theirs] = [
+    commit(first, 'The approved change'),
+    commit('d1', 'Fix the sign-in button\n\nDetails'),
+    commit(second, "Merge branch 'main'"),
+    commit('d2', 'Somebody else’s work'),
+  ]
+  const same = file('src/page.ts', '@@ -1,2 +1,2 @@ top\n-a\n+b')
+  const before = { commits: [mine], total_commits: 1, files: [same] }
+  if (path.startsWith('compare/main...' + first)) return before
+  if (path.startsWith('compare/main...'))
+    return {
+      commits: [mine, fix, merge],
+      total_commits: 3,
+      files: [file('src/page.ts', '@@ -9,2 +9,2 @@ top\n-a\n+b'), file('src/sign-in.ts', '@@ -1 +1 @@\n-c\n+d')],
+    }
+  return { commits: [fix, theirs, merge], total_commits: 3, files: [file('src/theirs.ts', '')] }
+}
+
+/** The owner approved the first commit on a card, and the merge is on. */
+async function approvedOnCard(
+  t: TestContext,
+  answer = (run: Run) => press(run, 'Merge'),
+  words = 'Have a look at the login page',
+) {
+  const run = await chain(t, words)
+  assert.ok('card' in (await ask(run)))
+  answer(run)
+  assert.ok(!('card' in (await ask(run))))
+  return run
+}
+const typed = (run: Run) => {
+  readPlainly(run.p, () => approved('yep, go for it'))
+  const card = run.cards().at(-1)!
+  run.p.answerAssignmentQuestion({ ...card, thread: run.thread } as never, 'yep, go for it', true)
+  run.p.run("update tasks set state='running' where id=?", card.task)
+}
+const noModel = (run: Run) => useReader(run.p, async () => assert.fail('no model is asked'))
+
+test('a card approval covers later commits that only bring in the base branch, without a model or a card', async (t) => {
+  for (const answer of [undefined, typed]) {
+    const run = await approvedOnCard(t, answer)
+    const before = run.p.one('select expires from saved_merge_approvals').expires
+    noModel(run)
+    const seen: unknown[] = []
+    const carries = async (...args: unknown[]) => {
+      seen.push(args.slice(0, 4))
+      return true
+    }
+    const waiting = { contexts: [unit], carries, required: [{ name: 'unit', state: 'QUEUED' }] }
+    assert.equal((await poll(run, { ...waiting, head: second })).merged, false, 'its checks still count')
+    assert.equal((await poll(run, { ...waiting, head: second })).merged, false)
+    assert.deepEqual(seen, [[slug, 'main', [first], second]], 'compared once')
+    const merged = await poll(run, { head: third, contexts: [unit], carries })
+    assert.equal(merged.merged, true, merged.detail)
+    assert.deepEqual(seen[1], [slug, 'main', [first, second], third], 'and again for the next commit')
+    assert.equal(run.cards().length, 1)
+    assert.equal(run.p.one('select expires from saved_merge_approvals').expires, before)
+  }
+})
+
+test('any other new commit brings up one card with what changed, once its required checks pass', async (t) => {
+  const run = await approvedOnCard(t)
+  const options = { head: second, contexts: [unit], carries: ownChange, compare: pushed }
+  for (const state of ['QUEUED', 'FAILURE']) {
+    const held = await poll(run, { ...options, required: [{ name: 'unit', state }] })
+    assert.deepEqual([held.merged, run.cards().length], [false, 1], state)
+    assert.match(held.detail, /asks you once its required checks pass/)
+  }
+  for (let i = 0; i < 3; i++) assert.deepEqual((await poll(run, options)).writes, [])
+  assert.equal(run.cards().length, 2)
+  const card = run.cards()[1]
+  const { context, merge } = JSON.parse(card.scope)
+  assert.equal(merge.head, second)
+  assert.match(context, /You approved aaaaaaaaaaaa/)
+  assert.match(context, /- Fix the sign-in button\n- Merge branch 'main'/)
+  assert.match(context, /Files:\n- src\/sign-in\.ts$/)
+  assert.doesNotMatch(context, /Somebody else|theirs\.ts|page\.ts|The approved change/)
+  noModel(run)
+  press(run, 'Merge')
+  const job = run.running(card.task)
+  await requestOwnerMerge(run.p, job.principal, { target: url(42) }, AbortSignal.timeout(5000), lookup('main', second))
+  const merged = await poll(run, options)
+  assert.equal(merged.merged, true, merged.detail)
+  assert.equal(run.cards().length, 2)
+})
+
+test('Not now on the card for a new commit holds the merge, also for the commits after it', async (t) => {
+  const run = await approvedOnCard(t)
+  await poll(run, { head: second, contexts: [unit], carries: ownChange, compare: pushed })
+  press(run, 'Not now')
+  for (const head of [second, third]) {
+    const held = await poll(run, { head, contexts: [unit], carries: onlyMain, compare: pushed })
+    assert.deepEqual([held.merged, held.writes], [false, []])
+    assert.match(held.detail, /You chose not to merge this now/)
+  }
+  assert.equal(run.cards().length, 2)
+})
+
+test('an outage while the commits are compared holds the merge, and after an hour the owner is asked', async (t) => {
+  const run = await approvedOnCard(t)
+  const options = { head: second, contexts: [unit], carries: outage, compare: pushed }
+  const held = await poll(run, options)
+  assert.deepEqual([held.merged, run.cards().length], [false, 1])
+  assert.match(held.detail, /checking what changed/)
+  run.p.run("update watch_events set at=at-3700000 where stamp like 'new-commit-unproven:%'")
+  const failing = () => {
+    throw Error('GitHub is down')
+  }
+  assert.equal((await poll(run, { ...options, compare: failing })).merged, false)
+  assert.equal(run.cards().length, 2)
+  assert.match(JSON.parse(run.cards()[1].scope).context, /could not list what changed/)
+})
+
+test('a carried approval still ends with new words, a commit the owner wrote out, or its age', async (t) => {
+  const ways: Record<string, (run: Run) => void> = {
+    'a hold sent while the commits are compared': (run) => {
+      readPlainly(run.p, () => verdict('held', 'wait, not yet'))
+      run.say('wait, not yet, leave #42 open', run.thread, run.lead.task.id)
+    },
+    'an approval that ran out': (run) => run.p.run('update saved_merge_approvals set expires=1'),
+    'the approval now comes from another card': (run) => {
+      const [card] = run.cards()
+      const copy = {
+        ...card,
+        id: 'another-card',
+        scope: JSON.stringify({ merge: { ...JSON.parse(card.scope).merge, head: third } }),
+      }
+      const names = Object.keys(copy)
+      run.p.run(`insert into cards(${names}) values(${names.map(() => '?')})`, ...(Object.values(copy) as string[]))
+      run.p.run(
+        "update events set body=json_set(body,'$.request','another-card') where json_extract(body,'$.request')=?",
+        card.id,
+      )
+    },
+    'the merge turned off': (run) => run.p.run('delete from watch_merge'),
+  }
+  for (const [name, change] of Object.entries(ways)) {
+    const run = await approvedOnCard(t)
+    let changed = false
+    const carries = async () => {
+      if (!changed) change(run)
+      changed = true
+      return true
+    }
+    const w = run.p.one('select id from github_watches')
+    const go = () => poll(run, { head: second, contexts: [unit], carries })
+    const tried = await go().catch((error) => {
+      assert.equal(name, 'the merge turned off', String(error))
+      return { merged: false, writes: [] }
+    })
+    assert.deepEqual([tried.merged, tried.writes], [false, []], name)
+    if (run.p.rows('select 1 from watch_merge where watch=?', w.id).length)
+      assert.equal((await go()).merged, false, name)
+  }
+  const run = await approvedOnCard(t, undefined, `Have a look at #42, I mean ${first}`)
+  const held = await poll(run, { head: second, contexts: [unit], carries: onlyMain, compare: pushed })
+  assert.deepEqual([held.merged, held.writes, run.cards().length], [false, [], 2], held.detail)
+})
+
+test('an agent that asks again before the commits are compared is told to wait, so the owner gets no needless card', async (t) => {
+  const run = await approvedOnCard(t)
+  run.p.run("update github_watches set snapshot=json_set(snapshot,'$.head',?)", second)
+  const again = await ask(run, 'lead', lookup('main', second))
+  assert.ok(!('card' in again))
+  assert.match(again.text, /Wolfpack compares the new commit/)
+  assert.equal(run.cards().length, 1)
+  assert.equal((await poll(run, { head: second, contexts: [unit], carries: onlyMain })).merged, true)
+})
+
+test('work the owner wanted first counts for a carried commit, and the merge says which commit was checked', async (t) => {
+  const phone = 'merge once you have checked it on a phone'
+  const afterCheck = async () => {
+    const run = await chain(t, 'Have a look at the login page')
+    await ask(run)
+    readPlainly(run.p, () => approved(phone, ['their_other_requests'], 'once you have checked it on a phone'))
+    const card = run.cards().at(-1)!
+    run.p.answerAssignmentQuestion({ ...card, thread: run.thread } as never, phone, true)
+    run.p.run("update tasks set state='running' where id=?", card.task)
+    await assert.rejects(ask(run), /checked it on a phone.*note/)
+    await ask(run, 'lead', lookup(), 42, 'Opened it on a phone, the page fits.')
+    return run
+  }
+  const run = await afterCheck()
+  noModel(run)
+  const merged = await poll(run, { head: second, contexts: [unit], carries: onlyMain })
+  assert.equal(merged.merged, true, merged.detail)
+  assert.match(
+    merged.detail,
+    /Merged into main · What you wanted done first was checked at a{12}; only main came in since/,
+  )
+  const same = await poll(await afterCheck(), { contexts: [unit] })
+  assert.deepEqual([same.merged, same.detail], [true, 'Merged into main'])
+  // A commit that changes more asks the owner again, so the old check does not count for it.
+  const other = await afterCheck()
+  const held = await poll(other, { head: second, contexts: [unit], carries: ownChange, compare: pushed })
+  assert.deepEqual([held.merged, held.writes, other.cards().length], [false, [], 2])
 })
 
 test('a condition that was not met and a watch stopped after the approval ask the owner once, and nothing merges', async (t) => {

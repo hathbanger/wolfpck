@@ -36,7 +36,7 @@ test('earlier history is still an action in the transcript only when the thread 
 test('the chat stack leaves bottom avoidance to SwiftUI on iPhone without shrinking Send', () => {
   const dock = chat.slice(chat.indexOf('private func composerDock('), chat.indexOf('private func composerContext('))
   const composer = chat.slice(chat.indexOf('private func composer('), chat.indexOf('private func pickPhotos('))
-  assert.match(chat, /else \{\s+(?:attachmentStaging\(palette\)\s+)?composerDock\(palette\)\s+\}\s+\}(?:\s+\/\/[^\n]*)?(?:\s+\.animation\([^\n]*\n[^\n]*\))?\s+\.frame\(maxWidth: \.infinity, maxHeight: \.infinity\)\s+\}/)
+  assert.match(chat, /else \{\s+sideStrip\(palette\)\s+attachmentStaging\(palette\)\s+composerDock\(palette\)\s+\}\s+\}(?:\s+\/\/[^\n]*)?(?:\s+\.animation\([^\n]*\n[^\n]*\))?\s+\.frame\(maxWidth: \.infinity, maxHeight: \.infinity\)\s+\}/)
   assert.match(dock, /\.padding\(\.bottom, UIDevice\.current\.userInterfaceIdiom == \.phone \? 0 : 7\)/)
   assert.doesNotMatch(dock, /ignoresSafeArea|safeAreaInset/)
   assert.match(composer, /axis: \.vertical\)[\s\S]*?\.lineLimit\(typeSize\.isAccessibilitySize \? 1\.\.\.2 : 1\.\.\.5\)[\s\S]*?\.focused\(\$composerFocused\)/)

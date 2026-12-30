@@ -105,10 +105,10 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
   const personalContext = personal && !taskScopedContext
   const profile = taskScopedContext ? [] : p.profileFacts(t.owner, t.input)
   const memory = taskScopedContext || telegramRepository ? {} : notebook(p, t.owner)
-  const { learned, learnedVersion } =
+  const { learned, learnedVersion, readableVersions } =
     personalContext && !telegramRepository
       ? guidanceContext(p, t.owner, t.input)
-      : { learned: [], learnedVersion: null }
+      : { learned: [], learnedVersion: null, readableVersions: [] }
   const personalWork = personal && !followup && !t.parent
   const operatorLane = !ch.peer && !group && !t.parent ? taskOperatorLane(p, t.id) : undefined
   const personalWorkContext = personalWork && personalContext
@@ -168,6 +168,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
     memory,
     learned,
     learnedVersion,
+    readableVersions,
     personalWork,
     operatorLane,
     personalWorkContext,

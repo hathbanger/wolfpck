@@ -121,6 +121,7 @@ export const teamTools = {
       z.object({ card: str, open: z.boolean().optional(), alreadyAnswered: z.boolean().optional() }),
       z.object({ settled: str, decision: str, quote: str, reason: str, answering: str.optional() }),
       z.object({ recorded: str }),
+      z.object({ outdated: str }),
       z.object({ build: str, child: str.optional(), thread: str.optional() }),
     ]),
   ),

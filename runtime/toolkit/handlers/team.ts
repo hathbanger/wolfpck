@@ -29,6 +29,7 @@ import {
 import { recordAssignmentLaunch, stageAssignmentApproval } from '../../assignment-approval.ts'
 import { asksForAssignmentApproval } from '../../consultation.ts'
 import { holdBuilderQuestion } from '../../issue-builder-view.ts'
+import { holdOutdatedQuestion } from '../../update-refusals.ts'
 import { scrub, deny, KitError, readOnlyEffects, type Row } from '../contracts.ts'
 import { holdForSource, sharedSourceBlocker, tagSourceCard } from '../source-recovery.ts'
 import { handoffTier, setTaskTier } from '../../model-usage.ts'
@@ -178,7 +179,10 @@ async function teamAskOwnerTool(inv: InvokeState): Promise<'settled' | void> {
       const blocker = sharedSourceBlocker(p, task, c, a.question)
       if (!blocker && wentUnanswered(p, task.id)) throw new KitError('limited', alreadyUnanswered)
       if (!blocker && !a.answers && startedByAgent(p, task.root)) throw new KitError('limited', evidenceIsNotTheirs)
-      if (!post && !blocker) return
+      if (!post && !blocker) {
+        const outdated = !a.screened && holdOutdatedQuestion(p, c.run, key, { root: task.root, member: task.owner })
+        return outdated ? { outdated } : undefined
+      }
       if (a.answer) {
         const target = p.ownerQuestionTarget(task)
         p.event(target.thread, task.id, target.author, 'text', {
@@ -209,9 +213,14 @@ async function teamAskOwnerTool(inv: InvokeState): Promise<'settled' | void> {
   const data = settled as Row
   result.data = data
   const unposted =
-    data.settled && a.answer ? ' Your answer text was not posted either, so include it in your reply.' : ''
-  result.summary =
-    data.decision === 'already_answered'
+    (data.settled || data.outdated) && a.answer
+      ? ' Your answer text was not posted either, so include it in your reply.'
+      : ''
+  result.summary = data.outdated
+    ? 'Not posted. Wolfpack was updated since this job was refused or failed at: ' +
+      data.outdated +
+      '. If your question depends on one of those results, check the current state and try it again first. If it does not, or the new attempt fails too, ask again and the question is posted.'
+    : data.decision === 'already_answered'
       ? 'Not posted. The owner already said: “' +
         clipSummary(data.quote, 240) +
         '”' +

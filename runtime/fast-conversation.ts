@@ -395,7 +395,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
       turn.member,
     ).length > 0
   const privateNote = privateChat ? notebook(p, turn.member) : undefined
-  const { learned, learnedVersion } = privateChat ? guidanceContext(p,turn.member,text) : { learned:[], learnedVersion:null }
+  const { learned, learnedVersion, readableVersions } = privateChat ? guidanceContext(p,turn.member,text) : { learned:[], learnedVersion:null, readableVersions:[] }
   const readHistory = (selected?: string) => p
     .rows(
       `select e.id,e.author,coalesce(a.name,e.author) speaker,${selected ? "json_extract(e.body,'$.text')" : "substr(json_extract(e.body,'$.text'),1,1800)"} text
@@ -410,7 +410,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
     and (e.author='owner' or e.rowid>? or json_extract(e.body,'$.conversationTurn') is not null)
     and (json_extract(e.body,'$.privateRevision') is null or
       (e.author=? and json_extract(e.body,'$.privateRevision')=?))
-    and (json_extract(e.body,'$.learnedVersion') is null or json_extract(e.body,'$.learnedVersion')=?)
+    and (json_extract(e.body,'$.learnedVersion') is null or json_extract(e.body,'$.learnedVersion') in (select value from json_each(?)))
     and json_extract(e.body,'$.workingRequest') is null and json_extract(e.body,'$.relayReceipt') is null
     and json_extract(e.body,'$.wateringRecall') is null
     and not exists(select 1 from relay_decisions d where d.source=e.id)
@@ -423,7 +423,7 @@ function assembleContext(p: Pack, turn: Row, text: string): AssistantContext {
       privateNote?.boundary ?? 0,
       turn.member,
       privateNote?.id ?? null,
-      learnedVersion,
+      JSON.stringify(readableVersions),
       ...(selected ? [selected] : []),
     )
     .reverse()

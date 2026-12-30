@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { EventEmitter, once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -14,6 +14,17 @@ import {
   resetInstalledBinaryCacheForTest,
   verifyInstalledBinaryPath,
 } from '../runtime/codex-account.ts'
+
+// Wolfpack refuses to start any other version, so a bump of the package alone stops every agent on ChatGPT.
+test('the Codex that npm installs is the version Wolfpack accepts', () => {
+  const read = (file: string) => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
+  const { packages } = read('package-lock.json')
+  const next = `Try ChatGPT agents with the new version first, then change guardedCodexVersion with the package.`
+  assert.equal(read('package.json').dependencies['@openai/codex'], guardedCodexVersion, next)
+  assert.equal(packages['node_modules/@openai/codex'].version, guardedCodexVersion, next)
+  for (const chip of ['arm64', 'x64'])
+    assert.equal(packages['node_modules/@openai/codex-darwin-' + chip].version, `${guardedCodexVersion}-darwin-${chip}`, next)
+})
 
 test('native guard preserves membership contention and releases after exit, disconnect or timeout', {
   skip: process.env.WOLFPACK_CODEX_GUARD_PROOF !== '1', timeout: 15000,

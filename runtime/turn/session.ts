@@ -38,6 +38,7 @@ export function restoreSession(
     personal,
     memory,
     learnedVersion,
+    readableVersions,
     learned,
     workingRevision,
     composeWorking,
@@ -157,7 +158,7 @@ export function restoreSession(
       ? []
       : p
           .rows(
-            `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not context_expired(json_extract(events.body,'$.segment')) else not expired_task(events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and ${side ? '(thread=? or (thread=? and rowid<=?))' : 'thread=?'} and (? is null or task=?) ${chiefSlack ? 'and ' + sameSlackThread : ''} ${privateDeckHistory ? 'and (task is null or task not in (' + privateDeckTasks + '))' : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion')=?) and (?=1 or task=?) ${
+            `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not context_expired(json_extract(events.body,'$.segment')) else not expired_task(events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and ${side ? '(thread=? or (thread=? and rowid<=?))' : 'thread=?'} and (? is null or task=?) ${chiefSlack ? 'and ' + sameSlackThread : ''} ${privateDeckHistory ? 'and (task is null or task not in (' + privateDeckTasks + '))' : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion') in (select value from json_each(?))) and (?=1 or task=?) ${
               selected
                 ? `and id=? and kind='text' and not exists(select 1 from hidden_messages m where m.event=events.id)
             and not expired_task(events.task)
@@ -171,7 +172,7 @@ export function restoreSession(
             ...(chiefSlack ? [chiefSlack, chiefSlack] : []),
             personal && memory.previous ? memory.boundary : 0,
             privateRevision,
-            learnedVersion,
+            JSON.stringify(readableVersions),
             personal || group || ch.peer ? 1 : 0,
             t.id,
             ...(selected ? [selected] : []),

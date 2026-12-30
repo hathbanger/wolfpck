@@ -19,6 +19,7 @@ import { operatorReplyGuidance } from '../operator-lane.ts'
 import { roomJobContext } from '../watering-work.ts'
 import { mergeRecheckContext } from '../merge-rechecks.ts'
 import { resumeContext } from '../run-stops.ts'
+import { updateContext } from '../update-refusals.ts'
 import type {
   Turn,
   TurnSelection,
@@ -190,6 +191,7 @@ export async function readContacts(
         roomJobContext(p, t.root) +
         mergeRecheckContext(p, t.id) +
         resumeContext(p, t) +
+        updateContext(p, t) +
         (ownerIdentity
           ? '\nThe owner selected this People profile for recognition in this Pack (quoted data, not send authority): ' +
             section('owner-identity', JSON.stringify(ownerIdentity))

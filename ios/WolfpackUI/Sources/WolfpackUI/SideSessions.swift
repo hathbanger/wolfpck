@@ -84,7 +84,8 @@ private struct SideStateIcon: View {
             switch state {
             case .needsYou: Image(systemName: "questionmark.circle.fill")
             case .stuck: Image(systemName: "exclamationmark.circle.fill")
-            case .sleeping: Image(systemName: "moon.fill")
+            case .sleeping, .resting: Image(systemName: "moon.fill")
+            case .waiting: Image(systemName: "clock")
             case .returned: Image(systemName: "checkmark.circle")
             case .stopped: Image(systemName: "stop.circle")
             case .working, .returning, .stopping: Image(systemName: "circle.fill").imageScale(.small)
@@ -97,6 +98,14 @@ private struct SideStateIcon: View {
     }
 }
 
+@ViewBuilder private func withSideLabel<Content: View>(_ side: SideSession, @ViewBuilder content: @escaping (String) -> Content) -> some View {
+    if side.state == .waiting {
+        TimelineView(.everyMinute) { tick in content(side.label(at: tick.date)) }
+    } else {
+        content(side.state.label)
+    }
+}
+
 private struct SideLine: View {
     let side: SideSession
     let palette: WolfpackPalette
@@ -104,10 +113,13 @@ private struct SideLine: View {
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var detail: String { [side.state.label, side.wait].compactMap { $0 }.joined(separator: " · ") }
-
     var body: some View {
-        Button(action: open) {
+        withSideLabel(side) { label in line(label) }
+    }
+
+    private func line(_ label: String) -> some View {
+        let detail = [label, side.wait].compactMap { $0 }.joined(separator: " · ")
+        return Button(action: open) {
             Group {
                 if roomy {
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -134,9 +146,12 @@ private struct SideLine: View {
                     HStack(spacing: 7) {
                         SideStateIcon(state: side.state, palette: palette)
                         Text(side.goal).foregroundStyle(palette.ink)
-                        Text(side.state.label).fontWeight(.semibold).layoutPriority(1)
+                            .frame(minWidth: side.state == .waiting ? 72 : nil, alignment: .leading)
+                        Text(label).fontWeight(.semibold).layoutPriority(1)
                             .foregroundStyle(side.state.needsAttention ? palette.accent : palette.quiet)
-                        if let wait = side.wait { Text(wait).foregroundStyle(palette.quiet) }
+                        if let wait = side.wait {
+                            Text(wait).foregroundStyle(palette.quiet).layoutPriority(side.state == .waiting ? -1 : 0)
+                        }
                     }
                     .lineLimit(1)
                     .font(WolfpackType.font(13, relativeTo: .caption))
@@ -148,7 +163,7 @@ private struct SideLine: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(side.goal)
-        .accessibilityValue([side.state.label, side.wait].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(detail)
         .accessibilityHint("Opens its record")
     }
 }
@@ -390,9 +405,9 @@ private struct SideRecordView: View {
                 .lineLimit(focused ? 1 : 5)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 SideStateIcon(state: record.state, palette: palette)
-                Text(record.state.label).fontWeight(.semibold)
+                withSideLabel(record.session) { label in Text(label).fontWeight(.semibold) }
                     .foregroundStyle(record.state.needsAttention ? palette.accent : palette.quiet)
-                if let missing = record.missing {
+                if let missing = record.state == .waiting ? record.session.wait : record.missing {
                     Text(missing).foregroundStyle(palette.quiet).lineLimit(focused ? 1 : 4)
                 }
             }

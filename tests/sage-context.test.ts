@@ -11,7 +11,7 @@ import { createWorkshop, developmentCheckout } from '../runtime/workshop/workspa
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installSkillTables } from '../runtime/workshop/skills.ts'
 import { setAutonomy } from '../runtime/workshop/autonomy.ts'
-import { dispatchMemoryReviews, finishMemoryReview, learnedGuidance, memoryReviewForTask, undoMemoryReview } from '../runtime/workshop/memory-reviews.ts'
+import { dispatchMemoryReviews, finishMemoryReview, guidanceContext, learnedGuidance, memoryReviewForTask, undoMemoryReview } from '../runtime/workshop/memory-reviews.ts'
 
 function fixture(t: test.TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'sage-context-'))
@@ -63,6 +63,25 @@ test('one-off cannot replace a durable correction; undo restores its predecessor
   assert.deepEqual(selected(), ['Price invoices in euros.'])
   p.run('insert into hidden_messages(event) values(?)', first.source)
   assert.deepEqual(selected(), [])
+})
+
+test('a hidden correction retires its own replies without hiding new replies on other topics', t => {
+  const { p, member, review } = fixture(t)
+  review('invoices', 'For future invoices use francs.', 'Price invoices in francs.')
+  review('traffic', 'For future traffic reports include a date.', 'Include a date in traffic reports.')
+  const correction = review('invoices', 'For future invoices use euros.', 'Price invoices in euros.')
+  const before = guidanceContext(p, member)
+  assert.ok(before.learnedVersion)
+  p.run('insert into hidden_messages(event) values(?)', correction.source)
+  const after = guidanceContext(p, member)
+  assert.deepEqual(after.learned.map(value => value.topic), ['traffic'])
+  assert.ok(after.learnedVersion)
+  assert.ok(after.readableVersions.includes(after.learnedVersion))
+  assert.ok(!after.readableVersions.includes(before.learnedVersion))
+  review('travel', 'For future travel plans include stops.', 'List stops in travel plans.')
+  const later = guidanceContext(p, member)
+  assert.ok(later.readableVersions.includes(after.learnedVersion))
+  assert.ok(!later.readableVersions.includes(before.learnedVersion))
 })
 
 test('seven direct requests persist grounded replies with a fixed preference-reading provider', async t => {
@@ -120,5 +139,40 @@ test('changing topic retains an authorized reply; hiding its source still retire
     assert.equal(await ask('What did you just say?'),'Earlier answer is visible.')
     p.run('insert into hidden_messages(event) values(?)',source)
     assert.equal(await ask('What did you just say?'),'No accessible answer.')
+  } finally { chat.stop() }
+})
+
+test('a reply stays quotable after new and corrected lessons, and goes when one of its own is withdrawn', async t => {
+  const { p, w, thread, member, review } = fixture(t)
+  review('invoices', 'For future invoices use francs.', 'Price invoices in francs.')
+  setConversationModel(p, member, 'fixture')
+  const quoted: string[] = []
+  const chat = new FastConversation(new Set([p]), async () => { throw Error('unexpected broker') }, () => {}, async (_p,_t,_b,_s,payload) => {
+    quoted.push(JSON.parse(payload).quote?.text ?? '')
+    return { text:JSON.stringify({action:'reply',text:'Answer ' + quoted.length}) }
+  })
+  async function ask(text: string, replyTo?: string) {
+    const {id} = p.tx(()=>acceptConversationMessage(p,thread,randomUUID(),text,{replyTo}))
+    chat.tick()
+    for (let n=0;n<200;n++) {
+      const reply = p.rows("select id,json_extract(body,'$.text') text from events where thread=? and author=? and json_extract(body,'$.conversationTurn')=?",thread,member,id)[0]
+      if (reply) return reply
+      await delay(10)
+    }
+    return undefined
+  }
+  try {
+    const first = await ask('Which currency for invoices?')
+    assert.equal(first?.text,'Answer 1')
+    review('traffic', 'For future traffic reports, include a date.', 'Include a date in traffic reports.')
+    assert.ok(await ask('Where is this?',first.id),'a new lesson')
+    const correction = review('invoices', 'Correction: for future invoices use euros.', 'Price invoices in euros.')
+    const later = await ask('And where is this?',first.id)
+    assert.ok(later,'a corrected lesson')
+    assert.deepEqual(quoted,['','Answer 1','Answer 1'])
+    // The later reply was written with the correction, the first one without it.
+    undoMemoryReview(w, w.one('select event from workshop_memory_news where task=?', correction.task).event)
+    assert.equal(await ask('Is this still right?',later.id),undefined,'its own lesson was undone')
+    assert.ok(await ask('And this one?',first.id),'its own lessons remain')
   } finally { chat.stop() }
 })

@@ -97,7 +97,8 @@ function pressed(p: Pack, request: Request, action: ProposedAction, target: Pull
     (one) => !['a teammate passing the work on', 'the job Wolfpack opened'].includes(one.limitsOnly ?? ''),
   )
   const card = last && !last.limitsOnly && mergeCards(p, request.lead.root, target).find((one) => one.event === last.id)
-  if (!card || card.state !== 'submitted' || card.head !== target.head || card.base !== target.base) return
+  if (!card || card.state !== 'submitted' || !cardCommits(card).includes(target.head) || card.base !== target.base)
+    return
   const answer = JSON.parse(card.answer ?? '{}').answer
   if (answer !== last.text || ![mergeAnswer, notNowAnswer].includes(answer)) return
   if (answer === mergeAnswer && card.answered + decisionLifetime <= Date.now()) return
@@ -146,10 +147,47 @@ function cardCommit(request: Request, event: string | undefined, head: string) {
   return named.length ? (named.some((word) => head.startsWith(word)) ? 'this' : 'another') : undefined
 }
 
+/** The commits an answered card covers: its own, and later ones proven to add nothing but the base branch. */
+export const cardCommits = (card: Row): string[] => [
+  String(card.head),
+  ...(JSON.parse(card.scope).merge?.carried ?? []).map(String),
+]
+
+/**
+ * Lets an approval given on a merge card cover a later commit. Only call it with proof that the commit adds nothing but
+ * the base branch. What was read or pressed stays as it was, its age included, so no model is asked.
+ */
+export function carryApproval(p: Pack, task: Row, card: Row, target: PullTarget) {
+  p.run(
+    "update cards set scope=json_set(scope,'$.merge.carried',json(?)) where id=?",
+    JSON.stringify([...cardCommits(card).slice(1), target.head]),
+    card.id,
+  )
+  const request = ownerRequest(p, task, about(target))
+  if (!request) return
+  const { root, owner } = request.lead
+  const before = p.rows(
+    `select * from owner_decisions where root=? and kind='merge' and decision='approved' and quoted=? and digest=?
+      and json_extract(action,'$.facts.repository')=? and json_extract(action,'$.facts.pull_request')=?
+      and json_extract(action,'$.facts.target_branch')=? and json_extract(action,'$.facts.head_commit') in (select value from json_each(?))
+      order by at desc,rowid desc limit 1`,
+    ...[root, card.event, saidDigest(request.said), target.repo, target.number, target.base],
+    JSON.stringify(cardCommits(card)),
+  )[0]
+  const quoted = request.said.find((one) => one.id === card.event)
+  // New words from the owner get a reading of their own.
+  if (!before || !quoted) return
+  const { decision, quote, condition, source, evidence } = before
+  const verdict = { decision, quote, condition, waits_for: JSON.parse(before.waits_for) }
+  const scope = { root, member: owner, task: task.id }
+  const carried = recordDecision(p, scope, request.said, mergeAction(p, root, target), verdict, source, quoted)
+  if (evidence) recordEvidence(p, carried, evidence)
+}
+
 /** A commit the owner approved by name or on a card. Any other approval follows the pull request to new commits. */
 function pinnedHead(p: Pack, request: Request, decision: Decision, target: PullTarget) {
   const card = mergeCards(p, request.lead.root, target).find((one) => one.event === decision.quoted)
-  if (card) return String(card.head)
+  if (card) return cardCommits(card).find((one) => one === target.head) ?? String(card.head)
   if (cardCommit(request, decision.quoted, target.head) === 'this') return target.head
   const named = request.said.some(
     (one) =>
@@ -193,10 +231,13 @@ function outcome(p: Pack, task: Row, request: Request, decision: Decision, targe
       condition: decision.condition,
     }
   const head = pinnedHead(p, request, decision, target)
+  const onCard = mergeCards(p, request.lead.root, target).some(
+    (one) => one.event === decision.quoted && cardCommits(one).includes(target.head),
+  )
   if (
     (head && head !== target.head) ||
     namedCommit(request.said, target.head) === 'another' ||
-    cardCommit(request, decision.quoted, target.head) === 'another'
+    (cardCommit(request, decision.quoted, target.head) === 'another' && !onCard)
   )
     return { state: 'ask', why: 'This pull request is not at the commit you approved.' }
   if (decision.waits_for.includes('their_other_requests') && !decision.evidence)

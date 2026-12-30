@@ -1,3 +1,4 @@
+import { buildInfo } from '../version.ts'
 import { settledFor } from '../side-answers.ts'
 import { inheritOutside } from '../outside-content.ts'
 import { recordTaskInbox, taskInboxAccess } from '../task-inbox.ts'
@@ -166,6 +167,7 @@ export function trackSources(
         file,
         JSON.stringify({
           ...manifest,
+          build: buildInfo().commit,
           ...('opened' in plan.attachments && { openedFiles: plan.attachments.opened }),
           promptMeasure: { ...plan.promptMeasure, at: Date.now() },
           toolContext: {

@@ -248,6 +248,6 @@ export function asksWithoutStopping(data: unknown) {
   return (
     !!data &&
     typeof data === 'object' &&
-    ('open' in data || 'alreadyAnswered' in data || 'settled' in data || 'recorded' in data)
+    ('open' in data || 'alreadyAnswered' in data || 'settled' in data || 'recorded' in data || 'outdated' in data)
   )
 }

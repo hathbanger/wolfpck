@@ -38,6 +38,62 @@ final class SideSessionsTests: XCTestCase {
         XCTAssertEqual(SideSessions.strip([], held: nil).lines, 0)
     }
 
+    func testWaitingQuestStaysInTheStripAndOpensItsRecord() throws {
+        let item = """
+        {"id":"q","thread":"tq","goal":"Watch the PR","state":"waiting","open":true,"from":0,"entries":[],
+         "waitingOn":[{"name":"Porter","state":"queued","at":1800000000000}]}
+        """
+        let list = try XCTUnwrap(SideSessionList(json("""
+        {"on":true,"sides":[{"id":"a","goal":"Build","state":"working"},\(item),{"id":"b","goal":"Pick","state":"needs you"}]}
+        """)))
+        XCTAssertEqual(SideSessions.strip(list.open, held: nil).shown.map(\.id), ["b", "q", "a"])
+        let side = try XCTUnwrap(list.open.first { $0.id == "q" })
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(side.label(at: start.addingTimeInterval(-60)), "Waiting on Porter")
+        XCTAssertEqual(side.label(at: start.addingTimeInterval(59)), "Waiting on Porter")
+        XCTAssertEqual(side.label(at: start.addingTimeInterval(60)), "Waiting on Porter · 1m")
+        XCTAssertEqual(side.label(at: start.addingTimeInterval(143 * 60)), "Waiting on Porter · 2h 23m")
+        XCTAssertEqual(side.wait, "Question queued")
+        XCTAssertFalse(side.state.needsAttention)
+        let record = try XCTUnwrap(SideRecord(json(item)))
+        XCTAssertEqual(record.session, side)
+        XCTAssertTrue(record.canEnd)
+    }
+
+    func testWaitingLabelsHandleMissingDatesAndRevealOnlyTheOldestQuestionStatus() throws {
+        let side = try XCTUnwrap(SideSession(json("""
+        {"id":"q","goal":"Watch","state":"waiting","waitingOn":[
+          {"name":"Maya","state":"paused","at":null},{"name":"Lee","state":"running","at":1800000000000}]}
+        """)))
+        XCTAssertEqual(side.label(at: .now), "Waiting on Maya +1")
+        XCTAssertEqual(side.wait, "Question paused")
+        let empty = try XCTUnwrap(SideSession(json("""
+        {"id":"e","goal":"Watch","state":"waiting","lastSaid":"Private note"}
+        """)))
+        XCTAssertEqual(empty.label(at: .now), "Waiting for a teammate")
+        XCTAssertNil(empty.wait)
+        let changed = try XCTUnwrap(SideSession(json("""
+        {"id":"q","goal":"Watch","state":"working","waitingOn":[{"name":"Maya","state":"paused"}]}
+        """)))
+        XCTAssertEqual(changed.label(at: .now), "Working")
+        XCTAssertNil(changed.wait)
+    }
+
+    func testRestingIdeaIsReadableAsAnEndedSession() throws {
+        let item = """
+        {"id":"i","thread":"ti","goal":"Explore","state":"resting","ended":"2026-12-29T10:00:00.000Z",
+         "open":false,"from":0,"entries":[]}
+        """
+        let list = try XCTUnwrap(SideSessionList(json("""
+        {"on":true,"sides":[\(item)]}
+        """)))
+        XCTAssertTrue(list.open.isEmpty)
+        let record = try XCTUnwrap(SideRecord(json(item)))
+        XCTAssertEqual(list.ended.first, record.session)
+        XCTAssertEqual(record.state.label, "Resting")
+        XCTAssertFalse(record.canEnd)
+    }
+
     func testOnlySideWithItsOwnNameIsTheCommand() {
         XCTAssertEqual(SideSessions.goal(in: " /side "), "")
         XCTAssertEqual(SideSessions.goal(in: "/Side  watch\nit "), "watch\nit")
