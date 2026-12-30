@@ -1,13 +1,20 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import {
+  Activity,
   ArrowDownRight,
   ArrowUpRight,
+  BookOpenCheck,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   CircleCheck,
   Info,
+  Layers,
+  ListChecks,
+  MessageCircle,
   Newspaper,
   Sparkles,
+  type LucideIcon,
 } from 'lucide-react'
 import type { WorkshopHomeView } from '../runtime/workshop/home'
 import { Face } from './Chrome'
@@ -254,6 +261,15 @@ export function CrewHighlights({ progress, member, chat }: { progress: Progress 
   )
 }
 
+function Detail({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <p className="shop-crew-line">
+      <Icon size={15} aria-hidden />
+      <span>{children}</span>
+    </p>
+  )
+}
+
 export function Crew({ progress, member, chat }: { progress: Progress } & People) {
   const [packs, showPacks] = useState(false)
   const [more, setMore] = useState(false)
@@ -321,14 +337,16 @@ export function Crew({ progress, member, chat }: { progress: Progress } & People
                 <strong>{r.helpful}</strong>
               </summary>
               <div>
-                {r.helpful} helpful uses · {r.failed} failed
-                {comparable(progress) && ` · ${r.previous} helpful in the prior period`}
+                <Detail icon={Activity}>
+                  {r.helpful} helpful uses · {r.failed} failed
+                  {comparable(progress) && ` · ${r.previous} helpful in the prior period`}
+                </Detail>
                 {progress.wins
                   .filter((win) => win.packId === r.id)
                   .map((win) => (
-                    <p key={win.author + win.name}>
+                    <Detail icon={BookOpenCheck} key={win.author + win.name}>
                       {win.name} · {win.worked} of {win.worked + win.failed} helped
-                    </p>
+                    </Detail>
                   ))}
               </div>
             </details>
@@ -349,22 +367,25 @@ export function Crew({ progress, member, chat }: { progress: Progress } & People
                 <strong>{a.total}</strong>
               </summary>
               <div>
-                <p>
+                <Detail icon={ListChecks}>
                   {a.total} completed jobs with replies · {a.previous} in the prior period
-                </p>
-                {!!highlights(a).length && <p>{highlights(a).join(' · ')}</p>}
-                {!!a.failed && <p>{plural(a.failed, 'reported miss', 'reported misses')}</p>}
+                </Detail>
+                {!!highlights(a).length && <Detail icon={Activity}>{highlights(a).join(' · ')}</Detail>}
+                {!!a.failed && (
+                  <Detail icon={CircleAlert}>{plural(a.failed, 'reported miss', 'reported misses')}</Detail>
+                )}
                 {progress.wins
                   .filter((win) => win.author === a.id)
                   .slice(0, 3)
                   .map((win) => (
-                    <p key={win.packId + win.name}>
+                    <Detail icon={BookOpenCheck} key={win.packId + win.name}>
                       {win.name} · {win.pack} · {win.worked}/{win.worked + win.failed} helped
-                    </p>
+                    </Detail>
                   ))}
-                {!!a.packs.length && <p>{a.packs.join(' · ')}</p>}
-                <button className="shop-link" onClick={() => chat(a.thread)}>
-                  Open {a.name}’s chat
+                {!!a.packs.length && <Detail icon={Layers}>{a.packs.join(' · ')}</Detail>}
+                <button type="button" className="shop-link shop-crew-line" onClick={() => chat(a.thread)}>
+                  <MessageCircle size={15} aria-hidden />
+                  <span>Open {a.name}’s chat</span>
                 </button>
               </div>
             </details>

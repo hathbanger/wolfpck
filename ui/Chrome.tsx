@@ -518,7 +518,7 @@ export function Rail({
             ))}
           </>}
         </div>
-        {pack && (
+        {pack && (series.length > 0 || hasArchivedCouncils) && (
           <Popover key={'councils-' + pack} label="Councils" className="rail-councils" trigger={<><Landmark aria-hidden="true" /><span>Councils</span></>}>
             <h2>Councils</h2>
             <div className="rail-council-list">
@@ -536,7 +536,7 @@ export function Rail({
                   <small>{count} {count === 1 ? 'session' : 'sessions'}</small>
                 </button>
               ))}
-              {!series.length && <p>{councilsReady ? 'No councils in this Pack yet.' : 'Loading councils…'}</p>}
+              {!series.length && <p>No councils in this Pack yet.</p>}
             </div>
             <button type="button" disabled={!councilsReady || agents.length < 2} onClick={() => modal('Create council')}>
               <Plus /> New council

@@ -104,6 +104,20 @@
 .shop-slips li>span,.shop-fixes li>div {flex:1 1 155px;min-width:0}
 .shop-slips strong {display:block;font-weight:570;line-height:1.32}
 .shop-slips em,.shop-fixes li p {font-style:normal;color:var(--shop-soft)}
+.shop-slips .shop-auto {margin:6px 0 0;color:var(--shop-soft)}
+.shop-slips li[data-stage=you] em {color:light-dark(#a15305,#ffbb73);font-weight:600}
+.shop-slips .shop-trail {flex-basis:100%;margin:2px 0 0;padding:0;list-style:none}
+.shop-slips .shop-trail li {display:block;position:relative;padding:3px 0 7px 18px;border:0;border-left:1px solid var(--line);margin-left:5px}
+.shop-slips .shop-trail li:last-child {border-left-color:transparent;padding-bottom:0}
+.shop-slips .shop-trail li::before {content:'';position:absolute;left:-5px;top:8px;width:9px;height:9px;border-radius:50%;background:var(--shop-soft)}
+.shop-slips .shop-trail li[data-state=done]::before {background:var(--shop-good)}
+.shop-slips .shop-trail li[data-state=going]::before {background:var(--shop-accent);animation:shop-pulse 1.4s ease-in-out infinite}
+.shop-slips .shop-trail li[data-state=you]::before {background:light-dark(#a15305,#ffbb73)}
+.shop-slips .shop-trail span {color:var(--shop-soft)}
+.shop-slips .shop-trail b {font-weight:600;color:var(--ink)}
+.shop-slips .shop-trail p {margin:1px 0 0}
+@keyframes shop-pulse {50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.shop-slips .shop-trail li::before {animation:none}}
 .shop-fixes li p {max-height:160px;overflow:auto}
 .shop-fixes [data-state=done] strong {color:var(--shop-good)}
 .shop-columns {display:grid;grid-template-columns:minmax(100px,1.1fr) minmax(0,2fr) minmax(56px,.7fr) 44px;gap:10px;align-items:center}
@@ -118,6 +132,12 @@
 .shop-crew summary>span:nth-child(2){font-size:13px;color:var(--shop-soft)}
 .shop-crew summary>strong {font-weight:600}
 .shop-crew details>div,.shop-news details p {color:var(--shop-soft);padding:3px 0 10px;font-size:13px}
+.shop-crew details>div {display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
+.shop-crew .shop-crew-line {display:flex;align-items:flex-start;gap:8px}
+.shop-crew .shop-crew-line>svg {margin-top:2px}
+.shop-crew .shop-crew-line>.lucide-book-open-check {color:var(--shop-good)}
+.shop-crew .shop-crew-line>.lucide-circle-alert {color:light-dark(#a15305,#ffbb73)}
+.shop-crew button.shop-crew-line {justify-self:start;max-width:100%}
 .shop-crew details[open] summary svg {transform:rotate(90deg)}
 .shop-spark {display:flex;align-items:end;gap:1.5px;height:24px;min-width:0}
 .shop-spark i {background:color-mix(in srgb,var(--blue) 75%,var(--surface));border-radius:2px 2px 0 0;flex:1}

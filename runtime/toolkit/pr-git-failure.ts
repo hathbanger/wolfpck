@@ -2,6 +2,18 @@
 // the caller reads the unmerged files and names them itself.
 import { KitError, scrub } from './contracts.ts'
 
+/** Git could not find or read an object in the repository it worked in. What a remote says about itself does not count. */
+export const namesUnreadableObject = (error: unknown) =>
+  String((error as { stderr?: string })?.stderr ?? '')
+    .split('\n')
+    .some(
+      (line) =>
+        /^(?:fatal|error): /.test(line) &&
+        /unable to read (?:tree|blob|sha1 file|[0-9a-f]{40})|missing (?:object|blob|tree|commit)|bad (?:object|tree object)|could not parse (?:object|commit)|object .* is corrupt|does not match index|inflate|packed object .* corrupt|unable to unpack|failed to read object|unable to (?:open|find) .*object|packfile .* (?:cannot|is far too short|is truncated|invalid)/i.test(
+          line,
+        ),
+    )
+
 export function gitFailure(command: string, error: unknown, hide: string[] = []) {
   const failure = error as { killed?: boolean; code?: number | string; stderr?: string }
   const retry = ' Re-read the current PR before retrying.'

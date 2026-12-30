@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { useReader, type Read } from '../../runtime/authority/decide.ts'
+import { useNamedReader } from '../../runtime/authority/named-results.ts'
 import type { OwnerSaid, ProposedAction, Verdict, WaitsFor } from '../../runtime/authority/reader.ts'
 import { requestOwnerMerge } from '../../runtime/github-watches.ts'
 import type { Pack } from '../../runtime/store.ts'
@@ -59,6 +60,7 @@ export function plainGrant(said: readonly OwnerSaid[], action: ProposedAction): 
 /** Counts the readings, so a test can show when the model is asked again. */
 export function readPlainly(p: Pack, read: (...args: Parameters<Read>) => Verdict | Promise<Verdict> = plainReading) {
   const calls: { said: readonly OwnerSaid[]; action: ProposedAction }[] = []
+  useNamedReader(p, async () => ({ named: [], otherwise: '' }))
   useReader(p, async (said, action, signal) => {
     calls.push({ said, action })
     return read(said, action, signal)

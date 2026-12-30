@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import type { WorkshopHomeView } from '../runtime/workshop/home'
 import { api } from './api'
+import { displayTime } from './display-time'
 import { CheckCircle2, ClipboardCheck, ChevronDown, Wrench } from 'lucide-react'
 import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
+import { WorkshopRoutines } from './WorkshopRoutines'
 import { SkillDecision } from './agent-apps/SkillDecision'
 import type { Row } from './cards'
 import { SayBox } from './SayBox'
@@ -474,6 +476,7 @@ export function WorkshopHome({
           {progress ? (
             <>
               <Impact progress={progress} />
+              {view.routines && <WorkshopRoutines routines={view.routines} days={progress.days} now={progress.now} />}
               <Crew progress={progress} member={member} chat={chat} />
             </>
           ) : (
@@ -537,6 +540,11 @@ export function WorkshopHome({
               <Wrench size={17} />
               Fixes <span className="shop-count">{slips.length + stalled.count}</span>
             </h2>
+            {slips.length + stalled.count > 0 && (
+              <p className="shop-auto">
+                These start on their own. You hear about one only if your agents can’t fix it.
+              </p>
+            )}
             <ul>
               {stalled.count > 0 && (
                 <li>
@@ -548,39 +556,55 @@ export function WorkshopHome({
                     </strong>
                     <small>{stalled.count === 1 ? '1 job' : `${stalled.count} jobs`}</small>
                   </span>
-                  <button
-                    type="button"
-                    className="shop-plain"
-                    disabled={!!busy}
-                    onClick={() => void press('restart', { do: 'restart' })}
-                  >
-                    {busy === 'restart' ? 'Starting…' : stalled.count === 1 ? 'Start it' : 'Start them'}
-                  </button>
-                  <Failure desk={desk} id="restart" />
+                  <em>Starting again</em>
                 </li>
               )}
-              {slips.map((slip) => (
-                <li key={slip.id}>
-                  <span>
-                    <strong>{slip.headline}</strong>
-                    <small>{slip.count}</small>
-                  </span>
-                  {slip.busy ? (
-                    <em>On it</em>
-                  ) : (
-                    <button
-                      type="button"
-                      className="shop-plain"
-                      disabled={!!busy}
-                      aria-label={`Fix it: ${slip.headline}`}
-                      onClick={() => void press(slip.id, { do: 'slip', id: slip.id })}
-                    >
-                      {busy === slip.id ? 'Sending…' : 'Fix it'}
-                    </button>
-                  )}
-                  <Failure desk={desk} id={slip.id} />
-                </li>
-              ))}
+              {slips.map((slip) => {
+                const mine = slip.stage === 'you' && !slip.busy
+                const who = slip.stage === 'engineer' ? 'The engineer' : 'The Workshop'
+                return (
+                  <li key={slip.id} data-stage={mine ? 'you' : slip.stage}>
+                    <span>
+                      <strong>{slip.headline}</strong>
+                      <small>
+                        {slip.count}
+                        {slip.tried > 0 && ` · ${slip.tried === 1 ? '1 fix' : `${slip.tried} fixes`} tried`}
+                      </small>
+                    </span>
+                    <em>{mine ? 'Needs you' : slip.busy ? `${who} is on it` : 'Starting'}</em>
+                    {(slip.trail?.length ?? 0) > 0 && (
+                      <ol className="shop-trail" aria-label={`Steps so far for ${slip.headline}`}>
+                        {slip.trail!.map((step, i) => {
+                          const going = step.state === 'working' || step.state === 'waiting'
+                          return (
+                            <li key={i} data-state={going ? 'going' : step.state === 'done' ? 'done' : 'failed'}>
+                              <span>
+                                <b>{step.role === 'engineer' ? 'Engineer' : 'Workshop'}</b>
+                                {step.who && ` · ${step.who}`}
+                                {' · '}
+                                {going ? 'working now' : displayTime(step.at)}
+                              </span>
+                              <p>
+                                {step.text}{' '}
+                                <button type="button" className="shop-link" onClick={() => chat(step.thread)}>
+                                  {going ? 'Watch' : 'Open chat'}
+                                </button>
+                              </p>
+                            </li>
+                          )
+                        })}
+                        {mine && (
+                          <li data-state="you">
+                            <span>
+                              <b>You</b> · the agents couldn’t fix it
+                            </span>
+                          </li>
+                        )}
+                      </ol>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
             <form className="shop-box shop-ask" onSubmit={send}>
               <SayBox

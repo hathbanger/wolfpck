@@ -9,6 +9,7 @@ export { hostExecutable, hostPathExecutable } from '../toolkit/host-executable.t
 export { githubItemLink } from '../toolkit/evidence-url.ts'
 export { ownProcessesOnly } from '../sandbox.ts'
 export { storedWorkspace } from '../pack-config.ts'
+export { approvedOnCondition } from '../authority/merge.ts'
 export { trackConversationWork } from '../conversation-work.ts'
 export { runtimeChild } from '../runtime-children.ts'
 export { envelopeTextLimit, packEnvelope, type PackEnvelope } from '../pack-envelope.ts'

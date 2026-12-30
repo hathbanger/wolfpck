@@ -1,6 +1,6 @@
 import { Check, CircleDashed } from 'lucide-react'
 import { useCallback, useState } from 'react'
-import type { readIdea, FactKind, Goal, Idea, LinkKind, NeedLevel } from '../../runtime/oracle/map.ts'
+import type { FactKind, Goal, Idea, LinkKind, NeedLevel } from '../../runtime/oracle/map.ts'
 import { Button } from '../Button'
 import { api, type Row } from '../cards'
 import { externalEvidenceUrl } from '../../runtime/toolkit/evidence-url'
@@ -8,6 +8,7 @@ import { levelNames, levelOf, levels, type Need } from './layout'
 import { Talk } from './Talk'
 import { useBeat } from './useOracle'
 import { linkNames } from './WeatherMap'
+import type { ShownIdea } from '../../runtime/oracle/opened.ts'
 
 export type Change = (change: Row, done?: string) => Promise<boolean>
 
@@ -108,7 +109,7 @@ function Case({
 }) {
   // Read again when the map says the idea changed.
   const read = useCallback(
-    (): Promise<ReturnType<typeof readIdea>> => api.command('oracleIdea', { pack, id: idea.id }),
+    (): Promise<ShownIdea> => api.command('oracleIdea', { pack, id: idea.id }),
     [pack, idea.id, idea.revision],
   )
   const { value, error, again } = useBeat(read, 10_000)
@@ -206,16 +207,18 @@ function Case({
                       )}
                       {!fact.checked ? (
                         'guess'
-                      ) : externalEvidenceUrl(fact.source ?? undefined) ? (
+                      ) : fact.link || externalEvidenceUrl(fact.source ?? undefined) ? (
                         <a
                           href={fact.source!}
                           rel="noopener noreferrer"
                           onClick={(event) => {
                             event.preventDefault()
-                            void api.command('openEvidenceLink', { url: fact.source }).catch(() => undefined)
+                            void api
+                              .command(fact.link ? 'openDocumentLink' : 'openEvidenceLink', { url: fact.source })
+                              .catch(() => undefined)
                           }}
                         >
-                          checked
+                          {fact.link ? new URL(fact.link).host : 'checked'}
                         </a>
                       ) : (
                         'checked'

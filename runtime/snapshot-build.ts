@@ -11,7 +11,7 @@ import { quietWatchCheck } from './task-visibility.ts'
 import { liveMessageView } from './live-messages.ts'
 import { serialIssueBatchView } from './issue-batches.ts'
 import { packResidentState } from './pack-resident.ts'
-import { conversationTasks } from './conversation-work.ts'
+import { conversationTasks, conversationTasksShown } from './conversation-work.ts'
 import { auditorThread } from './workshop/homebase-audit.ts'
 import { permissionsResident } from './workshop/permissions-resident.ts'
 import { workshopAlphaThread } from './workshop/alpha.ts'
@@ -338,7 +338,15 @@ export function buildPackSnapshot(
     events,
     eventHistory: cursors,
     syncSeq: syncSeq(p),
-    conversationWork: conversationTasks(p).filter((task) => !archivedThreads.has(task.thread)),
+    conversationWork: (window
+      ? conversationTasksShown(
+          p,
+          work.tasks.map((task) => task.id),
+          events.map((event) => event.id),
+          true,
+        )
+      : conversationTasks(p)
+    ).filter((task) => !archivedThreads.has(task.thread)),
     groupRecipients: true,
     agentMentions: true,
     designReviewImports: true,

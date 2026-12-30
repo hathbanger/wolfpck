@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { Pack } from '../runtime/store.ts'
 import { ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { historiesSettled } from '../runtime/toolkit/pr-shared-history.ts'
 import { pullRequest } from '../runtime/toolkit/pull-request.ts'
 import { noTypedWorkspace, typedWorkspace } from './fixtures/typed-workspace.ts'
 
@@ -28,6 +38,7 @@ function setup(
   ahead: number,
   onPush?: (push: () => string) => string,
   files: Record<string, string> = {},
+  tracked = false,
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pr-push-')))
   const repo = join(dir, 'homebase')
@@ -86,18 +97,25 @@ function setup(
   git(dir, ['init', '-qb', 'staging', repo])
   git(repo, ['remote', 'add', 'origin', web])
   commit({ 'unrelated.txt': 'x\n' })
+  if (tracked) git(repo, ['fetch', '-q', remote, cut + ':refs/remotes/origin/staging'])
 
   const packs = join(dir, 'profile', 'packs')
   const p = new Pack(packs, randomUUID(), 'North')
   saveWorkspace(p, 'North', resolveWorkspace({ homebase: repo }, packs).settings)
   t.after(() => (p.db.close(), rmSync(dir, { recursive: true, force: true })))
-  const seen = { pushes: 0, reads: 0, deepened: false, shallow: false }
+  const seen = { pushes: 0, reads: 0, deepened: false, shallow: false, filtered: false, unreachable: 0 }
   const tip = () => git(remote, ['rev-parse', 'feature'])
   const commands = async (file: string, args: string[], cwd: string) => {
     if (file === '/usr/bin/git') {
       const mapped = args.map((arg) => (arg === web ? remote : arg))
       if (args.includes('--filter=tree:0')) seen.deepened = true
+      if (args.some((arg) => arg.startsWith('--filter='))) seen.filtered = true
       if (args.includes('ls-remote')) seen.reads++
+      if (args.includes('fetch') && seen.unreachable-- > 0)
+        throw Object.assign(Error('Command failed: git'), {
+          code: 128,
+          stderr: "fatal: unable to access 'https://github.com/': Could not resolve host: github.com\n",
+        })
       if (!args.includes('push')) return git(cwd, mapped)
       seen.pushes++
       seen.shallow = existsSync(join(cwd, '.git', 'shallow'))
@@ -139,6 +157,15 @@ function setup(
       () => {},
       commands,
     )
+  const check = () =>
+    pullRequest(
+      p,
+      c,
+      { action: 'check', target: 'https://github.com/fixture/project/pull/17', revision: tip(), tests: ['a.test.mjs'] },
+      AbortSignal.timeout(60_000),
+      () => {},
+      commands,
+    )
   const merge = () =>
     pullRequest(
       p,
@@ -162,7 +189,19 @@ function setup(
           .split('\n')
           .filter((line) => /run_command: .* fetch /.test(line))
       : []
-  return { edit, merge, seen, tip, head, target, parents, extraFetches, trace }
+  return {
+    jobs: join(realpathSync(p.dir), 'pr-jobs'),
+    edit,
+    check,
+    merge,
+    seen,
+    tip,
+    head,
+    target,
+    parents,
+    extraFetches,
+    trace,
+  }
 }
 
 test('pushing a merge asks the remote for nothing more, however far the target moved', async (t) => {
@@ -183,6 +222,62 @@ test('a short history needs no deepening and pushes the same way', async (t) => 
   assert.equal(parents(), `${head} ${target}`)
   assert.deepEqual(extraFetches(), [])
 })
+
+test('once the Pack has the history, a merge fetches no more than what is new, however far the target moved', async (t) => {
+  const { check, merge, seen, tip, head, target, parents, extraFetches } = setup(t, 90, undefined, {}, true)
+  await check()
+  await historiesSettled()
+  Object.assign(seen, { filtered: false, deepened: false })
+  assert.equal((await merge()).revision, tip())
+  assert.deepEqual([seen.filtered, seen.deepened, seen.shallow], [false, false, false])
+  assert.equal(parents(), `${head} ${target}`)
+  assert.deepEqual(extraFetches(), [])
+})
+
+test('a network failure does not cost the copy of the history', async (t) => {
+  const { check, merge, seen, jobs, tip } = setup(t, 90, undefined, {}, true)
+  await check()
+  await historiesSettled()
+  const copies = () => readdirSync(jobs).filter((name) => name.startsWith('history-'))
+  const before = copies()
+  const log = t.mock.method(console, 'error', () => {})
+  seen.unreachable = 1
+  assert.equal((await merge()).revision, tip())
+  await historiesSettled()
+  assert.deepEqual([before.length, copies()], [1, before])
+  assert.match(String(log.mock.calls[0]?.arguments[0]), /which is kept .*Could not resolve host/)
+})
+
+// The damaged pack keeps its name and size, so only reading it shows the damage.
+for (const [what, damaged, said] of [
+  ['cannot be read at all', /./, /cannot be read/],
+  ['has lost its files', / blob /, /did not work for a job/],
+] as const)
+  test(`a copy of the history that ${what} does not fail the job, and no other job gets it`, async (t) => {
+    const { check, merge, jobs, tip, head, target, parents } = setup(t, 90, undefined, {}, true)
+    await check()
+    await historiesSettled()
+    const copies = () => readdirSync(jobs).filter((name) => name.startsWith('history-'))
+    const packs = join(jobs, copies()[0], 'objects', 'pack')
+    for (const name of readdirSync(packs).filter((name) => name.endsWith('.pack'))) {
+      const bytes = readFileSync(join(packs, name))
+      const objects = execFileSync('/usr/bin/git', ['verify-pack', '-v', join(packs, name)], {
+        env: identity,
+      }).toString()
+      for (const line of objects.split('\n').filter((line) => /^[0-9a-f]{40} /.test(line) && damaged.test(line))) {
+        const [stored, offset] = line.split(/\s+/).slice(3).map(Number)
+        bytes.fill(255, offset, offset + stored)
+      }
+      rmSync(join(packs, name))
+      writeFileSync(join(packs, name), bytes)
+    }
+    const log = t.mock.method(console, 'error', () => {})
+    assert.equal((await merge()).revision, tip())
+    assert.equal(parents(), `${head} ${target}`)
+    await historiesSettled()
+    assert.deepEqual(copies(), [])
+    assert.match(log.mock.calls.map((call) => call.arguments.join(' ')).join('\n'), said)
+  })
 
 const cutOff = () => Object.assign(Error('Command timed out: git'), { killed: true })
 

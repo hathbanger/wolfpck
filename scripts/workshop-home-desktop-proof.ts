@@ -293,9 +293,45 @@ try {
   await home.getByRole('button', { name: '7 days' }).click()
   await impact.getByRole('button', { name: /Helpful uses/ }).click()
   const table = home.getByRole('region', { name: 'Workshop agents and Packs' })
+  const shot = process.env.WOLFPACK_HOME_CAPTURE
+  const captureDetails = async (label: string) => {
+    if (!shot) return
+    await table.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.screenshot({ path: `${shot}-${label}.png`, animations: 'disabled' })
+  }
+  const verifyDetails = async (label: string, name: string) => {
+    const row = table.locator('details').filter({ has: page.locator('summary').filter({ hasText: name }) })
+    await row.locator('summary').click()
+    const lines = row.locator('div > p, div > button')
+    await expect(lines.first()).toBeVisible()
+    await expect(lines.locator('svg[aria-hidden="true"]')).toHaveCount(await lines.count())
+    assert.ok(
+      await lines.evaluateAll((items) =>
+        items.every((item) => {
+          const icons = item.querySelectorAll('svg')
+          return icons.length === 1 && icons[0].getBoundingClientRect().width > 0
+        }),
+      ),
+    )
+    await captureDetails(label)
+  }
   await table.getByRole('button', { name: /Packs 2/ }).click()
   await expect(table.getByText('Storefront', { exact: true })).toBeVisible()
+  await verifyDetails('packs', 'Storefront')
+  await expect(table.getByText(/83 helpful uses/)).toBeVisible()
   await table.getByRole('button', { name: /Crew / }).click()
+  await verifyDetails('crew', 'Dexter')
+  await expect(table.getByText('3 reported misses')).toBeVisible()
+  await expect(table.getByRole('button', { name: 'Open Dexter’s chat' })).toBeVisible()
+  await verifyDetails('agents', 'Sage')
+  await page.setViewportSize({ width: 540, height: 980 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(() => table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await captureDetails('crew-narrow')
+  await table.locator('details[open] summary').first().click()
+  await table.locator('details[open] summary').first().click()
+  await page.setViewportSize({ width: 1360, height: 980 })
+  await page.emulateMedia({ colorScheme: 'light' })
   await home.getByRole('button', { name: 'Latest', exact: true }).click()
   await expect(home.getByText('Release checks are green again')).toBeVisible()
   await home.getByRole('button', { name: 'Highlights', exact: true }).click()
@@ -309,7 +345,6 @@ try {
     timeout: 15_000,
   })
   await home.evaluate((el) => (el.parentElement!.scrollTop = 0))
-  const shot = process.env.WOLFPACK_HOME_CAPTURE
   await page.waitForTimeout(1600)
   for (const [name, colorScheme, width] of [
     ['light', 'light', 1360],

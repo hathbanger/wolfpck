@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { _electron, expect } from '@playwright/test'
+import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
+import { createOwnerRoutine } from '../runtime/owner-routines.ts'
 import { Pack } from '../runtime/store.ts'
 import {
   connectWorkshop,
@@ -29,6 +31,20 @@ const evidence = pack.event(thread, task, member, 'text', {
   text: 'The image loaded. The caption was obscured.',
 })
 pack.run("update tasks set state='completed' where id=?", task)
+const firstAt = Date.now() - 9 * 86400000
+const scheduled = createOwnerRoutine(pack, {member, instruction:'Check handoff delivery. Keep private details here.', firstAt, everyMinutes:20160},firstAt-1000)
+const tick = dispatchChatRoutine(pack,firstAt,scheduled.id)!
+pack.event(thread,tick,member,'text',{text:'The fixture arrived.'})
+pack.run("update tasks set state='completed' where id=?",tick)
+const earlier = Date.now()-3*86400000
+const quiet = createOwnerRoutine(pack, {member,instruction:'Report only changes.',firstAt:earlier,everyMinutes:10080},earlier-1000)
+const report = dispatchChatRoutine(pack,earlier,quiet.id)!
+pack.run("insert into work_brief_runs values(?,null,0,'No changes','No changes')",report)
+pack.run("update tasks set state='completed' where id=?",report)
+const stalled = createOwnerRoutine(pack, {member,instruction:'Check stalled work.',firstAt:earlier,everyMinutes:1440},earlier-1000)
+const pending = dispatchChatRoutine(pack,earlier,stalled.id)!
+pack.run("update tasks set state='waiting_for_event' where id=?",pending)
+dispatchChatRoutine(pack,Date.now(),stalled.id)
 pack.run('update pack set paused=1')
 pack.db.close()
 const launch = () =>
@@ -167,6 +183,21 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
   const dashboard=page.getByRole('region',{name:'Workshop',exact:true})
+  const routines = dashboard.getByRole('region',{name:'Routines',exact:true})
+  await routines.getByLabel('Filter routines by Pack').selectOption({label:'Desktop team'})
+  await routines.getByLabel('Filter routines by wolf').selectOption({label:'Rivet'})
+  await expect(routines.locator('summary').filter({hasText:'Report only changes.'})).toContainText('1 brief')
+  await expect(routines.locator('dl div').filter({hasText:'Reported'}).locator('dd')).toHaveText('1')
+  await routines.getByRole('button',{name:'Show gaps (1)'}).click()
+  await expect(routines.locator('summary')).toHaveCount(1)
+  await expect(routines.locator('summary')).toContainText('Run overdue')
+  await routines.getByRole('button',{name:'Clear gaps filter'}).click()
+  await routines.locator('summary').filter({hasText:'Check handoff delivery.'}).click()
+  await expect(routines.locator('details[open]').getByText('No runs recorded in the last 7 days.')).toBeVisible()
+  await dashboard.getByRole('button',{name:'14 days'}).click()
+  await expect(routines.locator('details[open]').getByText(/1 of 1 run completed.*1 with a reply/)).toBeVisible()
+  await expect(routines).not.toContainText('Keep private details')
+  await dashboard.getByRole('button',{name:'7 days'}).click()
   const decisions=dashboard.getByRole('region',{name:'Needs you'})
   await decisions.getByText('Inspect caption',{exact:true}).click()
   await expect(decisions.getByRole('heading',{name:'inspect-caption'})).toBeVisible()

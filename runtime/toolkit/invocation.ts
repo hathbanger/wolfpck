@@ -40,6 +40,8 @@ import { access, active, checkHostAction, consultInputHint, queued, rememberHeal
 
 export type InvokeState = {
   readonly p: Pack
+  /** The Oracle's store, when `p` is the Pack it reads. The job itself lives there. */
+  readonly asker?: Pack
   readonly c: Principal
   readonly key: ReturnType<typeof randomUUID>
   readonly tool: ExecutionToolId
@@ -329,7 +331,7 @@ export function parseToolInput(inv: InvokeState) {
 /** An Oracle's reads run against its Pack, as the Oracle, so what the Pack keeps private from others stays closed. */
 export function onPack(inv: InvokeState): InvokeState {
   const host = inv.c.oracle && readsPack(inv.tool) ? oracleHost(inv.p) : undefined
-  return host ? Object.create(inv, { p: { value: host } }) : inv
+  return host ? Object.create(inv, { p: { value: host }, asker: { value: inv.p } }) : inv
 }
 
 export async function recordUse(inv: InvokeState) {

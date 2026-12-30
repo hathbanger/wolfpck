@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { forkRuntime } from './fixtures/headless.ts'
 import { Pack } from '../runtime/store.ts'
+import { trackConversationWork } from '../runtime/conversation-work.ts'
 import { mayRun } from '../server/roles.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
 
@@ -110,4 +111,39 @@ test('a list snapshot carries each conversation\'s latest message and open work 
   assert.deepEqual(list.agents, window.agents)
   assert.ok(JSON.stringify(list).length < JSON.stringify(window).length)
   assert.deepEqual(await runtime.call('snapshot', { pack, history: 'list', rev: list.rev }), { unchanged: true, rev: list.rev })
+})
+
+test('a windowed snapshot carries open work and the work its events belong to, and an older page carries its own', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'wp-snapshot-work-'))
+  const pack = randomUUID()
+  const p = new Pack(root, pack, 'Work Pack')
+  const thread = p.agent('Ada', 'test', 'A', { provider: 'ollama', model: 'fixture' })
+  const member = p.one('select owner from threads where id=?', thread).owner
+  p.message(thread, 'Price the walnut order.')
+  const settled = p.claim()!
+  trackConversationWork(p, thread, settled.id, 'Price the walnut order.')
+  p.event(thread, settled.id, member, 'text', { text: 'Walnut order priced.' })
+  p.finish(settled, 'completed')
+  for (let n = 0; n < 80; n++) p.event(thread, null, n % 2 ? member : 'owner', 'text', { text: 'Filler message ' + n })
+  p.message(thread, 'Price the oak order.')
+  const recent = p.claim()!
+  trackConversationWork(p, thread, recent.id, 'Price the oak order.')
+  p.event(thread, recent.id, member, 'text', { text: 'Oak order priced.' })
+  p.finish(recent, 'completed')
+  p.message(thread, 'Price the maple order.')
+  const open = p.one("select id from tasks where state='queued'").id
+  trackConversationWork(p, thread, open, 'Price the maple order.')
+  p.run('update pack set paused=1')
+  p.db.close()
+  const runtime = forkRuntime(root, {})
+  t.after(async () => { await runtime.close(); rmSync(root, { recursive: true, force: true }) })
+  await runtime.ready
+  const work = (value: { conversationWork: { id: string }[] }) => value.conversationWork.map(row => row.id).sort()
+
+  const snapshot = await runtime.call('snapshot', { pack, history: 'window' })
+  assert.deepEqual(work(snapshot), [recent.id, open].sort())
+  const older = await runtime.call('history', { pack, thread, before: snapshot.eventHistory[thread], limit: 100 })
+  assert.deepEqual(work(older), [settled.id])
+  assert.equal(older.conversationWork[0].state, 'completed')
+  assert.deepEqual(work(await runtime.call('snapshot', { pack })), [settled.id, recent.id, open].sort())
 })

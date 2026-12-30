@@ -21,6 +21,7 @@ import { reportedActionsIncident } from '../runtime/apps/required-checks.ts'
 import { carePresentation, observeCare } from '../runtime/apps/watch-care.ts'
 import { openWatchThreads, recordThreadDecision, remainingReviewThreads } from '../runtime/apps/watch-threads.ts'
 import { authorizeIssueBatchMerge, dispatchWatch, recordCareRead, manageWatches, recoverWatches, runWatchCheck, stopWatch } from '../runtime/github-watches.ts'
+import { useNamedReader } from '../runtime/authority/named-results.ts'
 import { mergeFor, readPlainly } from './fixtures/owner-reader.ts'
 
 const head = 'a'.repeat(40),
@@ -373,6 +374,7 @@ test('an existing PR replaces expired backlog consent and needs a fresh exact-he
   evidence.pr.closingIssuesReferences.nodes[0].url = issue
   p.db.close()
   p = new Pack(dir, id, 'Existing PR review')
+  useNamedReader(p, async () => ({ named: [], otherwise: '' }))
   assert.equal(await poll(), true, p.one('select detail from watch_merge').detail)
   assert.equal(merges, 1)
   assert.equal(p.one('select task from issue_batch_reviews').task,task.id)
@@ -532,6 +534,7 @@ test('an existing PR replaces expired backlog consent and needs a fresh exact-he
   p.db.close()
   p=new Pack(dir,id,'Existing PR review')
   assert.equal(issueReviewsRequired(p,slug),false)
+  useNamedReader(p,async()=>({named:[],otherwise:''}))
   assert.equal(serialIssueBatchView(p).find(row=>row.url===otherIssue)?.reviewsRequired,false)
   const checks = evidence.requiredChecks!
   checks.checks = [{name:'Required CI',state:'FAILURE'}]
@@ -775,6 +778,15 @@ test('a fast PR goes to Bolt before Tally and a requested repair goes back to Bo
   assert.match(p.one('select detail from watch_merge').detail,/^Sentinel clearance pending · No Sentinel review has started.*“Require a separate review” in the Issue queue$/)
   // Sentry no longer reviews pull requests, so a requirement saved before that never holds a merge.
   p.run('update repository_merge_reviewers set reviewers=?','["Sentry"]')
+  // Starting the batch approved its merges, so what the owner wrote there is read for a check they named.
+  useNamedReader(p,async said=>{
+    assert.deepEqual(said.filter(one=>!one.limitsOnly).map(one=>one.text),['Close all open issues with Bolt.'])
+    return {named:[{words:'',results:[]}],otherwise:''}
+  })
+  assert.equal(await poll(),false)
+  assert.equal(merges,0)
+  useNamedReader(p,async()=>({named:[],otherwise:''}))
+  evidence.contexts=[{__typename:'CheckRun',name:'unit',status:'COMPLETED',conclusion:'SUCCESS'}]
   assert.equal(await poll(),true)
   assert.equal(merges,1)
 })

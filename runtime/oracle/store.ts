@@ -3,7 +3,10 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { applyMigrations } from '../migrations.ts'
 import { digest, Pack } from '../store.ts'
+import { belongsTo } from './host.ts'
 import { oracleMigrations } from './schema.ts'
+
+export { oracleHost } from './host.ts'
 
 /**
  * An Oracle keeps its chats and map in a database of its own, beside the Packs folder. Any wolf can run
@@ -25,16 +28,11 @@ export function oracleId(host: { id: string }) {
 
 export const hasOracle = (host: Pack) => existsSync(join(oracleBase(host), oracleId(host), 'state.sqlite'))
 
-const hosts = new WeakMap<Pack, Pack>()
-
-/** The Pack an Oracle's store belongs to. Nothing for a Pack's own database. */
-export const oracleHost = (store: Pack) => hosts.get(store)
-
 /** Opening a store also brings its tables up to date, as it does for a Pack. */
 export function openOracle(host: Pack, name?: string) {
   const store = new Pack(oracleBase(host), oracleId(host), name)
   applyMigrations(store, oracleMigrations)
-  hosts.set(store, host)
+  belongsTo(store, host)
   return store
 }
 

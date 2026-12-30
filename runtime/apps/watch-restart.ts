@@ -1,3 +1,4 @@
+import { refuseSecondCard } from '../authority/ask.ts'
 import { mergeAnswer, notNowAnswer, type PullTarget } from '../authority/merge.ts'
 import { checkApprovalOpen } from '../open-questions.ts'
 import type { Pack } from '../store.ts'
@@ -24,6 +25,7 @@ export function askToRestart(p: Pack, c: Principal, task: Row, stop: Stop, targe
   }
   return p.tx(() => {
     c.guard()
+    refuseSecondCard(p, target)
     checkApprovalOpen(p, task.id)
     if (wentUnanswered(p, task.id)) throw new KitError('limited', alreadyUnanswered)
     const when = stop.at

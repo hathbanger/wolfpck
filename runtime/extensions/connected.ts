@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { oracleHost } from '../oracle/host.ts'
 import type { Pack } from '../store.ts'
 import { scrub } from '../credential-redaction.ts'
 import type { ExtensionTool, Principal } from './api.ts'
@@ -156,7 +157,9 @@ function load(p: Pack) {
   })
 }
 
-export function connectedExtensions(p: Pack) {
+/** An Oracle has no connections of its own. It sees its Pack's. */
+export function connectedExtensions(of: Pack) {
+  const p = oracleHost(of) ?? of
   let found = loaded.get(p)
   if (!found) loaded.set(p, (found = load(p)))
   return found

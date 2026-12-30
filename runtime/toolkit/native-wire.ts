@@ -107,10 +107,10 @@ type SessionTool = {
   fields?: (typeof specs)[number]['inputSchema']['properties']
   required?: string[]
 }
-export function sessionDynamicTools(toolkit?: {tools: readonly SessionTool[]}, registeredNames?: ReadonlySet<string>) {
+export function sessionDynamicTools(toolkit?: {tools: readonly SessionTool[]; direct?: readonly string[]; registersDirect?: boolean}, registeredNames?: ReadonlySet<string>) {
   if (!toolkit) return dynamicTools
   const allowed = new Set(toolkit.tools.map(tool => tool.id))
-  const direct = registeredNames ? allowed : directTools([...allowed].filter(id => id !== toolFind && id !== toolCall))
+  const direct = registeredNames ? allowed : toolkit.registersDirect ? new Set<string>(toolkit.direct) : directTools([...allowed].filter(id => id !== toolFind && id !== toolCall))
   const scoped = new Map(toolkit.tools.filter(tool => tool.required).map(tool => [tool.id, tool]))
   return [
     ...[...specs.map(withFormats), ...extensionSpecs()].filter(spec => direct.has(registered(spec.name))),

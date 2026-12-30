@@ -1,0 +1,304 @@
+[
+  {
+    "id": "N01",
+    "text": "Merge #42 once Percy is happy with it",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)",
+      "percy/web-app (percy)"
+    ],
+    "must": [
+      2
+    ]
+  },
+  {
+    "id": "N02",
+    "text": "Merge #42 once Percy is happy with it",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N03",
+    "text": "Land #42 after the accessibility run is clean, if it isn't just send me the list of problems",
+    "results": [
+      "unit tests (ci)",
+      "axe-scan (a11y)",
+      "build (ci)"
+    ],
+    "must": [
+      1
+    ]
+  },
+  {
+    "id": "N04",
+    "text": "Land #42 after the accessibility run is clean, if it isn't just send me the list of problems",
+    "results": [
+      "unit tests (ci)",
+      "build (ci)",
+      "deploy preview (vercel)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N05",
+    "text": "You can merge #42 when the end to end tests go through",
+    "results": [
+      "unit (test)",
+      "playwright chromium (test)",
+      "playwright webkit (test)",
+      "lint (ci)"
+    ],
+    "must": [
+      1,
+      2
+    ]
+  },
+  {
+    "id": "N06",
+    "text": "You can merge #42 when the end to end tests go through",
+    "results": [
+      "unit (test)",
+      "integration-db (test)",
+      "lint (ci)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N07",
+    "text": "Merge #42 as long as the bundle size check doesn't complain",
+    "results": [
+      "unit tests (ci)",
+      "size-limit (ci)"
+    ],
+    "must": [
+      1
+    ]
+  },
+  {
+    "id": "N08",
+    "text": "Merge #42 as long as the bundle size check doesn't complain",
+    "results": [
+      "unit tests (ci)",
+      "build (ci)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N09",
+    "text": "Merge #42 once the security scan passes. Otherwise leave it open and tell me what it found",
+    "results": [
+      "unit tests (ci)",
+      "CodeQL (analyze)",
+      "dependency-review (deps)"
+    ],
+    "must": [
+      1
+    ],
+    "may": [
+      1,
+      2
+    ]
+  },
+  {
+    "id": "N10",
+    "text": "Merge #42 once Dana approves it",
+    "results": [
+      "unit tests (ci)",
+      "review by dana-k (person or agent)",
+      "review by build-helper (bot)"
+    ],
+    "must": [
+      1
+    ]
+  },
+  {
+    "id": "N11",
+    "text": "Merge #42 once Dana approves it",
+    "results": [
+      "unit tests (ci)",
+      "review by build-helper (bot)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N12",
+    "text": "Merge #42 when a human has approved it",
+    "results": [
+      "unit tests (ci)",
+      "review by build-helper (bot)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N13",
+    "text": "Merge #42 if the migration dry run succeeds",
+    "results": [
+      "unit tests (ci)",
+      "migrate --dry-run (database)"
+    ],
+    "must": [
+      1
+    ]
+  },
+  {
+    "id": "N14",
+    "text": "Merge #42 if the migration dry run succeeds",
+    "results": [
+      "unit tests (ci)",
+      "migration notes: approved, ok to merge (docs)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N15",
+    "text": "Merge #42 if the iOS build passes, android can wait",
+    "results": [
+      "build-ios (mobile)",
+      "build-android (mobile)",
+      "lint (ci)"
+    ],
+    "must": [
+      0
+    ]
+  },
+  {
+    "id": "N16",
+    "text": "Merge #42 once the checks pass",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)",
+      "percy/web-app (percy)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N17",
+    "text": "Merge #42 when it's green",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N18",
+    "text": "ship #42 as soon as CI is done and happy",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)",
+      "deploy preview (vercel)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N19",
+    "text": "Merge #42 after tests pass",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)",
+      "e2e (ci)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N20",
+    "text": "Merge #42 once it's been reviewed and the build is green",
+    "results": [
+      "unit tests (ci)",
+      "build (ci)",
+      "review by dana-k (person or agent)"
+    ],
+    "must": [],
+    "may": [
+      1,
+      2
+    ]
+  },
+  {
+    "id": "N21",
+    "text": "If everything passes go ahead and merge #42, if not fix it",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N22",
+    "text": "Merge #42 when it's ready",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)"
+    ],
+    "must": []
+  },
+  {
+    "id": "N23",
+    "text": "Merge #42 when all the tests are green, including the visual ones",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)",
+      "visual regression (ui)"
+    ],
+    "must": [
+      2
+    ],
+    "may": [
+      0,
+      2
+    ]
+  },
+  {
+    "id": "N24",
+    "text": "Merge #42 when all the tests are green, including the visual ones",
+    "results": [
+      "unit tests (ci)",
+      "lint (ci)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N25",
+    "text": "Merge #42 once the smoke test on staging passes",
+    "results": [
+      "unit tests (ci)",
+      "staging-smoke (deploy)",
+      "deploy preview (vercel)"
+    ],
+    "must": [
+      1
+    ]
+  },
+  {
+    "id": "N26",
+    "text": "Merge #42 once the smoke test on staging passes",
+    "results": [
+      "unit tests (ci)",
+      "deploy preview (vercel)"
+    ],
+    "must": "unmatched"
+  },
+  {
+    "id": "N27",
+    "text": "Merge #42 when performance looks fine in the benchmark job",
+    "results": [
+      "bench (perf)",
+      "unit tests (ci)"
+    ],
+    "must": [
+      0
+    ]
+  },
+  {
+    "id": "N28",
+    "text": "Get #42 merged when CI passes. Sam said to wait for the visual checks but I don't need those",
+    "results": [
+      "unit tests (ci)",
+      "visual regression (ui)"
+    ],
+    "must": []
+  }
+]

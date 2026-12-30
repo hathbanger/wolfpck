@@ -17,6 +17,7 @@ import { userInfo } from 'node:os'
 import { openPrJobWorkspace, removePrJobAttempt } from './pr-job-workspace.ts'
 import { fetchMergeFiles } from './pr-merge-objects.ts'
 import { fetchMergeHistory } from './pr-merge-history.ts'
+import { readSharedHistory, sharedHistory, type SharedHistory } from './pr-shared-history.ts'
 import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { passedCases, stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
@@ -25,7 +26,7 @@ import { nodeTestCommand, startsContainer } from './pr-test-command.ts'
 import { LeftToCi, leftToCi, needsDatabase, portDenied, tallyTests, testFailure } from './pr-test-output.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
-import { gitFailure } from './pr-git-failure.ts'
+import { gitFailure, namesUnreadableObject } from './pr-git-failure.ts'
 import { earlierDraft, savedDraftHint, teammateDraft, unfitEdits } from './pr-drafts.ts'
 import { isProtected, protectedAdvice, remainingDiff, settleConflicts, settledRows, takeRows } from './pr-merge-sides.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
@@ -785,6 +786,7 @@ export async function pullRequest(
     revision: sha, baseRevision: input.baseRevision, publication: !!publication,
   }, removePrJobAttempt, {signal,limit:leaseWait})
   const { temp, work } = workspace
+  let history: SharedHistory | undefined, unreadable = false
   const git = async (...args: string[]) => {
     workspace.assertOwned()
     try { return await run(
@@ -796,6 +798,8 @@ export async function pullRequest(
         'core.alternateRefsCommand=/usr/bin/true',
         '-c',
         'init.templateDir=',
+        '-c',
+        'maintenance.auto=false',
         '-c',
         'credential.helper=',
         '-c',
@@ -809,6 +813,7 @@ export async function pullRequest(
       work,
     ) } catch (error) {
       signal.throwIfAborted()
+      if (namesUnreadableObject(error)) unreadable = true
       throw gitFailure(args[0],error,[work,userInfo().homedir])
     }
   }
@@ -820,16 +825,37 @@ export async function pullRequest(
       ownsPublication = true
     }
     output?.('status','Preparing isolated checkout at '+sha.slice(0,12))
-    await git('init', '-q')
-    await git('remote', 'add', 'origin', 'https://github.com/' + repo + '.git')
-    // Reuse content-addressed objects from the approved checkout. GitHub still supplies
-    // the branch and its exact SHA. Only the disposable repository receives writes.
+    const startCheckout = async () => {
+      await git('init', '-q')
+      await git('remote', 'add', 'origin', 'https://github.com/' + repo + '.git')
+    }
+    await startCheckout()
+    // GitHub supplies the branch and its exact SHA. History this Pack already has is read from its own copy.
+    // Only the disposable repository receives writes.
     const homebase=await projectDirectory(p,c,input,resources)
-    const objects=join(homebase,'.git','objects')
-    const localObjects=!/[\r\n]/.test(objects) && (await fs.realpath(objects).catch(()=>''))===objects &&
-      !(await fs.lstat(join(objects,'info','alternates')).catch(()=>undefined))
-    if (localObjects) await fs.writeFile(join(work,'.git','objects','info','alternates'),objects+'\n')
-    const filters = localObjects ? ['--filter=blob:none'] : []
+    history = await sharedHistory(dirname(temp),repo,homebase,hostedBase,signal)
+    const depth = (commits: number) => history ? [] : ['--depth='+commits]
+    /** Fetches and checks out. If that fails with the Pack's history, it starts over with GitHub alone. */
+    const prepare = async (fetchAndCheckOut: () => Promise<void>) => {
+      if (!history) return fetchAndCheckOut()
+      try {
+        await readSharedHistory(git,work,history)
+        await fetchAndCheckOut()
+        history.worked()
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof KitError && error.outcome !== 'failed') throw error
+        workspace.assertOwned()
+        const doubted = history, damaged = unreadable
+        history = undefined
+        try {
+          for (const name of await fs.readdir(work)) await fs.rm(join(work,name),{recursive:true,force:true})
+          await startCheckout()
+          await fetchAndCheckOut()
+          doubted.failed(damaged,error instanceof Error ? error.message : '')
+        } finally { doubted.release() }
+      }
+    }
     // A teammate's draft may have been made on other code, so say which of its edits no longer fit.
     const fits = async <T>(applied: Promise<T>, onto: string) => applied.catch(async (error) => {
       if (!shared || !(error instanceof KitError) || error.outcome !== 'conflict') throw error
@@ -851,18 +877,20 @@ export async function pullRequest(
     let conflicts: string[] = []
     if (syncBase) {
       const refs = ['refs/heads/'+base+':refs/wolfpack/head','refs/heads/'+currentPR.base.ref+':refs/wolfpack/base']
-      await git('fetch','--no-tags','--depth=64',...filters,'origin',...refs)
       const verifyRefs = async () => {
         if (await git('rev-parse','refs/wolfpack/head')!==sha || await git('rev-parse','refs/wolfpack/base')!==input.baseRevision)
           throw new KitError('stale','The PR or target branch moved. Inspect both revisions before retrying.')
       }
-      await verifyRefs()
-      const parted = (await api('compare/'+input.baseRevision+'...'+sha+'?per_page=1').catch(() => null))?.merge_base_commit?.sha
-      signal.throwIfAborted()
-      if (!await fetchMergeHistory(git,work,{head:sha,base:input.baseRevision,refs,parted: oid.test(parted ?? '') ? parted : undefined},verifyRefs))
-        throw new KitError('limited','This is not a merge conflict: the two branches share no history. Update the branch from its target.')
-      await git('checkout','--detach','-q',sha)
-      await fetchMergeFiles(git,sha,input.baseRevision)
+      await prepare(async () => {
+        await git('fetch','--no-tags',...depth(64),'origin',...refs)
+        await verifyRefs()
+        const parted = (await api('compare/'+input.baseRevision+'...'+sha+'?per_page=1').catch(() => null))?.merge_base_commit?.sha
+        signal.throwIfAborted()
+        if (!await fetchMergeHistory(git,work,{head:sha,base:input.baseRevision,refs,parted: oid.test(parted ?? '') ? parted : undefined},verifyRefs))
+          throw new KitError('limited','This is not a merge conflict: the two branches share no history. Update the branch from its target.')
+        await git('checkout','--detach','-q',sha)
+        await fetchMergeFiles(git,sha,input.baseRevision)
+      })
       const problem = await git('merge','--no-ff','--no-commit','--no-edit',input.baseRevision).then(() => undefined,error => error)
       if (problem) {
         signal.throwIfAborted()
@@ -955,19 +983,21 @@ export async function pullRequest(
           throw new KitError('failed','Supply a relevant test for the integration before updating the PR branch.')
       }
     } else {
-      if (capability && currentPR) {
-        await git('fetch','--no-tags','--depth=64',...filters,'origin',
-          'refs/heads/'+base+':refs/wolfpack/head','refs/heads/'+hostedBase+':refs/wolfpack/base')
-        if (await git('rev-parse','refs/wolfpack/head') !== sha || await git('rev-parse','refs/wolfpack/base') !== hostedBaseRevision)
-          throw new KitError('stale','The draft or target moved. Inspect both revisions before retrying.')
-        if (!await git('merge-base','--is-ancestor',hostedBaseRevision,sha).then(() => true, () => false))
-          throw new KitError('stale','The draft must already contain the exact current target revision before using hosted fixture fallback.')
-      } else {
-        await git('fetch', '--no-tags', '--depth=1', ...filters, 'origin', 'refs/heads/' + base)
-        if ((await git('rev-parse', 'FETCH_HEAD')) !== sha)
-          throw new KitError('conflict','Base branch moved. Inspect the current revision and retry.')
-      }
-      await git('checkout', '--detach', '-q', sha)
+      await prepare(async () => {
+        if (capability && currentPR) {
+          await git('fetch','--no-tags',...depth(64),'origin',
+            'refs/heads/'+base+':refs/wolfpack/head','refs/heads/'+hostedBase+':refs/wolfpack/base')
+          if (await git('rev-parse','refs/wolfpack/head') !== sha || await git('rev-parse','refs/wolfpack/base') !== hostedBaseRevision)
+            throw new KitError('stale','The draft or target moved. Inspect both revisions before retrying.')
+          if (!await git('merge-base','--is-ancestor',hostedBaseRevision,sha).then(() => true, () => false))
+            throw new KitError('stale','The draft must already contain the exact current target revision before using hosted fixture fallback.')
+        } else {
+          await git('fetch', '--no-tags', ...depth(1), 'origin', 'refs/heads/' + base)
+          if ((await git('rev-parse', 'FETCH_HEAD')) !== sha)
+            throw new KitError('conflict','Base branch moved. Inspect the current revision and retry.')
+        }
+        await git('checkout', '--detach', '-q', sha)
+      })
     }
     const fixtureBase = join(temp,'fixture-base')
     if (capability) {
@@ -1086,7 +1116,7 @@ export async function pullRequest(
           if (files.length) await git('checkout-index','--prefix='+root+'/',...(only ? ['--',...files] : files))
         },
         toBase: async (root) => {
-          if (!syncBase && against !== sha) await git('fetch','--no-tags','--depth=1',...filters,'origin',against)
+          if (!syncBase && against !== sha) await git('fetch','--no-tags',...depth(1),'origin',against)
           await git('--work-tree='+root,'restore','--source='+against,'--worktree','--',':/')
         },
       },signal,output)
@@ -1316,6 +1346,7 @@ export async function pullRequest(
         p.run('delete from pr_job_drafts where task=? and repository=? and target=? and branch=? and revision=? and base_revision=? and edits=?',...draftScope,savedEdits)
       await workspace.close()
     } finally {
+      history?.release()
       if (publication && ownsPublication) activePublications.delete(publication)
     }
   }

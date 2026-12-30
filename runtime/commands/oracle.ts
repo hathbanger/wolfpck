@@ -4,6 +4,7 @@ import { createOracle, oracleRow, setOracleOn } from '../oracle/create.ts'
 import { openIdea } from '../oracle/ideas.ts'
 import { backdrops, type Backdrop } from '../oracle/backdrops.ts'
 import * as map from '../oracle/map.ts'
+import { showIdea } from '../oracle/opened.ts'
 import { hasOracle, openOracle } from '../oracle/store.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
 import { ownerEndsSide, showSide } from '../side-owner.ts'
@@ -155,7 +156,7 @@ export async function oracleCommands(
         talking: strategistWorks(store),
       }
     case 'oracleIdea':
-      return map.readIdea(store, uid(a.id))
+      return showIdea(store, uid(a.id))
     case 'oracleHistory':
       return {
         changes: map.history(store, {

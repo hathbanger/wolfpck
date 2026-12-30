@@ -29,6 +29,7 @@ struct OlderThread: Equatable, Sendable {
     var events: [ChatEvent]
     var tasks: [WorkTask]
     var roots: [JSONValue]
+    var work: [JSONValue] = []
     var before: String?
 }
 
@@ -37,6 +38,7 @@ struct HistoryPage: Decodable, Sendable {
     let events: [ChatEvent]
     let tasks: [WorkTask]?
     let roots: [JSONValue]?
+    let conversationWork: [JSONValue]?
     let historyBefore: String?
 }
 
@@ -112,6 +114,9 @@ enum SnapshotHistory {
         var taskIDs = Set(tasks.map(\.id))
         var roots = base.raw[.roots]?.array ?? []
         var rootIDs = Set(roots.compactMap { $0["id"]?.string })
+        // Settled work outside the window arrives with its history page, not with the snapshot.
+        var work = base.raw[.conversationWork]?.array ?? []
+        var workIDs = Set(work.compactMap { $0["id"]?.string })
         var cursors = base.olderCursors
         for thread in older.keys.sorted() where live.contains(thread) && base.olderCursors[thread] != nil {
             let entry = older[thread]!
@@ -123,6 +128,9 @@ enum SnapshotHistory {
             for task in entry.tasks where taskIDs.insert(task.id).inserted { tasks.append(task) }
             for root in entry.roots {
                 if let id = root["id"]?.string, rootIDs.insert(id).inserted { roots.append(root) }
+            }
+            for row in entry.work {
+                if let id = row["id"]?.string, workIDs.insert(id).inserted { work.append(row) }
             }
         }
         var pinned = Set<String>()
@@ -136,6 +144,7 @@ enum SnapshotHistory {
         var raw = base.raw
         if !older.isEmpty, case .object(var fields) = raw {
             fields["roots"] = .array(roots)
+            fields["conversationWork"] = .array(work)
             raw = .object(fields)
         }
         return PackSnapshot(rev: base.rev, agents: base.agents, threads: base.threads,
@@ -161,6 +170,12 @@ enum SnapshotHistory {
             let wanted = Set(dropped.compactMap(\.task))
             let knownTasks = Set(current.tasks.map(\.id))
             current.tasks += previous.snapshot.tasks.filter { wanted.contains($0.id) && !knownTasks.contains($0.id) }
+            let origins = Set(dropped.map(\.id))
+            let knownWork = Set(current.work.compactMap { $0["id"]?.string })
+            current.work += (previous.snapshot.raw[.conversationWork]?.array ?? []).filter { row in
+                guard let id = row["id"]?.string, !knownWork.contains(id) else { return false }
+                return wanted.contains(id) || (row["origin"]?.string).map(origins.contains) ?? false
+            }
             older[thread] = current
         }
         return older
@@ -172,10 +187,12 @@ enum SnapshotHistory {
         let known = Set(current?.events.map(\.id) ?? [])
         let knownTasks = Set(current?.tasks.map(\.id) ?? [])
         let knownRoots = Set(current?.roots.compactMap { $0["id"]?.string } ?? [])
+        let knownWork = Set(current?.work.compactMap { $0["id"]?.string } ?? [])
         older[page.thread] = OlderThread(
             events: page.events.filter { !known.contains($0.id) } + (current?.events ?? []),
             tasks: (page.tasks ?? []).filter { !knownTasks.contains($0.id) } + (current?.tasks ?? []),
             roots: (page.roots ?? []).filter { $0["id"]?.string.map { !knownRoots.contains($0) } ?? false } + (current?.roots ?? []),
+            work: (page.conversationWork ?? []).filter { $0["id"]?.string.map { !knownWork.contains($0) } ?? false } + (current?.work ?? []),
             before: page.historyBefore)
         return true
     }

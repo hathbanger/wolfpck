@@ -4,7 +4,9 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, type Page } from '@playwright/test'
+import { oracleId } from '../runtime/oracle/store.ts'
 import { Pack } from '../runtime/store.ts'
 import { launchDesktop, tempRoot } from './proof/desktop.ts'
 
@@ -37,10 +39,22 @@ let app: Awaited<ReturnType<typeof launchDesktop>> | undefined
 const p = new Pack(join(profile, 'packs'), randomUUID(), 'Trailhead')
 try {
   p.agent('Bolt', 'Engineer', 'B', { provider: 'ollama', model: 'fixture' })
+  p.run(
+    "insert into mcp_connections(id,url,name,namespace,state,created) values(?,'https://mcp.tracker.example/mcp','Tracker','tracker-1','connected',?)",
+    randomUUID(),
+    Date.now(),
+  )
   app = await launchDesktop(profile, {
     WOLFPACK_OLLAMA_URL: 'http://127.0.0.1:' + (model.address() as AddressInfo).port,
   })
   const page: Page = await app.firstWindow()
+  // Keeps the link the app would hand to the browser. Nothing opens.
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = []
+    Object.assign(globalThis, { opened })
+    shell.openExternal = async (url: string) => void opened.push(url)
+  })
+  const opened = () => app!.evaluate(() => (globalThis as typeof globalThis & { opened: string[] }).opened)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -134,6 +148,23 @@ try {
       assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y)
   }
   await shot('3-map')
+
+  // A fact from an app the Pack has connected names the site, and opens the item it came from.
+  const store = new DatabaseSync(join(profile, 'oracles', oracleId(p), 'state.sqlite'), { timeout: 5000 })
+  const source = 'https://tracker.example/trailhead/issue/TRL-15'
+  store
+    .prepare("insert into oracle_facts(id,idea,kind,text,source,at) values(?,?,'today',?,?,?)")
+    .run(randomUUID(), back, 'Two days of work, says the tracker.', source, Date.now())
+  store.close()
+  await bubble(back).click()
+  const linked = page.getByRole('complementary', { name: 'Links you can take back' })
+  await linked.getByRole('tab', { name: 'The case' }).click()
+  const item = linked.getByRole('link', { name: 'tracker.example' })
+  await item.click()
+  await expect.poll(opened).toEqual([source])
+  await item.scrollIntoViewIfNeeded()
+  await shot('source-link')
+  await page.keyboard.press('Escape')
 
   // An idea opens beside the map with its own talk.
   await bubble(chain).click()

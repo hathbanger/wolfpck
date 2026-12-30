@@ -3,6 +3,7 @@ import { runIntegration } from '../integrations.ts'
 import { storedConnector,diagnostics } from '../host.ts'
 import { clipSummary,extensionTool } from '../../extensions/registry.ts'
 import { sentryMcp } from '../sentry-mcp.ts'
+import { toolGrantDenial } from '../access.ts'
 import { digest as hashCodingInput } from '../coding/local.ts'
 import { randomUUID } from 'node:crypto'
 import {
@@ -96,7 +97,11 @@ async function diagnosticsQueryTool(inv: InvokeState) {
 
 const connectionCall = (inv: InvokeState) => ({
   p: inv.p, c: inv.c, signal: inv.signal, broker,
-  guard: () => { access(inv.p,inv.c,inv.tool); inv.signal.throwIfAborted() },
+  guard: () => {
+    access(inv.asker ?? inv.p,inv.c,inv.tool)
+    if (inv.asker && toolGrantDenial(inv.p,inv.tool,[])) throw new KitError('denied',inv.tool+' is switched off for this Pack.','grant',undefined,{code:'pack_off'})
+    inv.signal.throwIfAborted()
+  },
 })
 
 async function mcpConnectTool(inv: InvokeState): Promise<'settled'> {

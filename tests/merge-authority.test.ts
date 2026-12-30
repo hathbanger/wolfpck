@@ -4,9 +4,11 @@ import test, { type TestContext } from 'node:test'
 import { checkWatchMerge } from '../runtime/apps/watch-merge.ts'
 import { useReader } from '../runtime/authority/decide.ts'
 import { approvedMergeGuidance, mergeGate, stricterGate } from '../runtime/authority/merge.ts'
+import { namedHold } from '../runtime/apps/named-condition.ts'
+import { useNamedReader } from '../runtime/authority/named-results.ts'
 import { ownerRequest } from '../runtime/authority/owner-request.ts'
 import { checkedVerdict, readerInstructions, readerPrompt } from '../runtime/authority/reader.ts'
-import { requestOwnerMerge } from '../runtime/github-watches.ts'
+import { dispatchWatch, requestOwnerMerge, runWatchCheck, stopWatch } from '../runtime/github-watches.ts'
 import { sendAssignment } from '../runtime/command-center.ts'
 import { howlBackground } from '../runtime/howl-background.ts'
 import type { Pack } from '../runtime/store.ts'
@@ -112,7 +114,16 @@ function press(run: Run, answer: string) {
 /** Polls the armed watch as the babysitter does, with GitHub saying everything it can say is ready. */
 function poll(
   run: Run,
-  options: { head?: string; review?: string | null; ci?: string; draft?: boolean; before?: () => void } = {},
+  options: {
+    head?: string
+    base?: string
+    review?: string | null
+    ci?: string
+    contexts?: object[]
+    looks?: () => object[]
+    draft?: boolean
+    before?: () => void
+  } = {},
 ) {
   const { p } = run
   const w = p.one('select * from github_watches')
@@ -127,18 +138,25 @@ function poll(
       state: 'OPEN',
       isDraft: false,
       headRefOid: head,
-      baseRefName: 'main',
+      baseRefName: options.base ?? 'main',
       mergeable: 'MERGEABLE',
       mergeStateStatus: 'CLEAN',
       reviewDecision: options.review ?? null,
     },
     repo: { id: 'repo', nameWithOwner: slug, squashMergeAllowed: true },
     ci: options.ci ?? 'SUCCESS',
-    contexts: [],
+    contexts: options.contexts ?? [],
     latestReviews: [],
     reviewThreads: [],
     comments: [],
-    requiredChecks: { base: 'main', head, checkedAt: Date.now(), complete: true, checks: [], workflows: [] },
+    requiredChecks: {
+      base: options.base ?? 'main',
+      head,
+      checkedAt: Date.now(),
+      complete: true,
+      checks: [],
+      workflows: [],
+    },
   }
   const api =
     async () =>
@@ -163,7 +181,7 @@ function poll(
     p.one('select * from github_watches where id=?', w.id),
     state,
     AbortSignal.timeout(5000),
-    (async () => evidence) as never,
+    (async () => ({ ...evidence, ...(options.looks && { contexts: options.looks() }) })) as never,
     api as never,
     async () => slug,
     (async (_id: string, _signal: AbortSignal, guard: () => void) => {
@@ -1219,5 +1237,336 @@ test('a limit the lead wrote beside the brief holds the merge back, and a yes th
     run.p.event(task.thread, task.id, 'system', 'lead_note', { note })
     await ask(run, 'tally').catch((error) => assert.match(error.message, /Anvil asked for PR #42 not to be merged/))
     assert.equal(run.merges().length, merges, note)
+  }
+})
+
+const check = (name: string, conclusion: string | null = 'SUCCESS', status = 'COMPLETED') => ({
+  __typename: 'CheckRun',
+  name,
+  status,
+  conclusion,
+})
+const visual = 'Merge #42 if the visual checks pass, otherwise leave it and show me the diffs'
+const unit = check('unit tests')
+
+/** Finds the result by its exact name, as a model would for the plain sentence above. */
+async function conditional(t: TestContext, text = visual, name = 'visual checks') {
+  const run = await chain(t, text)
+  const reads: string[][] = []
+  useNamedReader(run.p, async (_said, _action, results) => {
+    reads.push(results.map((one) => one.name))
+    const found = results.flatMap((one, at) => (one.name === name ? [at] : []))
+    return {
+      named: [{ words: 'if the ' + name + ' pass', results: found }],
+      otherwise: 'leave it and show me the diffs',
+    }
+  })
+  await ask(run)
+  const jobs = () =>
+    run.p.rows(
+      "select t.* from watch_events e join tasks t on t.id=e.task where e.stamp like 'named-condition:%' order by e.id",
+    )
+  return { run, reads, jobs }
+}
+
+test('a check the owner named has to pass itself, on the commit that merges', async (t) => {
+  // GitHub calls a commit green when its checks passed, were skipped or ended neutral.
+  for (const [name, ci, contexts, merges, detail] of [
+    ['never reports', 'SUCCESS', [unit], false, /No check or review on GitHub is clearly what you meant/],
+    ['neutral', 'SUCCESS', [unit, check('visual checks', 'NEUTRAL')], false, /ended neutral, which is not a pass/],
+    ['skipped', 'SUCCESS', [unit, check('visual checks', 'SKIPPED')], false, /ended skipped, which is not a pass/],
+    ['cancelled', 'FAILURE', [unit, check('visual checks', 'CANCELLED')], false, /ended cancelled/],
+    ['fails', 'FAILURE', [unit, check('visual checks', 'FAILURE')], false, /ended failure/],
+    ['still running', 'SUCCESS', [unit, check('visual checks', null, 'IN_PROGRESS')], false, /Waiting for “visual/],
+    ['passes', 'SUCCESS', [unit, check('visual checks')], true, /Merged into main/],
+  ] as const) {
+    const { run } = await conditional(t)
+    const polled = await poll(run, { ci, contexts: [...contexts] })
+    assert.deepEqual([polled.merged, polled.writes.length], [merges, merges ? 1 : 0], name)
+    assert.match(polled.detail, detail, name)
+  }
+})
+
+test('a condition with nothing singled out still goes by every check being green', async (t) => {
+  const run = await chain(t, 'Merge #42 once its checks pass')
+  useNamedReader(run.p, async () => ({ named: [], otherwise: '' }))
+  await ask(run)
+  assert.equal((await poll(run, { ci: 'PENDING', contexts: [unit] })).merged, false)
+  assert.equal((await poll(run, { contexts: [unit, check('preview', 'NEUTRAL')] })).merged, true)
+})
+
+test('a merge without any condition asks no second question', async (t) => {
+  const run = await chain(t, 'Merge #42')
+  useNamedReader(run.p, async () => assert.fail('nothing to ask'))
+  await ask(run)
+  assert.equal((await poll(run, { contexts: [unit] })).merged, true)
+})
+
+test('either reading can hold the merge, and an outage holds it too', async (t) => {
+  const { run } = await conditional(t)
+  let turn = 0
+  useNamedReader(run.p, async () => ({
+    named: turn++ % 2 ? [{ words: 'if the visual checks pass', results: [] }] : [],
+    otherwise: '',
+  }))
+  assert.equal((await poll(run, { contexts: [unit, check('visual checks')] })).merged, false)
+  const { run: down } = await conditional(t)
+  useNamedReader(down.p, async () => {
+    throw Error('provider down')
+  })
+  const held = await poll(down, { contexts: [unit, check('visual checks')] })
+  assert.deepEqual([held.merged, held.writes], [false, []])
+  assert.match(held.detail, /could not check your condition/)
+})
+
+test('a named check that changes after it was read holds the merge', async (t) => {
+  const { run } = await conditional(t)
+  for (const later of [[unit], [unit, check('visual checks', 'NEUTRAL')]]) {
+    let look = 0
+    const polled = await poll(run, { looks: () => (look++ ? later : [unit, check('visual checks')]) })
+    assert.deepEqual([polled.merged, polled.writes], [false, []])
+  }
+})
+
+test('the agent gets one job with what the owner wanted instead, and asks them once', async (t) => {
+  const { run, jobs } = await conditional(t)
+  await poll(run, { contexts: [unit] })
+  assert.equal(jobs().length, 0, 'the check may only be slow to appear')
+  for (let i = 0; i < 3; i++) await poll(run, { contexts: [unit] })
+  const [job, ...more] = jobs()
+  assert.equal(more.length, 0)
+  assert.deepEqual([job.thread, job.owner], [run.thread, run.lead.task.owner])
+  assert.match(job.input, /“leave it and show me the diffs”\. Do that part now/)
+  const follow = run.running(job.id)
+  const again = () =>
+    requestOwnerMerge(run.p, follow.principal, { target: url(42) }, AbortSignal.timeout(5000), lookup())
+  assert.ok('card' in (await again()), 'the job itself approves nothing')
+  assert.match(JSON.parse(run.cards()[0].scope).context, /“if the visual checks pass”.*unit tests/)
+  press(run, 'Merge')
+  await again()
+  assert.equal((await poll(run, { contexts: [unit] })).merged, true)
+})
+
+test('a named check that fails reaches the agent as work, not as a question', async (t) => {
+  const { run, jobs } = await conditional(t)
+  for (let i = 0; i < 2; i++) await poll(run, { ci: 'FAILURE', contexts: [unit, check('visual checks', 'FAILURE')] })
+  assert.equal(jobs().length, 1)
+  assert.match(jobs()[0].input, /show me the diffs/)
+  assert.doesNotMatch(jobs()[0].input, /merge_when_ready/)
+  assert.equal((await poll(run, { head: first, contexts: [unit, check('visual checks')] })).merged, true)
+})
+
+test('words the owner adds while their condition is being checked hold the merge until they are read', async (t) => {
+  const { run } = await conditional(t)
+  let look = 0
+  const added = () => {
+    // The first look settles the condition. The owner writes during the second one.
+    if (look++ === 1) run.say('for #42 I mean the visual checks on the preview')
+    return [unit, check('visual checks')]
+  }
+  const polled = await poll(run, { looks: added })
+  assert.deepEqual([polled.merged, polled.writes], [false, []])
+  const task = run.p.one('select task from saved_merge_approvals').task
+  const w = run.p.one('select * from github_watches')
+  const { consent } = run.p.one('select consent from watch_merge')
+  const hold = await namedHold(
+    run.p,
+    { w, consent, state: JSON.parse(w.snapshot), approval: { task } },
+    { pr: { headRefOid: first }, contexts: [unit, check('visual checks')], latestReviews: [] },
+    AbortSignal.timeout(5000),
+  )
+  assert.match(hold!.detail, /could not find or has not read/)
+})
+
+test('a condition whose words cannot be found any more holds the merge', async (t) => {
+  const passing = { pr: { headRefOid: first }, contexts: [unit, check('visual checks')], latestReviews: [] }
+  const gone: Record<string, (run: Run, approval: { task: string }) => void> = {
+    'the job is gone': (_run, approval) => void (approval.task = randomUUID()),
+    'the message is hidden': (run) => void run.p.run('insert into hidden_messages(event) values(?)', run.asked),
+    'the request was withdrawn': (run) => void run.p.run('update roots set cancelled=1 where id=?', run.lead.task.root),
+  }
+  for (const [name, lose] of Object.entries(gone)) {
+    const { run } = await conditional(t)
+    const approval = { task: String(run.p.one('select task from saved_merge_approvals').task) }
+    const w = run.p.one('select * from github_watches')
+    const watched = { w, consent: run.p.one('select consent from watch_merge').consent, state: JSON.parse(w.snapshot) }
+    const hold = () => namedHold(run.p, { ...watched, approval }, passing, AbortSignal.timeout(5000))
+    assert.equal(await hold(), undefined, name)
+    lose(run, approval)
+    assert.match((await hold())!.detail, /could not find/, name)
+    if (approval.task === run.p.one('select task from saved_merge_approvals').task)
+      assert.deepEqual((await poll(run, { contexts: passing.contexts })).writes, [], name)
+  }
+})
+
+test('the live poll fetches the checks again before a conditional merge', async (t) => {
+  const { run } = await conditional(t)
+  const { p } = run
+  const w = p.one('select * from github_watches')
+  const evidence = (contexts: object[]) => ({
+    pr: {
+      ...{ id: 'pr42', number: 42, state: 'OPEN', isDraft: false, headRefOid: first, baseRefName: 'main' },
+      ...{ mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null },
+    },
+    repo: { id: 'repo', nameWithOwner: slug, squashMergeAllowed: true },
+    ...{ ci: 'SUCCESS', contexts, latestReviews: [], reviewThreads: [], comments: [] },
+    requiredChecks: { base: 'main', head: first, checkedAt: Date.now(), complete: true, checks: [], workflows: [] },
+  })
+  dispatchWatch(p, Date.now(), w.id)
+  const task = p.one('select t.* from tasks t join github_watch_checks x on x.task=t.id where x.watch=?', w.id)
+  p.run("update tasks set state='running' where id=?", task.id)
+  let looks = 0
+  await runWatchCheck(
+    p,
+    { ...task, state: 'running' },
+    AbortSignal.timeout(5000),
+    (async () => ({
+      ...{ id: 'read', outcome: 'ok', summary: '', next: null, artifacts: [], provenance: [] },
+      data: await (lookup() as unknown as (...args: unknown[]) => Promise<object>)(p, null, '', { number: 42 }),
+    })) as never,
+    // The visual check is started again between the two looks.
+    (async () =>
+      evidence([unit, looks++ ? check('visual checks', null, 'IN_PROGRESS') : check('visual checks')])) as never,
+    async () => assert.fail('nothing to approve'),
+    async () => slug,
+  )
+  assert.equal(looks, 2)
+  assert.match(p.one('select detail from watch_merge').detail, /Waiting for “visual checks” to pass/)
+})
+
+test('an answer on the merge card goes in without another question or reading of a condition', async (t) => {
+  const ways: Record<string, (run: Run) => void> = {
+    'the Merge button': (run) => press(run, 'Merge'),
+    'Merge, typed': (run) => {
+      const card = run.cards().at(-1)!
+      run.p.answerAssignmentQuestion({ ...card, thread: run.thread } as never, 'Merge', true)
+      run.p.run("update tasks set state='running' where id=?", card.task)
+    },
+    'other words, typed': (run) => {
+      readPlainly(run.p, () => approved('yep, go for it'))
+      useNamedReader(run.p, async () => assert.fail('no condition to name'))
+      const card = run.cards().at(-1)!
+      run.p.answerAssignmentQuestion({ ...card, thread: run.thread } as never, 'yep, go for it', true)
+      run.p.run("update tasks set state='running' where id=?", card.task)
+    },
+  }
+  for (const [name, answer] of Object.entries(ways)) {
+    const run = await chain(t, 'Have a look at the login page')
+    useNamedReader(run.p, async () => assert.fail('no condition to name'))
+    assert.ok('card' in (await ask(run)), name)
+    answer(run)
+    assert.ok(!('card' in (await ask(run))), name)
+    assert.equal(run.cards().length, 1, name)
+    // Green for GitHub, though one check only ended neutral.
+    assert.equal((await poll(run, { contexts: [unit, check('preview', 'NEUTRAL')] })).merged, true, name)
+  }
+})
+
+test('a new commit is read again in the same poll and then merges, with or without a condition', async (t) => {
+  const plainly = await chain(t, 'Merge #42')
+  await ask(plainly)
+  const before = plainly.readings.length
+  assert.equal((await poll(plainly, { head: second, contexts: [unit] })).merged, true)
+  assert.ok(plainly.readings.length > before, 'the new commit got its own reading')
+  const { run, reads } = await conditional(t)
+  assert.equal((await poll(run, { contexts: [unit, check('visual checks', null, 'QUEUED')] })).merged, false)
+  assert.equal((await poll(run, { head: second, contexts: [unit, check('visual checks')] })).merged, true)
+  assert.ok(reads.length > 0)
+})
+
+/** A failed reading is left alone for a while, so the test ends that wait as well. */
+function useOutage(t: TestContext, run: Run) {
+  let down = true
+  useReader(run.p, async () => {
+    if (down) throw Error('provider down')
+    return approved(visual, ['checks'], 'if the visual checks pass')
+  })
+  return () => {
+    down = false
+    const now = Date.now
+    t.mock.method(Date, 'now', () => now() + 5 * 60_000)
+  }
+}
+
+/** The model is down from the start of the poll, and has been for longer than an hour. */
+async function unreadForAnHour(run: Run) {
+  const down = async () => {
+    throw Error('provider down')
+  }
+  useReader(run.p, down)
+  const contexts = [unit, check('visual checks')]
+  assert.match((await poll(run, { head: second, contexts })).detail, /could not check your messages/)
+  assert.equal(run.cards().length, 0, 'it may be over in a minute')
+  run.p.run("update watch_events set at=at-3700000 where stamp like 'merge-unread:%'")
+  for (let i = 0; i < 3; i++) assert.equal((await poll(run, { head: second, contexts })).merged, false)
+  assert.equal(run.cards().length, 1)
+  return contexts
+}
+
+test('words that stay unread for an hour become one card, and Merge on it needs no model', async (t) => {
+  const { run } = await conditional(t)
+  const contexts = await unreadForAnHour(run)
+  const [card] = run.cards()
+  assert.match(JSON.parse(card.scope).context, /has not been able to read what you asked for/)
+  press(run, 'Merge')
+  const job = run.running(card.task)
+  await requestOwnerMerge(run.p, job.principal, { target: url(42) }, AbortSignal.timeout(5000), lookup('main', second))
+  assert.equal((await poll(run, { head: second, contexts })).merged, true)
+  assert.equal(run.cards().length, 1)
+})
+
+test('Not now on that card holds the merge even when the approval behind it can be read again', async (t) => {
+  const { run } = await conditional(t)
+  const contexts = await unreadForAnHour(run)
+  press(run, 'Not now')
+  readPlainly(run.p, () => approved(visual))
+  const held = await poll(run, { head: second, contexts })
+  assert.deepEqual([held.merged, held.writes], [false, []])
+  assert.match(held.detail, /You chose not to merge this now/)
+})
+
+test('a reading that comes back within the hour merges without a card', async (t) => {
+  const { run } = await conditional(t)
+  const contexts = [unit, check('visual checks')]
+  const back = useOutage(t, run)
+  assert.equal((await poll(run, { head: second, contexts })).merged, false)
+  back()
+  assert.equal((await poll(run, { head: second, contexts })).merged, true)
+  assert.equal(run.cards().length, 0)
+})
+
+test('a changed base stops the merge, and one card approves the new branch', async (t) => {
+  const run = await chain(t, 'Merge #42')
+  await ask(run)
+  const w = run.p.one('select * from github_watches')
+  const move = (base: string) =>
+    run.p.run("update github_watches set snapshot=json_set(snapshot,'$.baseBranch',?) where id=?", base, w.id)
+  move('release')
+  const moved = await poll(run, { contexts: [unit], base: 'release' })
+  assert.deepEqual([moved.merged, moved.writes], [false, []])
+  assert.match(moved.detail, /Target changed/)
+  assert.ok('card' in (await ask(run, 'lead', lookup('release'))))
+  assert.match(JSON.parse(run.cards()[0].scope).context, /You approved this for main\. It now goes into release/)
+  press(run, 'Merge')
+  await ask(run, 'lead', lookup('release'))
+  assert.equal(run.cards().length, 1)
+  const again = await poll(run, { contexts: [unit], base: 'release' })
+  assert.equal(again.merged, true, again.detail)
+})
+
+test('a condition that was not met and a watch stopped after the approval ask the owner once, and nothing merges', async (t) => {
+  for (const first of ['the job', 'the lead'] as const) {
+    const { run, jobs } = await conditional(t)
+    for (let i = 0; i < 2; i++) await poll(run, { contexts: [unit] })
+    const w = run.p.one('select * from github_watches')
+    stopWatch(run.p, w.id)
+    const job = run.running(jobs()[0].id)
+    const again = (who: typeof job) =>
+      requestOwnerMerge(run.p, who.principal, { target: url(42) }, AbortSignal.timeout(5000), lookup())
+    const [one, two] = first === 'the job' ? [job, run.lead] : [run.lead, job]
+    assert.ok('card' in (await again(one)), first)
+    await assert.rejects(() => again(two), /already has a card/, first)
+    assert.equal(run.cards().length, 1, first)
+    assert.deepEqual(run.merges(), [], first)
   }
 })

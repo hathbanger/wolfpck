@@ -59,6 +59,10 @@ In the app these are called ideas, never side sessions or side quests.
 - `runtime/oracle/policy.ts` lists every tool and action an Oracle may use. It is checked first, from a typed `oracle` role on the caller, for what the model is offered and for each call. Everything else is refused, including new actions of a listed tool, extensions, connected apps, terminal and browser.
 - A chat in the store that is neither the strategist nor an idea gets no tools.
 - Reads run against the Pack as the Oracle, so another wolf's private memories and sources stay closed. The receipts stay in the Oracle's store.
+- It can read the apps its Pack has connected, with the tools each app marks as read-only. Any other tool of theirs is refused, in the list and on each call. The call uses the Pack's connection, so the sign-in never reaches the Oracle's store, and the Pack's database keeps no trace of it. A tool the owner switched off for the Pack is off here too.
+- A web address anywhere in what the Oracle gives such a tool must lead to the app's own site (`runtime/oracle/site.ts`). Otherwise the call is refused and nothing is sent, since a tool that only reads may still open an address.
+- Those tools are found with `tools.find` and run with `tools.call`. Only the apps' names are in each turn, however many tools they have.
+- A fact can name an item in such an app by its link. It counts as checked only if this chat got that item back from the app and the link leads to the app's own site. The room then shows it as a link.
 - There is no web search.
 - No tool confirms a goal. Only the owner's command does.
 
@@ -85,13 +89,17 @@ Owner commands, for the control token and admin devices only: `oracleSetting` (a
 
 - `tests/oracle-store.test.ts`: running, restart, shared places, a store that will not open
 - `tests/oracle-access.test.ts`: every tool in the catalog, every action of the listed ones, what the model is offered, private memories
+- `tests/oracle-connected.test.ts`: apps the Pack has connected, a tool that starts to write, planted orders, sources
 - `tests/oracle-hidden.test.ts`: a marker word never reaches the Pack's files, snapshot or reading tools
 - `tests/oracle-map.test.ts`, `tests/oracle-commands.test.ts`: the map's rules and the owner's commands
 
 ## Risks
 
 - "Owner" means an admin device. Anyone given that role would see the Oracle.
-- Text the Oracle reads can come from outsiders. It has no way to send, so the worst case is a wrong entry on the map, with its history.
+- Text the Oracle reads can come from outsiders. It has no tool that writes outside the map, so the likely worst case is a wrong entry there, with its history.
+- What it looks up in a connected app goes to that app, so the service and its administrators may see those words. Planted text could try to make it put ideas into a search. The rule on web addresses does not cover that, nor an address split over several fields or written in code.
+- Wolfpack believes an app that marks a tool as read-only, for the Oracle as for wolves. A tool that writes in spite of its mark would run. The list of tools is renewed when it is over an hour old, just before a call, and a tool that has become a writing one is then refused.
+- "Checked" means the chat opened the source. It does not prove that the source says what the fact says.
 
 ## The Mind Room
 

@@ -9,6 +9,7 @@ import {
 } from './extensions/connected.ts'
 import { keepCardOpen, readTypedAnswer } from './authority/card-answer.ts'
 import { waitsEnd, type ProposedAction } from './authority/reader.ts'
+import { outsideAddress } from './oracle/site.ts'
 import { checkApprovalOpen } from './open-questions.ts'
 import { withdrawQuestion } from './unanswered-questions.ts'
 import { digest as hashCodingInput } from './toolkit/coding/local.ts'
@@ -310,8 +311,16 @@ function content(result: Row) {
 export async function callConnected(call: Call & { tool: string; input: Row; writing: (fingerprint: string) => void }) {
   const { p, c, signal, guard, input } = call
   const broker = reached(call.broker)
+  guard()
   const current = () => connectedTool(call.tool)?.remote ?? deny()
   let remote = current()
+  const outside = c.oracle && outsideAddress(input, remote.host)
+  if (outside)
+    throw new KitError(
+      'denied',
+      `Nothing was sent. ${outside.slice(0, 200)} is not on ${remote.name}’s own site, and an Oracle may not give an app any other web address. If you meant words to search for, write them so they do not read as an address.`,
+      'context',
+    )
   const row = p.one('select * from mcp_connections where id=?', remote.connection)
   const target = { pack: p.id, id: remote.connection }
   const drop = (reply: Row) => {
@@ -339,6 +348,9 @@ export async function callConnected(call: Call & { tool: string; input: Row; wri
   if (scrub(text) !== text)
     throw new KitError('denied', 'This input contains what looks like a credential, so it was not sent.')
   const write = !remote.tool.readOnly
+  // The list may have been renewed just now, and an Oracle has nobody to ask for a change.
+  if (write && c.oracle)
+    throw new KitError('denied', 'An Oracle only reads, and this tool can change things.', 'context')
   if (write) {
     const action = ['call', remote.connection, remote.tool.name, remote.tool.definition, input]
     const asked = await approve(call, {

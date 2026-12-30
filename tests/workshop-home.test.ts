@@ -15,6 +15,7 @@ import {
   habitResult,
   habitResults,
   wordsSchema,
+  recoverWorkshop,
   workshopAct,
   workshopAction,
   workshopHome,
@@ -435,4 +436,122 @@ test('a problem that was fixed and checked leaves the page until it happens agai
   )
   for (let i = 0; i < 3; i++) block('team.consult', now - 1000)
   assert.equal(home(w, [p], center).slips[0].count, '3 times since the last fix')
+})
+
+test('a failing habit is fixed without a press, goes to the engineer if it fails again, and only then reaches the owner', async (t) => {
+  const { p, w, center } = shop(t)
+  habit(w, p.id, 'ask-one-question', ['applied', 'failed', 'failed'], 'pack')
+  const { dexter, thread } = workshopIdentity(w)!
+  const jobs = (words: string) => w.rows('select id,thread from tasks where input like ?', `%${words}%`)
+  const finish = (task: string, where: string, who: string, text: string) => {
+    w.run("update tasks set state='completed' where id=?", task)
+    w.event(where, task, who, 'text', { text })
+    settleHowlActions(center, [w, p])
+  }
+
+  assert.deepEqual(await recoverWorkshop(w, [p], center, never), [])
+  assert.deepEqual(await recoverWorkshop(w, [p], center, never), [])
+  const first = jobs('isn’t helping')
+  assert.equal(first.length, 1, 'one job starts by itself, once')
+  assert.equal(first[0].thread, thread)
+  assert.deepEqual(
+    home(w, [p], center).slips.map((slip) => [slip.busy, slip.stage, slip.tried]),
+    [[true, 'workshop', 0]],
+  )
+
+  finish(first[0].id, thread, dexter, 'Done: I kept the habit. Both failures were a permission limit.')
+  assert.deepEqual(home(w, [p], center).slips, [], 'failures a finished fix looked at do not bring it back')
+  await recoverWorkshop(w, [p], center, never)
+  assert.equal(jobs('isn’t helping').length, 1)
+
+  for (let n = 0; n < 2; n++)
+    w.run(
+      "insert into skill_uses(id,scope,owner,name,version,run,at,outcome) values(?,'pack',?,'ask-one-question',1,?,?,'failed')",
+      randomUUID(),
+      p.id,
+      'again-' + n,
+      Date.now() + 1000,
+    )
+  const [again] = home(w, [p], center).slips
+  assert.deepEqual([again.count, again.stage, again.tried], ['2 times since the last fix', 'engineer', 1])
+  assert.deepEqual(await recoverWorkshop(w, [p], center, never), [])
+  const [second] = jobs('still going wrong after the Workshop looked at it')
+  assert.notEqual(second.thread, thread, 'the second try goes to the engineer')
+  w.run("update tasks set state='running' where id=?", second.id)
+  w.event(second.thread, second.id, w.one('select owner from tasks where id=?', second.id).owner, 'text', {
+    text: 'Tracing the permission check.',
+  })
+  assert.deepEqual(
+    home(w, [p], center).slips[0].trail.map((step) => [step.role, step.state, step.text]),
+    [
+      ['workshop', 'done', 'I kept the habit. Both failures were a permission limit.'],
+      ['engineer', 'working', 'Tracing the permission check.'],
+    ],
+    'a running step shows what its agent last said',
+  )
+  const order = String(w.one('select input from tasks where id=?', second.id).input)
+  assert.match(order, /The last fix reported: I kept the habit\. Both failures were a permission limit\./)
+
+  const engineer = w.one('select owner from threads where id=?', second.thread).owner
+  finish(second.id, second.thread, engineer, 'Not done: the watch needs a permission only the owner can grant.')
+  const [stuck] = home(w, [p], center).slips
+  assert.deepEqual([stuck.busy, stuck.stage, stuck.tried], [false, 'you', 2])
+  assert.equal(stuck.last?.result, 'The watch needs a permission only the owner can grant.')
+  assert.deepEqual(
+    stuck.trail.map((step) => [step.role, step.state, step.text]),
+    [
+      ['workshop', 'done', 'I kept the habit. Both failures were a permission limit.'],
+      ['engineer', 'stuck', 'The watch needs a permission only the owner can grant.'],
+    ],
+    'the owner can read each step it took to get here',
+  )
+  const notices = await recoverWorkshop(w, [p], center, never)
+  assert.deepEqual(
+    notices.map((notice) => notice.title),
+    ['Needs you: Ask one question keeps going wrong'],
+  )
+  assert.match(notices[0].body, /^2 fixes tried and it is still going wrong\. The last one reported: The watch needs/)
+  assert.deepEqual(await recoverWorkshop(w, [p], center, never), [], 'the owner hears once')
+  assert.equal(w.rows("select 1 from tasks where input like '%going wrong%' or input like '%helping%'").length, 2)
+})
+
+test('agents that got their answer start again without a press, and a failed start waits before the next try', async (t) => {
+  const { p, w, rivet, rivetThread } = shop(t)
+  installOwnerHandoffs(w)
+  const source = p.message(rivetThread, 'Publish the release notes')
+  p.run("update tasks set state='blocked' where id=?", source)
+  const work = w.message(workshopIdentity(w)!.thread, 'Hand-off')
+  w.run("update tasks set state='completed' where id=?", work)
+  w.run(
+    'insert into workshop_owner_handoffs(id,source_pack,source_task,source_thread,source_member,task,returned,created,resumed) values(?,?,?,?,?,?,?,?,0)',
+    'handoff',
+    p.id,
+    source,
+    rivetThread,
+    rivet,
+    work,
+    Date.now(),
+    Date.now(),
+  )
+  const calls: [string, Record<string, unknown>][] = []
+  const refuse = async (action: string, args: Record<string, unknown>) => {
+    calls.push([action, args])
+    throw Error('The Pack is paused.')
+  }
+  const now = Date.now()
+  await recoverWorkshop(w, [p], w, refuse, now)
+  await recoverWorkshop(w, [p], w, refuse, now + 60_000)
+  assert.deepEqual(calls, [['retry', { pack: p.id, id: source }]])
+  await recoverWorkshop(
+    w,
+    [p],
+    w,
+    async (action, args) => {
+      calls.push([action, args])
+      p.run("update tasks set state='queued' where id=?", source)
+    },
+    now + 11 * 60_000,
+  )
+  assert.equal(calls.length, 2)
+  assert.equal(home(w, [p]).stalled.count, 0)
 })

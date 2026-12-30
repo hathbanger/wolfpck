@@ -71,8 +71,13 @@ const generalDirect = new Set(['assignment.brief', 'project.context', 'source.re
   'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions'])
 
 // The unshown tools remain available through exactly the same host dispatcher.
-export function taskDirectTools(tools: Pick<Available[number], 'id' | 'd'>[], query?: string) {
+export function taskDirectTools(tools: Pick<Available[number], 'id' | 'd'>[], query?: string, oracle = false) {
   const ids = tools.map(tool => tool.id)
+  // An Oracle's own few tools stay at hand. What its Pack's connected apps offer, however much, is found.
+  if (oracle) {
+    const own = ids.filter(id => !connectedTool(id))
+    return new Set<string>(own.length < ids.length ? [...own, toolFind, toolCall] : own)
+  }
   if (!query || ids.length <= 20) return directTools(ids)
   const general = tools.filter(tool => generalDirect.has(tool.id)).map(tool => tool.id)
   const relevant = searchTools(query, tools.filter(tool => tool.id !== 'github.pull_request' && !generalDirect.has(tool.id)), 6).map(tool => tool.id)
@@ -82,7 +87,7 @@ export function taskDirectTools(tools: Pick<Available[number], 'id' | 'd'>[], qu
 // Replay uses the same grants and ranking without constructing a dispatcher or opening a provider.
 export function directOffer(p: Pack, c: Principal, query: string) {
   const { entries } = readyTools(p, c, () => {})
-  return taskDirectTools(entries.map(([id,d]) => ({id, d: {...d,description: toolPresentation(c,id,d).description}})),query)
+  return taskDirectTools(entries.map(([id,d]) => ({id, d: {...d,description: toolPresentation(c,id,d).description}})),query,!!c.oracle)
 }
 
 type ToolReceipt = Awaited<ReturnType<typeof invoke>>
@@ -213,7 +218,7 @@ export function piToolkit(
 ): ToolDefinition[] {
   const turn = watchSuspension(onSuspend), onConsult = turn.consult
   const tools = available(p, c, onConsult)
-  const direct = taskDirectTools(tools, c.toolQuery)
+  const direct = taskDirectTools(tools, c.toolQuery, !!c.oracle)
   const meta: ToolDefinition[] = metaFields().filter(m => c.ownerExecution || direct.has(m.id)).map(m => ({
     name: 'pack_' + m.id.replaceAll('.', '_'),
     label: m.id,
@@ -263,7 +268,7 @@ export function accountToolkit(
 ) {
   const turn = watchSuspension(onSuspend), onConsult = turn.consult
   const entries = available(p, c, onConsult)
-  const direct = taskDirectTools(entries, c.toolQuery)
+  const direct = taskDirectTools(entries, c.toolQuery, !!c.oracle)
   const tools = [...entries.map(({ id, d, schema, scoped }) => ({
     id: id as string,
     description: d.description,
@@ -274,7 +279,9 @@ export function accountToolkit(
   tools.push(...metaFields())
   return {
     tools,
-    ...(c.toolQuery && { direct: [...direct] }),
+    ...((c.toolQuery || c.oracle) && { direct: [...direct] }),
+    // An Oracle keeps no provider session, so its registration can follow each turn's list.
+    ...(c.oracle && { registersDirect: true }),
     nonce: c.run,
     desktopImageStillShared: (image: DesktopImageReceipt, caller: AbortSignal) =>
       desktopImageStillShared(p,c,image,AbortSignal.any([signal,caller])),

@@ -531,6 +531,7 @@ export const packHistoryPage = row({
   events: packSnapshot.shape.events,
   tasks: packSnapshot.shape.tasks,
   roots: packSnapshot.shape.roots,
+  conversationWork: packSnapshot.shape.conversationWork,
   liveMessages: packSnapshot.shape.liveMessages,
   historyBefore: maybe(id),
 })

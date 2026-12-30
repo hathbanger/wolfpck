@@ -13,12 +13,13 @@ test('an older page lands before the window, and the next cursor comes from the 
   const history: PackHistory = new Map()
   const current = snapshot([event(5), event(6)], 'e5')
   assert.equal(olderHistoryCursor(current, history, 'a'), 'e5')
-  const page: any = { thread: 'a', events: [event(3), event(4, { task: 't' })], tasks: [{ id: 't', root: 'r', state: 'completed' }], roots: [{ id: 'r' }], liveMessages: [], historyBefore: 'e3' }
+  const page: any = { thread: 'a', events: [event(3), event(4, { task: 't' })], tasks: [{ id: 't', root: 'r', state: 'completed' }], roots: [{ id: 'r' }], conversationWork: [{ id: 't', origin: 'e3', thread: 'a' }], liveMessages: [], historyBefore: 'e3' }
   assert.equal(addHistoryPage(history, 'e5', page), true)
   const merged = mergeSnapshotHistory(current, history)
   assert.deepEqual(ids(merged.events), ['e3', 'e4', 'e5', 'e6'])
   assert.deepEqual(merged.tasks.map((task: Row) => task.id), ['t'])
   assert.deepEqual(merged.roots.map((root: Row) => root.id), ['r'])
+  assert.deepEqual(merged.conversationWork.map((work: Row) => work.id), ['t'])
   assert.equal(olderHistoryCursor(merged, history, 'a'), 'e3')
   assert.equal(addHistoryPage(history, 'e5', page), false)
   addHistoryPage(history, 'e3', { thread: 'a', events: [event(1), event(2)], historyBefore: null } as any)

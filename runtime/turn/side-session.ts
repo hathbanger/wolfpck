@@ -1,7 +1,7 @@
 import { isSideJob, sideOfThread } from '../side-sessions.ts'
 import { settleSide } from '../side-work.ts'
 import type { Pack } from '../store.ts'
-import { ideaGuidance } from './idea-session.ts'
+import { connectedGuidance, ideaGuidance } from './idea-session.ts'
 import type { JobPath } from './job-path.ts'
 
 const guidance = `
@@ -19,7 +19,7 @@ export function sideSessionPath(p: Pack, t: Record<string, any>): Partial<JobPat
   if (!isSideJob(side, t)) return
   return {
     ownAccount: true,
-    guidance: () => (side.kind === 'idea' ? ideaGuidance : guidance),
+    guidance: () => (side.kind === 'idea' ? ideaGuidance + connectedGuidance(p) : guidance),
     ended: (text) => settleSide(p, side, t, text),
     wordless: side.kind === 'work',
   }

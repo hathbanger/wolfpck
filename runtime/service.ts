@@ -26,14 +26,14 @@ import {syncExistingConversationLiveMessages} from './conversation-work.ts'
 import {recoverIssueBuildWorkflow,retireLegacyIssueBuilders,syncExistingIssueBatchLiveMessages} from './issue-batches.ts'
 import {provisionPackResident,scanPackResident} from './pack-resident.ts'
 import {conversationModelSettings, FastConversation, warmConversationModels} from './fast-conversation.ts'
-import {conversationTasksById, trackConversationWork} from './conversation-work.ts'
+import {conversationTasksById, conversationTasksShown, trackConversationWork} from './conversation-work.ts'
 import { cachedIssueRemote } from './repository-issues.ts'
 import { indexFinishedGardening, dispatchLibrarySweep } from './library-garden.ts'
 import { dispatchMemoryReviews } from './workshop/memory-reviews.ts'
 import { dispatchAutonomy } from './workshop/autonomy.ts'
 import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
-import { WorkshopWords } from './workshop/home.ts'
+import { WorkshopWords, recoverWorkshop } from './workshop/home.ts'
 import { SettledQuestions } from './settled-questions.ts'
 import { DailyHowl, settleHowlActions, type HowlNotice } from './daily-howl.ts'
 import { howlMoney } from './commands/global.ts'
@@ -49,7 +49,7 @@ import { installSteward } from './workshop/steward.ts'
 import { installReviews } from './workshop/reviews.ts'
 import { installSkillTables } from './workshop/skills.ts'
 import { setOnboardingHost } from './workshop/onboarding.ts'
-import { connectWorkshop, workshopOf, } from './workshop/workspace.ts'
+import { connectWorkshop, workshopOf, workshopPacks, } from './workshop/workspace.ts'
 import { bindAppLayout } from './apps/runtime.ts'
 import { sweepDeck } from './deck.ts'
 import { noteRestart, resumeAfterRestart } from './restart-recovery.ts'
@@ -572,8 +572,10 @@ function threadHistory(p: Pack, a: Record<string, any>): PackHistoryPage {
   const events = activityTranscript(eventRows.map(row => ({ ...row, body: JSON.parse(row.body) })), {}, [])
   const ids = eventRows.map(row => row.id)
   const older = eventRows.length > 0 && !!p.rows(`select 1 from events e where e.thread=? and e.rowid<? and ${visibleEvent} limit 1`, thread, lowest).length
+  const shown = referencedTasks(p, events, false, p === workshop)
   return {
-    thread, events, ...referencedTasks(p, events, false, p === workshop),
+    thread, events, ...shown,
+    conversationWork: conversationTasksShown(p, shown.tasks.map(task => task.id), ids, false),
     liveMessages: liveMessageView(p, ids, null),
     historyBefore: older ? eventRows[0].id : null,
   }
@@ -743,6 +745,7 @@ setQuestionReader(accountReader)
 setRoutineIdeaReader(accountIdeaReader)
 let nextSettled = 0
 const workshopWords = new WorkshopWords()
+let nextRecovery = 0
 function runDailyHowl(center: Pack) {
   const chief = chiefChat(center)
   if (!chief || Date.now() < nextHowl) return
@@ -789,6 +792,14 @@ const indexTimer = setInterval(() => {
     catch (error) { console.error('Latch retries:', error instanceof Error ? error.message : 'unexpected error') }
     try { escalateRepeatBlocks(workshop) }
     catch (error) { console.error('Repeated blocks:', error instanceof Error ? error.message : 'unexpected error') }
+    if (!draining() && Date.now() >= nextRecovery) {
+      nextRecovery = Date.now() + 30_000
+      const center = commandCenter
+      const chief = center && chiefChat(center)
+      void recoverWorkshop(workshop, workshopPacks(workshop).filter(p => p !== center && p !== workshop), center ?? workshop, handleCommand)
+        .then(notices => { if (center && chief) for (const {event,title,body} of notices) host.chiefNotice?.({pack:center.id,thread:chief.thread,event,howl:{title,body}}) })
+        .catch(error => console.error('Workshop recovery:', error instanceof Error ? error.message : 'unexpected error'))
+    }
     try { dispatchMemoryReviews(workshop, packs) }
     catch (error) { console.error('Workshop memory scheduler:', error instanceof Error ? error.message : 'unexpected error') }
     try { dispatchAutonomy(workshop,packs);dispatchSkillScout(workshop) }

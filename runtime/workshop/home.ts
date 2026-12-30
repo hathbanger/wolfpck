@@ -9,6 +9,7 @@ import {
   mergedPullRequests,
   packActions,
   trackHowlAction,
+  type HowlNotice,
 } from '../daily-howl.ts'
 import { howlBackground, howlClosing } from '../howl-background.ts'
 import { helperTurn } from '../helper-turn.ts'
@@ -18,6 +19,7 @@ import { humanize, stripFrontmatter } from './crew-feed.ts'
 import { installRepeatBlocks, repeatBlockBrief } from './repeat-blocks.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { workshopIdentity } from './workspace.ts'
+import { routineResults } from './routine-results.ts'
 import { workshopBrief, workshopProgress } from './progress.ts'
 import { markWorkshopUpdatesRead } from '../pack-inbox.ts'
 
@@ -26,6 +28,11 @@ const day = 86_400_000
 const settleIn = 3 * day
 const pickUpWindow = 3 * day
 const restartLimit = 12
+// A problem climbs one step each time a fix is tried and it goes wrong again within this window.
+const ladderWindow = 14 * day
+// Fixes that start by themselves, at once, across every problem.
+const recoveriesAtOnce = 2
+const restartEvery = 10 * minute
 export const stuckStates = ['waiting_for_input', 'failed', 'blocked', 'interrupted']
 
 export type HabitResult = {
@@ -155,6 +162,8 @@ function audience(packs: Map<string, Pack>, habit: Habit) {
 
 type Slip = {
   id: string
+  // An id this problem had before its habit was rewritten.
+  also?: string
   kind: 'block' | 'habit'
   subject: string
   count: number
@@ -217,18 +226,75 @@ function slips(w: Pack, known: Habit[], now: number, fixed = new Map<string, num
         )
         .map((example) => short(example.request, 240)),
     })),
-    ...best(known.filter((habit) => habit.state === 'struggling')).map((habit) => ({
-      id: digest('habit:' + habit.id),
-      kind: 'habit' as const,
-      subject: habit.name,
-      count: habit.failed,
-      of: habit.worked + habit.failed,
-      fallback: `${humanize(habit.name)} keeps going wrong`,
-      evidence: [short(habit.problem, 300), short(habit.benefit, 240)].filter(Boolean),
-    })),
+    ...best(known.filter((habit) => habit.state === 'struggling')).flatMap((habit) => {
+      // A rewrite gives the habit a new version. The problem keeps one id, or each rewrite would look like a new problem.
+      const id = digest('habit:' + JSON.stringify([habit.scope, habit.owner, habit.name]))
+      const also = digest('habit:' + habit.id)
+      const at = Math.max(fixed.get(id) ?? 0, fixed.get(also) ?? 0)
+      // Failures a finished fix already looked at don't bring the problem back. Two new ones do.
+      const again = at
+        ? Number(
+            w.one(
+              "select count(*) n from skill_uses where scope=? and owner=? and name=? and outcome='failed' and at>=?",
+              habit.scope,
+              habit.owner,
+              habit.name,
+              at,
+            ).n,
+          )
+        : 0
+      if (at && again < 2) return []
+      return [
+        {
+          id,
+          also,
+          kind: 'habit' as const,
+          subject: habit.name,
+          ...(at ? { count: again, again: true } : { count: habit.failed, of: habit.worked + habit.failed }),
+          fallback: `${humanize(habit.name)} keeps going wrong`,
+          evidence: [short(habit.problem, 300), short(habit.benefit, 240)].filter(Boolean),
+        },
+      ]
+    }),
   ]
     .sort((a, b) => b.count - a.count)
     .slice(0, 4)
+}
+
+type Attempt = { id: string; task: string; state: string; result: string; thread: string; created: number; at: number }
+/** Every fix tried on each problem, newest first. */
+function attempts(ledger: Pack, w: Pack) {
+  const tried = new Map<string, Attempt[]>()
+  if (!hasTable(ledger, 'howl_actions')) return tried
+  for (const row of ledger.rows(
+    `select id,task,source,state,result,thread,created,coalesce(finished,created) at from howl_actions
+    where pack=? and source like 'slip:%' order by created desc,rowid desc`,
+    w.id,
+  )) {
+    const id = String(row.source).slice('slip:'.length)
+    tried.set(id, [...(tried.get(id) ?? []), row as unknown as Attempt])
+  }
+  return tried
+}
+
+const rungs = { habit: ['workshop', 'engineer', 'you'], block: ['engineer', 'you'] } as const
+type Stage = (typeof rungs)['habit'][number]
+/** Where a problem stands: who has it now, and what the last try found. It reaches the owner only after the agents' own steps. */
+function ladder(slip: Slip, tried: Map<string, Attempt[]>, now: number) {
+  const rows = [...(tried.get(slip.id) ?? []), ...(slip.also ? (tried.get(slip.also) ?? []) : [])].sort(
+    (a, b) => b.created - a.created,
+  )
+  const steps: readonly Stage[] = rungs[slip.kind]
+  const open = rows.find((row) => row.state === 'working' || row.state === 'waiting')
+  const settled = rows.filter(
+    (row) => ['done', 'stuck', 'reported', 'needs'].includes(row.state) && row.at > now - ladderWindow,
+  )
+  const before = open ? settled.filter((row) => row.created < open.created).length : settled.length
+  const last = settled[0]
+  const asked = !open && last?.state === 'needs'
+  const stage = asked ? 'you' : steps[Math.min(before, steps.length - 1)]
+  const recent = rows.filter((row) => row === open || settled.includes(row)).reverse()
+  return { stage, open: !!open, rung: before, last, recent, key: `${slip.id}:${before}:${last?.created ?? 0}` }
 }
 
 const phrase = z.string().transform((text) => short(text, 90))
@@ -392,6 +458,9 @@ function stalled(w: Pack, packs: Map<string, Pack>, now: number) {
     })
 }
 
+const headline = (words: Map<string, any>, slip: Slip) =>
+  ((words.get(slip.id) ?? (slip.also && words.get(slip.also)))?.headline as string | undefined) ?? slip.fallback
+
 const asksYesOrNo = (text: string) =>
   !/\bor\b/iu.test(text) &&
   /(?:^|[,.:;]\s+)(?:may|can|could|do|does|did|should|shall|is|are|was|were|will|would|has|have)\b[^?]*\?\s*$/iu.test(
@@ -405,7 +474,7 @@ export function workshopHome(
   packs: Iterable<Pack>,
   items: HowlItem[],
   ledger: Pack,
-  options: { all?: boolean; days?: number } = {},
+  options: { all?: boolean; days?: number; routines?: boolean } = {},
   now = Date.now(),
 ) {
   const known = habits(w, now)
@@ -437,6 +506,8 @@ export function workshopHome(
     : { worked: 0, judged: 0 }
   const actions = packActions(ledger, w, 'fix')
   const active = new Set(actions.filter((row) => row.state === 'working').map((row) => row.source))
+  const live = new Map(actions.flatMap((row) => row.ids.map((id) => [id, row] as const)))
+  const leadThread = workshopIdentity(w)?.thread
   const digging = new Set(
     hasTable(w, 'workshop_repeat_blocks')
       ? w
@@ -448,9 +519,12 @@ export function workshopHome(
       : [],
   )
   const waiting = stalled(w, byId, now)
+  const tried = attempts(ledger, w)
+  const days = options.days === 28 || options.days === 14 ? options.days : 7
   return {
     ...workshopBrief(w),
-    progress: workshopProgress(w, byId, now, options.days === 28 || options.days === 14 ? options.days : 7),
+    progress: workshopProgress(w, byId, now, days),
+    ...(options.routines && { routines: routineResults(byId.values(), now - days * day, now) }),
     lead: lead ?? null,
     lessons: explained.filter((habit) => habit.id !== lead?.id).slice(0, 8),
     learned: known.length,
@@ -485,14 +559,35 @@ export function workshopHome(
                 ],
         }
       }),
-    slips: slips(w, known, now, lastFixed(ledger, w)).map((slip) => ({
-      id: slip.id,
-      headline: (words.get(slip.id)?.headline as string | undefined) ?? slip.fallback,
-      count: slip.of
-        ? `${slip.count} of ${plural(slip.of, 'try', 'tries')}`
-        : `${plural(slip.count, 'time')} ${slip.again ? 'since the last fix' : 'this week'}`,
-      busy: active.has('slip:' + slip.id) || digging.has(slip.subject),
-    })),
+    slips: slips(w, known, now, lastFixed(ledger, w)).map((slip) => {
+      const step = ladder(slip, tried, now)
+      return {
+        id: slip.id,
+        headline: headline(words, slip),
+        count: slip.of
+          ? `${slip.count} of ${plural(slip.of, 'try', 'tries')}`
+          : `${plural(slip.count, 'time')} ${slip.again ? 'since the last fix' : 'this week'}`,
+        busy: step.open || active.has('slip:' + slip.id) || digging.has(slip.subject),
+        // Who has it: the Workshop, then the engineer, then the owner. `tried` counts the fixes behind it.
+        stage: step.stage,
+        tried: step.rung,
+        ...(step.last && { last: { result: short(step.last.result, 600), thread: step.last.thread } }),
+        // Each try so far, oldest first, so the owner can watch a problem move from one agent to the next.
+        trail: step.recent.map((row) => {
+          const now = row.state === 'working' || row.state === 'waiting' ? live.get(row.id)?.steps?.[0] : undefined
+          return {
+            who: String(
+              w.rows('select a.name from tasks t join agents a on a.id=t.owner where t.id=?', row.task)[0]?.name ?? '',
+            ),
+            role: row.thread === leadThread ? ('workshop' as const) : ('engineer' as const),
+            state: row.state,
+            text: now ? now.said || now.does : short(row.result, 600),
+            thread: row.thread,
+            at: now?.at || row.at,
+          }
+        }),
+      }
+    }),
     stalled: { count: Math.min(restartLimit, waiting.length), agents: [...new Set(waiting.map((row) => row.agent))] },
     fixes: actions.filter((row) => !row.source.startsWith('slip:') || row.state !== 'working').slice(0, 3),
     working: w
@@ -564,27 +659,133 @@ export async function workshopAct(
   const known = habits(w, now)
   const slip = slips(w, known, now, lastFixed(ledger, w)).find((row) => row.id === act.id)
   if (!slip) throw Error('This has already stopped happening.')
-  const title = (written(w).get(slip.id)?.headline as string | undefined) ?? slip.fallback
+  const step = ladder(slip, attempts(ledger, w), now)
+  // A press by the owner goes to the furthest agent step, never back to the owner.
+  return startSlip(w, ledger, slip, step.stage === 'you' ? 'engineer' : step.stage, step.last, key, now)
+}
+
+/** Starts the fix for one problem with whoever has it now. A repeated key starts nothing. */
+function startSlip(
+  w: Pack,
+  ledger: Pack,
+  slip: Slip,
+  stage: Stage,
+  last: Attempt | undefined,
+  key: string,
+  now: number,
+) {
+  prepare(w)
+  const dexter = workshopIdentity(w)?.thread
+  if (!dexter) throw Error('Set up the Workshop first.')
+  const title = headline(written(w), slip)
+  const start = (thread: string, text: string, after?: (task: string) => void) =>
+    w.tx(() => {
+      if (w.rows('select result from commands where id=?', key)[0]) return true
+      const task = w.message(thread, text) as string
+      trackConversationWork(w, thread, task, title)
+      w.run('insert into commands values(?,?)', key, task)
+      after?.(task)
+      trackHowlAction(
+        ledger,
+        { key, kind: 'fix', label: 'Fix it', title, pack: w.id, thread, task, source: 'slip:' + slip.id },
+        now,
+      )
+      return true
+    })
   if (slip.kind === 'block') {
     installRepeatBlocks(w)
-    return start(
-      workshopEngineer(w).thread,
-      title,
-      repeatBlockBrief(w, slip.subject, slip.count, now, howlClosing),
-      'slip:' + slip.id,
-      (task) => w.run('insert into workshop_repeat_blocks values(?,?,?,?)', task, slip.subject, slip.count, now),
+    return start(workshopEngineer(w).thread, repeatBlockBrief(w, slip.subject, slip.count, now, howlClosing), (task) =>
+      w.run('insert into workshop_repeat_blocks values(?,?,?,?)', task, slip.subject, slip.count, now),
     )
   }
+  const failed = slip.of
+    ? `Agents say it failed ${slip.count} of ${slip.of} times.`
+    : `Agents say it failed ${slip.count} more times since the last fix.`
+  const background = [...slip.evidence, ...(last?.result ? ['The last fix reported: ' + short(last.result, 600)] : [])]
+    .map((text) => '- ' + JSON.stringify(text))
+    .join('\n')
+  if (stage === 'workshop')
+    return start(
+      dexter,
+      [
+        `The habit “${slip.subject}” isn’t helping. ${failed}`,
+        'Look at what happened each time it failed. Rewrite the habit so it works, or retire it if it should not exist. Then check the new version against those same cases.',
+        howlClosing,
+        howlBackground,
+        background,
+      ].join('\n\n'),
+    )
   return start(
-    dexter,
-    title,
+    workshopEngineer(w).thread,
     [
-      `The habit “${slip.subject}” isn’t helping. Agents say it failed ${slip.count} of ${slip.of} times.`,
-      'Look at what happened each time it failed. Rewrite the habit so it works, or retire it if it should not exist. Then check the new version against those same cases.',
+      `The habit “${slip.subject}” is still going wrong after the Workshop looked at it. ${failed}`,
+      'The habit itself may be fine. Find what in Wolfpack keeps causing these failures, such as a permission, a missing tool or a check that cannot pass, and fix that cause. Then check it against the same failed cases.',
       howlClosing,
       howlBackground,
-      slip.evidence.map((text) => '- ' + JSON.stringify(text)).join('\n'),
+      background,
     ].join('\n\n'),
-    'slip:' + slip.id,
   )
+}
+
+const restarted = new Map<string, number>()
+/**
+ * Does what the Workshop's buttons did, without the owner: agents that got their answer start again, and each
+ * problem goes to whoever has it next. Returns one notice for each problem that has now reached the owner.
+ */
+export async function recoverWorkshop(
+  w: Pack,
+  packs: Iterable<Pack>,
+  ledger: Pack,
+  run: (action: string, args: Record<string, unknown>) => Promise<unknown>,
+  now = Date.now(),
+): Promise<HowlNotice[]> {
+  if (w.one('select paused from pack').paused || !workshopIdentity(w)) return []
+  prepare(w)
+  for (const row of stalled(w, new Map([w, ...packs].map((p) => [p.id, p])), now).slice(0, restartLimit)) {
+    if (now - (restarted.get(row.task) ?? 0) < restartEvery) continue
+    restarted.set(row.task, now)
+    await run('retry', { pack: row.pack, id: row.task }).catch(() => undefined)
+  }
+  const tried = attempts(ledger, w)
+  const words = written(w)
+  const found = slips(w, habits(w, now), now, lastFixed(ledger, w)).map((slip) => ({
+    slip,
+    step: ladder(slip, tried, now),
+  }))
+  const digging = new Set(
+    hasTable(w, 'workshop_repeat_blocks')
+      ? w
+          .rows(
+            `select b.resource from workshop_repeat_blocks b join tasks t on t.id=b.task join roots r on r.id=t.root
+            where r.cancelled=0 and t.state not in ('completed','failed','blocked','interrupted','cancelled')`,
+          )
+          .map((row) => row.resource)
+      : [],
+  )
+  const busy = ({ slip, step }: (typeof found)[number]) => step.open || digging.has(slip.subject)
+  let running = found.filter(busy).length
+  const notices: HowlNotice[] = []
+  for (const row of found) {
+    if (busy(row)) continue
+    const { slip, step } = row
+    if (step.stage === 'you') {
+      const told = 'escalated:' + step.key
+      if (w.rows('select 1 from commands where id=?', told).length) continue
+      w.run("insert into commands values(?,'')", told)
+      // A fix that ended by asking the owner has already told them.
+      if (step.last?.state === 'needs') continue
+      notices.push({
+        event: randomUUID(),
+        title: 'Needs you: ' + headline(words, slip),
+        body:
+          `${plural(step.rung, 'fix', 'fixes')} tried and it is still going wrong.` +
+          (step.last?.result ? ' The last one reported: ' + short(step.last.result, 400) : ''),
+      })
+      continue
+    }
+    if (running >= recoveriesAtOnce) continue
+    startSlip(w, ledger, slip, step.stage, step.last, 'auto:' + step.key, now)
+    running++
+  }
+  return notices
 }

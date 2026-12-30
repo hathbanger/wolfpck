@@ -78,7 +78,7 @@ test('the snapshot cache rebuilds only when the revision moved', (t) => {
   const second = cache.get(p, first.rev) as { n: number; rev: number }
   assert.equal(second.n, 2)
   assert.equal(second.rev, first.rev + 1)
-  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0, worker: 0, worker_retry: 0, worker_fallback: 0 })
+  assert.deepEqual(cache.counts(), { unchanged: 1, cache_hit: 1, built: 2, same: 0, warmed: 0, checked: 0, missed: 0, projection_hit: 0, projection_read: 0, worker: 0, worker_retry: 0, worker_behind: 0, worker_fallback: 0 })
 
   const content = snapshotCache(revs, (q: typeof p) => ({ count: (q.db.prepare('select count(*) n from t').get() as { n: number }).n }))
   const base = content.get(p) as { rev: number }
@@ -535,7 +535,7 @@ test('random writes never leave a checked snapshot out of date', (t) => {
 })
 
 
-test('a worker result read before a committed revocation cannot reach the cache or publish', async (t) => {
+test('a Pack that changes during a worker read is never rebuilt on the daemon, and no request sees less than was committed when it asked', async (t) => {
   const db = new DatabaseSync(join(tempDir(t), 'pack.sqlite'))
   db.exec('create table access(allowed); insert into access values(1)')
   const p = { id: 'pack', db }
@@ -544,8 +544,9 @@ test('a worker result read before a committed revocation cannot reach the cache 
   const resume = Promise.withResolvers<void>()
   const current = () => ({ allowed: Boolean(db.prepare('select allowed from access').get()?.allowed) })
   let runs = 0
+  let local = 0
   let fallback = false
-  const cache = snapshotCache(revs, current, { remote: {
+  const cache = snapshotCache(revs, () => { local++; return current() }, { remote: {
     prepare: () => ({}),
     async build() {
       const value = current()
@@ -559,19 +560,24 @@ test('a worker result read before a committed revocation cannot reach the cache 
   } })
   const published: number[] = []
   const scheduler = cache.schedule({ isOpen: () => true, publish: (_, rev) => published.push(rev), onError: error => { throw error }, onWarm: () => {},
-    pacing: { defer: run => { const timer = setImmediate(run); return () => clearImmediate(timer) } },
+    pacing: { min: 0, defer: run => { const timer = setImmediate(run); return () => clearImmediate(timer) } },
   })
   t.after(() => { scheduler.stop(); revs.stop(); db.close() })
   scheduler.request(p, 'settle')
-  const first = scheduler.read(p)
+  const before = scheduler.read(p)
   await started.promise
   db.exec('update access set allowed=0')
+  const after = scheduler.read(p)
   resume.resolve()
-  assert.deepEqual(await first, { allowed: false, rev: 1 })
-  assert.deepEqual(published, [])
+  assert.deepEqual(await before, { allowed: true, rev: 1 })
+  assert.deepEqual(await after, { allowed: false, rev: 2 }, 'a request made after the revocation waits for a build that holds it')
+  assert.deepEqual(await scheduler.read(p), { allowed: false, rev: 2 })
+  assert.deepEqual(published, [2])
   assert.equal(runs, 2)
+  assert.equal(local, 0)
   assert.equal(fallback, false)
-  assert.equal(cache.counts().worker_retry, 1)
+  assert.equal(cache.counts().worker_behind, 1)
+  assert.equal(cache.counts().worker_fallback, 0)
 })
 
 for (const fault of ['stops', 'falls behind'] as const) test(`a worker that ${fault} serves a fresh snapshot through the fallback`, async (t) => {

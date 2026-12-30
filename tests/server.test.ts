@@ -378,6 +378,14 @@ test('wolfpackd enforces roles, remote access, lockdown, refresh rotation and th
   const phone = await (await call('/v1/pair', { code: (await (await call('/v1/pairing-codes', {})).json()).code, name: 'Phone' }, '')).json()
   assert.equal(phone.role, 'operator')
   assert.equal((await (await call('/v1/session', undefined, phone.access)).json()).device.role, 'operator')
+  const workshop = await (await call('/v1/command', { action: 'workshopCreate', args: {} })).json()
+  const dashboard = { action: 'workshopHome', args: { pack: workshop.result } }
+  assert.ok(Array.isArray((await (await call('/v1/command', dashboard)).json()).result.routines))
+  for (const device of [viewer, phone]) {
+    const view = await call('/v1/command', dashboard, device.access)
+    assert.equal(view.status, 200)
+    assert.equal((await view.json()).result.routines, undefined)
+  }
   const costView={action:'commandCenterCost',args:{}}
   assert.equal((await call('/v1/command',costView)).status,200)
   for(const device of [viewer,phone]) {

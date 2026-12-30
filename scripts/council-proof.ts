@@ -185,8 +185,11 @@ try {
   await expect(gavel).toHaveAttribute('aria-current', 'true')
   await expect(shortcut('Payments review')).not.toHaveAttribute('aria-current', 'true')
   await switchPack(emptyPack)
-  await expect(page.getByRole('button', { name: 'Chat with Solo', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('complementary', { name: 'Pack sidebar' }).getByRole('button', { name: 'Chat with Solo', exact: true }),
+  ).toBeVisible()
   await expect(page.locator('.rail-council')).toHaveCount(0)
+  await expect(councilDirectory).toHaveCount(0)
   await switchPack(pack)
   await expect(page.locator('.rail-council')).toHaveCount(2)
   if (await drawer.isVisible()) await packMenu.click()

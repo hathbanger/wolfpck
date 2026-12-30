@@ -246,6 +246,39 @@ export function recordedMergeAuthority(p: Pack, task: Row, target: PullTarget) {
   return decision && outcome(p, task, request, decision, target)
 }
 
+/**
+ * The owner's words behind a merge, when they may put a condition on it. `request` is missing when those words cannot be
+ * found or still have to be read, so the merge has to wait. Undefined means they were read and hold no condition.
+ */
+export function conditionalMerge(
+  p: Pack,
+  task: Row,
+  target: PullTarget,
+  from: 'approval' | 'landing' | 'batch',
+): { request?: undefined } | { request: Request; action: ProposedAction } | undefined {
+  const request = ownerRequest(p, task, from === 'approval' ? about(target) : landing(target))
+  if (!request) return {}
+  const { root } = request.lead
+  const action = from === 'approval' ? mergeAction(p, root, target) : landAction(p, root, target)
+  // Starting a batch approves its merges, so nothing has read what the owner made them wait for.
+  if (from === 'batch') return { request, action }
+  const decision = storedDecision(p, root, request.said, action)
+  if (!decision) return {}
+  return decision.decision === 'approved' && decision.waits_for.length ? { request, action } : undefined
+}
+
+/** Whether the newest reading for this pull request approved it only on a condition. It never calls a model. */
+export function approvedOnCondition(p: Pack, repo: string, number: number) {
+  const row = p.rows(
+    `select decision,waits_for,condition from owner_decisions where kind in ('merge','land')
+      and json_extract(action,'$.facts.repository')=? and json_extract(action,'$.facts.pull_request')=?
+      order by at desc,rowid desc limit 1`,
+    repo.toLowerCase(),
+    number,
+  )[0]
+  return row?.decision === 'approved' && row.waits_for !== '[]' ? String(row.condition || 'a condition') : undefined
+}
+
 // Work the owner wanted first stays done when they later write about something else in another chat, or the pull
 // request gets a new commit. New words in this request need a new look.
 function carryEvidence(p: Pack, request: Request, action: ProposedAction, decision: Decision) {

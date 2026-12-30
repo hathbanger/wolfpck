@@ -12,13 +12,19 @@ if [[ "$1" == produce ]]; then
     exit 0
   fi
   host_dir="$launcher_root/private/fly-ci"
-  for file in package.json scripts/ci-run.sh scripts/ci-selection.mjs scripts/server-test-files.ts; do
+  for file in scripts/ci-run.sh scripts/ci-selection.mjs scripts/server-test-files.ts; do
     if [[ ! -f "$launcher_root/$file" || "$(git rev-parse --verify "HEAD:$file")" != "$(git hash-object "$launcher_root/$file")" ]]; then
-      printf 'Fly selection differs from the installed release. Running locally.\n'
+      printf 'Fly selection differs from the installed release in %s. Running locally.\n' "$file"
       printf 'fly_receipt=local\n' >> "$GITHUB_OUTPUT"
       exit 0
     fi
   done
+  # Selection uses the scripts in package.json, never its dependencies.
+  if ! git show HEAD:package.json | node "$host_dir/manifest.mjs" "$launcher_root/package.json"; then
+    printf 'Fly selection differs from the installed release in package.json. Running locally.\n'
+    printf 'fly_receipt=local\n' >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
 fi
 # Keep a bounded pool on the shared Mac. Start long files first.
 workers="${CI_TEST_WORKERS:-$(node -p 'Math.max(1, require("node:os").availableParallelism() - 1)')}"

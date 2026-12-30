@@ -242,12 +242,14 @@ function resultFor(p: Pack, id: string) {
 const retriable = `k.outcome!='running' and (k.tool in ('computer.terminal','computer.run')
   or exists(select 1 from write_attempts w where w.invocation=k.id and (w.place is not null or w.settled is not null)))`
 
+// Few messages are ever undelivered. Without `unlikely` the planner skips the state index and parses every outbox body for every piece of work.
 function unconfirmedEffects(root: 't.root' | 'scope.root', member?: 'scope.member', retry = false) {
   return `exists(select 1 from operations o join tasks prior on prior.id=o.task
       where prior.root=${root} and o.state in ('unknown','executing')${member ? ` and prior.owner=${member}` : ''})
     or exists(select 1 from kit_activity k where k.root=${root} and k.outcome in ('unknown','running','interrupted')
       ${member ? `and (k.member is null or k.member=${member})` : ''} ${retry ? `and not (${retriable})` : ''})
-    or exists(select 1 from outbox o where json_extract(o.body,'$.root')=${root} and o.state in ('unknown','attempting','awaiting_receipt')
+    or exists(select 1 from outbox o where unlikely(o.state in ('unknown','attempting','awaiting_receipt'))
+      and json_extract(o.body,'$.root')=${root}
       and not (json_extract(o.body,'$.kind')='answer' and exists(
         select 1 from consultations c join events e on e.id=c.answer join inbox i on i.id=o.id
         where c.child=json_extract(o.body,'$.task') and json_extract(e.body,'$.message')=o.id)))
@@ -315,6 +317,16 @@ export function conversationTask(p: Pack, thread: string, member: string, id: st
 export function conversationTasksById(p: Pack, ids: string[]): SnapshotConversationWork[] {
   if (!ids.length) return []
   return p.rows(projection + ' where w.task in (select value from json_each(?))', JSON.stringify(ids)).map(parseConversationTask)
+}
+
+// What a window of events shows: open work, and settled work that one of the events or tasks belongs to.
+// Projecting every settled piece of work on each snapshot build grows with the Pack's whole history.
+export function conversationTasksShown(p: Pack, tasks: string[], events: string[], open: boolean): SnapshotConversationWork[] {
+  return p.rows(
+    projection + ` where w.task in (select value from json_each(?1)) or w.origin in (select value from json_each(?2))
+      ${open ? "or t.state not in ('completed','cancelled','failed','interrupted','blocked')" : ''} order by w.rowid desc`,
+    JSON.stringify(tasks), JSON.stringify(events),
+  ).map(parseConversationTask)
 }
 
 export function conversationTasks(

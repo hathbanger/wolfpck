@@ -1,3 +1,4 @@
+import { conditionToAsk } from './apps/named-condition.ts'
 import { recordPushCi } from './pr-push-tests.ts'
 import { leadLimitText } from './lead-brief.ts'
 import { leftOpen, ownerSetsMerge } from './apps/pr-finish.ts'
@@ -623,6 +624,7 @@ const heldReason = (number: number, quote?: string) => 'The owner is holding PR 
 const leadHolds = (number: number, lead: string) => lead+' asked for PR #'+number+' not to be merged yet when handing this job on. Do not merge it. Finish what you can, then ask '+lead+
   ' in your reply: they can merge it, or hand it on without that limit.'
 const wrongRepository = 'The owner’s request is about a different repository than this pull request. Check the link before retrying.'
+const cardPosted = 'The owner has a card with the exact pull request, branch and commit. This job continues when they answer.'
 export type RequestedMerge = {ids: string[]; text: string; expectedHead?: string} | {card: string; text: string}
 
 // The agent the owner wrote to, or any teammate down the handoff chain, asks for a merge here. What the owner said is
@@ -679,6 +681,13 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
   if (authority.state === 'changed') throw new KitError('stale','The owner wrote something new while this was checked. Read it, then try again.')
   if (authority.state === 'elsewhere') throw new KitError('failed',wrongRepository)
   if (authority.state === 'held') throw new KitError('failed',authority.lead ? leadHolds(pull.number,authority.lead) : heldReason(pull.number,authority.quote))
+  // The saved approval stays with the branch it was given for, so a pull request that moved needs a new answer.
+  const moved = authority.state === 'approved' && p.rows(`select s.base from saved_merge_approvals s where s.owner_event=? and s.number=?
+    and s.repository=? collate nocase and s.base!=?`,authority.event,pull.number,pull.repo,pull.base)[0]
+  if (moved) return {card:askToMerge(p,c,running,read.request,pull,{state:'ask',why:'You approved this for '+moved.base+'. It now goes into '+pull.base+'.'}),text:cardPosted}
+  // This job exists because the merge that is already on is stuck, so finding it on is not an answer.
+  const unmet = authority.state === 'ask' && conditionToAsk(p,String(running.id))
+  if (unmet) return {card:askToMerge(p,c,running,read.request,pull,{state:'ask',why:unmet}),text:cardPosted}
   if (authority.state !== 'approved') {
     const on = p.rows(`select w.id,w.url from github_watches w join watch_merge m on m.watch=w.id
       join saved_merge_approvals s on s.watch=m.watch and s.consent=m.consent left join watch_merge_requests r on r.watch=m.watch and r.consent=m.consent
@@ -688,7 +697,7 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
     const other = await otherwise?.()
     if (other) return other
     if (authority.state !== 'ask') throw new KitError('stale','Try this merge again.')
-    return {card:askToMerge(p,c,running,read.request,pull,authority),text:'The owner has a card with the exact pull request, branch and commit. This job continues when they answer.'}
+    return {card:askToMerge(p,c,running,read.request,pull,authority),text:cardPosted}
   }
   const {event,expires,gate,head} = authority
   // The owner's newest word on this pull request counts, whether it was the approval or the stop.
@@ -1491,10 +1500,14 @@ export async function runWatchCheck(
       }
       if (!state.openThreads && previousSnapshot.head===state.head && previousSnapshot.threads===state.threads &&
           previousSnapshot.latestInline?.id===state.latestInline?.id) state.openThreads=previousSnapshot.openThreads
-      if (!wasDraft && !observationOnly) mergedByWatch=await checkWatchMerge(p,c,w,state,signal,async()=>{
+      let shared = evidence
+      if (!wasDraft && !observationOnly) mergedByWatch=await checkWatchMerge(p,c,w,state,signal,async(...target)=>{
         if (!evidence) throw Error('GitHub reviews unavailable.')
-        return evidence
-      }) === true
+        // The first look shares this poll's snapshot. A second look, right before merging, has to be a new one.
+        const seen = shared ?? await inspectReviews(...target)
+        shared = undefined
+        return seen
+      },undefined,resolveRepo) === true
     }
     if (mergedByWatch) {
       state={...state,state:'MERGED'}

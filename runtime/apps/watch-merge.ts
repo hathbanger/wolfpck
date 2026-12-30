@@ -9,7 +9,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink, homeClosingIssue, homeClosingIssueFields } from '../toolkit/evidence-url.ts'
 import type { Pack } from '../store.ts'
 import { storedWorkspace } from '../pack-config.ts'
-import type { MergeApprovalGate } from '../authority/merge.ts'
+import { clearUnread, declinedOnCard, mayBeConditional, namedHold, noteUnread, tellAgent, wordsUnread } from './named-condition.ts'
+import { resultsOn } from '../authority/named-results.ts'
+import { approvedOnCondition, type MergeApprovalGate } from '../authority/merge.ts'
 import { rereadMergeApproval, savedMergeApproval, savedMergeApprovalHold, unreadMergeApproval } from './saved-merge-approval.ts'
 import { access, ownerPrincipal } from '../toolkit/host.ts'
 import {
@@ -26,7 +28,7 @@ const sha = /^[a-f0-9]{40}$/
 const connections = {
   comments:
     'url author{login __typename} editor{login __typename} viewerDidAuthor createdAt lastEditedAt body updatedAt',
-  latestReviews: 'state',
+  latestReviews: 'state author{login __typename} commit{oid}',
   reviewThreads:
     'id path isResolved latest:comments(last:1){totalCount nodes{id updatedAt}} comments(first:1){nodes{url bodyText updatedAt author{login __typename} commit{oid} originalCommit{oid}}}',
   contexts:
@@ -384,6 +386,9 @@ CREATE TRIGGER IF NOT EXISTS clear_watch_merge_requests AFTER DELETE ON watch_me
 
 class MergeHold extends Error {}
 
+const settled = (e: MergeEvidence) =>
+  e.contexts.length > 0 && resultsOn(e).every(({finished}) => finished)
+
 export function recordMergeRequest(p: Pack, watch: string, thread: string, member: string, ownerEvent: string, head?: string) {
   const policy = p.one('select consent from watch_merge where watch=?',watch)
   p.run(`insert into watch_merge_requests(watch,consent,thread,member,owner_event,head) values(?,?,?,?,?,?)
@@ -475,7 +480,7 @@ export async function checkWatchMerge(
     if (pausedBatchMerge(p,w.id,policy.consent)) return 'The backlog is paused · merge is on hold'
     const approval = saved()
     if (policy.needs_saved_approval && !approval) return 'Saved merge approval is missing · merge is on hold'
-    return (approval && savedMergeApprovalHold(p,w,policy.base,approval)) ?? mergeRequestHold(p,w,policy.consent,state.head)
+    return (approval && savedMergeApprovalHold(p,w,policy.base,approval)) ?? declinedOnCard(p,w,policy.consent) ?? mergeRequestHold(p,w,policy.consent,state.head)
   }
   const requestHold = authorizationHold()
   if (requestHold) {
@@ -622,9 +627,9 @@ export async function checkWatchMerge(
     const reviewsRequired = issueReviewsRequired(p,w.repository)
     const blockers = mergeBlockers(e, policy.base, sentinelRequest(p,w.id,e.pr.headRefOid),state.reviewers,
       reviewsRequired ? repositoryReviewBots(p,w.repository) : [])
-    const waitsOn = (gate?: MergeApprovalGate) => [
-      ...((gate === 'checks-pass' || gate === 'checks-pass-and-reviewed') && e.ci !== 'SUCCESS' ? ['Waiting for this PR’s checks to pass'] : []),
-      ...((gate === 'reviewed' || gate === 'checks-pass-and-reviewed') && e.pr.reviewDecision !== 'APPROVED' ? ['Waiting for GitHub approval'] : []),
+    const waitsOn = (gate?: MergeApprovalGate, seen = e) => [
+      ...((gate === 'checks-pass' || gate === 'checks-pass-and-reviewed') && seen.ci !== 'SUCCESS' ? ['Waiting for this PR’s checks to pass'] : []),
+      ...((gate === 'reviewed' || gate === 'checks-pass-and-reviewed') && seen.pr.reviewDecision !== 'APPROVED' ? ['Waiting for GitHub approval'] : []),
     ]
     blockers.push(...waitsOn(saved()?.gate))
     blockers.push(...reviewSetupStep(p,w.repository,blockers,reviewersForHead(e)))
@@ -639,14 +644,34 @@ export async function checkWatchMerge(
       return 'review_queued' as const
     }
     if (review) blockers.push(review)
+    const watched = {w,consent:policy.consent,state,approval:saved()}
     if (!blockers.length && !(lead && reviewsRequired)) {
       // Read what the owner asked for before a teammate is asked to review it.
       const hold = (!saved() && await reread(gate => waitsOn(gate).join(' · ') || undefined)) || await finishHold(p,w,policy.consent,state.head,e.requiredChecks,await createApi(slug, signal),
         (reviewer,files) => waitForFinishReview(p,w,state.head,policy.consent,e.comments,reviewer,files,lead),lead)
       guard()
-      if (hold) blockers.push(hold)
+      if (hold) {
+        blockers.push(hold)
+        if (wordsUnread(p,watched)) noteUnread(p,watched)
+      }
+    }
+    // A check that failed or never ran can hold the merge before the last step, so the owner's condition is read here too.
+    const conditionHold = async (seen: MergeEvidence) => {
+      const hold = await namedHold(p,watched,seen,signal)
+      guard()
+      if (hold && !('why' in hold)) noteUnread(p,watched)
+      else clearUnread(p,watched)
+      // A check can be slow to appear. Only the second look in a row that finds nothing is worth a message.
+      if (hold && 'why' in hold && (hold.why !== 'unmatched' || (policy.head === state.head && String(policy.detail).includes(hold.detail))))
+        tellAgent(p,watched,hold)
+      return hold?.detail
     }
     if (blockers.length) {
+      if (settled(e) && approvedOnCondition(p,w.repository,w.number)) {
+        await reread()
+        const hold = await conditionHold(e)
+        if (hold) blockers.push(hold)
+      }
       record(blockers.join(' · '))
       return false
     }
@@ -704,8 +729,23 @@ export async function checkWatchMerge(
       throw Error('Repository changed.')
     const wait = await reread(gate => waitsOn(gate).join(' · ') || undefined)
     if (wait) {
+      if (wordsUnread(p,watched)) noteUnread(p,watched)
       record(wait)
       return false
+    }
+    if (mayBeConditional(p,watched)) {
+      // Reading takes a while, so the results are fetched again and checked against the same commit.
+      let held = await conditionHold(e)
+      if (!held) {
+        const again = await inspect(slug, w.number, signal)
+        if (again.pr.id !== state.providerId || again.pr.headRefOid !== state.head) held = 'PR changed · checking again on the next poll'
+        else held = await conditionHold(again) ?? (waitsOn(saved()?.gate,again).length || again.ci !== e.ci || again.pr.reviewDecision !== e.pr.reviewDecision ||
+          again.latestReviews.some(review => review.state === 'CHANGES_REQUESTED') ? 'Checks or reviews changed · checking again on the next poll' : undefined)
+      }
+      if (held) {
+        record(held)
+        return false
+      }
     }
     guardWrite()
     if (issueReviewsRequired(p,w.repository) !== reviewsRequired) {
