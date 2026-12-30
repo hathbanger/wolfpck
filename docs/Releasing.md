@@ -122,13 +122,24 @@ gh variable set CI_RUNNER --body wolfpack-local
 
 ### A light runner for short jobs
 
-With one runner, the public sync, versioning and release wait behind every PR's full test run. The short jobs (CI's `scope` and `test` summary, versioning, the release job, the public sync and the Dependabot merge) run on `${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || <GitHub-hosted default> }}`, so a second runner can take them while the test suite keeps the first. Register it in its own folder with only the light label, and keep exactly one runner for the test suite: concurrent full suites on one Mac fail on timing and shared state.
+With one runner, the public sync, versioning and release wait behind every PR's full test run. The short jobs (CI's `scope` and `test` summary, versioning, the release job, the public sync and the Dependabot merge) run on `${{ vars.CI_LIGHT_RUNNER || vars.CI_RUNNER || <GitHub-hosted default> }}`, so a second runner can take them while the test suite keeps the first. Register it in its own folder with only the light label, and keep the full suite on one runner unless Fly runs most of it (see below): concurrent full suites on one Mac fail on timing and shared state.
 
 ```sh
 ./config.sh --url https://github.com/<owner>/<repo> --token "$(gh api -X POST repos/<owner>/<repo>/actions/runners/registration-token -q .token)" --labels wolfpack-light --no-default-labels --unattended
 ./svc.sh install && ./svc.sh start
 gh variable set CI_LIGHT_RUNNER --body wolfpack-light
 ```
+
+### Tests beside harness comparisons
+
+A paired harness comparison can take over half an hour, and with one main runner every PR's tests wait behind it. CI's `checks` job runs on `${{ vars.CI_TEST_RUNNER || vars.CI_RUNNER || 'macos-15' }}`, so give the main runner and a second one an extra label for tests:
+
+```sh
+gh api -X POST repos/<owner>/<repo>/actions/runners/<id>/labels -f 'labels[]=wolfpack-tests'
+gh variable set CI_TEST_RUNNER --body wolfpack-tests
+```
+
+Never give the second runner the `CI_RUNNER` label. The harness jobs use it, and two comparisons would then overlap on the same model accounts. Two test jobs can now overlap, which works while Fly runs most of the files. If Fly is unavailable for long, delete `CI_TEST_RUNNER`: two full suites on one Mac fail on timing and shared state.
 
 ### Test scheduling
 
