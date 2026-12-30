@@ -86,7 +86,7 @@ export const sideSummaries = (p: Pack, parent: string, limit = 10) =>
 /** Says which message took the command line away, and notes the first one, so it can be counted. */
 function commandLineOff(p: Pack, side: SideSession, t: Row) {
   const execution = ownerExecution(p, t, false)
-  const said = execution && ownerSinceFork(p, side).find((text) => restrainsText(text))
+  const said = execution && ownerSinceFork(p, side, 'instructions').find((text) => restrainsText(text))
   if (!said) return ''
   p.run('update side_sessions set command_line_off=coalesce(command_line_off,?) where id=?', Date.now(), side.id)
   return (

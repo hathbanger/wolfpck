@@ -79,7 +79,7 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     return {
       ...own,
       briefs: [...origin.briefs, ...own.briefs],
-      answers: [...origin.answers, ...ownerSinceFork(p, side), ...own.answers],
+      answers: [...origin.answers, ...ownerSinceFork(p, side, 'instructions'), ...own.answers],
       updates: origin.updates,
     }
   }

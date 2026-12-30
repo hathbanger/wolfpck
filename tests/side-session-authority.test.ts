@@ -6,10 +6,12 @@ import { ownerRequest } from '../runtime/authority/owner-request.ts'
 import { checkedVerdict, readerPrompt } from '../runtime/authority/reader.ts'
 import { endSide, ownerToSide, steerSide, wakeSides } from '../runtime/side-work.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
-import { limitsRoot } from '../runtime/side-origin.ts'
+import { limitsRoot, ownerSinceFork } from '../runtime/side-origin.ts'
+import { giveNews, readBefore } from '../runtime/side-news.ts'
+import { ownerStartsSide } from '../runtime/side-owner.ts'
 import { commandLineLosses, stopSide } from '../runtime/side-sessions.ts'
 import { agentPrincipal, toolkitCommand } from '../runtime/toolkit/host.ts'
-import { ownerExecution } from '../runtime/toolkit/owner-execution.ts'
+import { ownerExecution, restrainsChanges } from '../runtime/toolkit/owner-execution.ts'
 import { plainGrant, readPlainly } from './fixtures/owner-reader.ts'
 import { sideFixture } from './fixtures/side-session.ts'
 
@@ -181,6 +183,48 @@ test('the command line works for the owner’s request, and stops at their first
     f.say('Do not change anything')
     assert.throws(() => c.guard(), /request behind this assignment changed/)
     assert.match(ownerExecution(f.p, task, false)!.answers.join(), /Do not change anything/)
+  })
+})
+
+test('a read-only /side request limits its own job and never steers an older sibling', async (t) => {
+  const f = authority(t)
+  await f.fork('Run the existing test suite', (task, c, id) => {
+    const first = f.side(id)
+    const origin = f.p.tx(() =>
+      ownerStartsSide(f.p, f.thread, 'another-job', '/side Read-only inspection of a different PR', {
+        peopleOwner: true,
+        connectedOwner: true,
+      }),
+    )
+    const next = f.p.one('select * from side_sessions where origin=?', origin)
+    const other = f.p.one('select * from tasks where root=?', next.root)
+    assert.equal(restrainsChanges(ownerExecution(f.p, other, false)!), true)
+    c.guard()
+    assert.equal(restrainsChanges(ownerExecution(f.p, task, false)!), false)
+    assert.deepEqual(ownerSinceFork(f.p, first), ['/side Read-only inspection of a different PR'])
+    assert.equal(giveNews(f.p, first, c.run), undefined)
+    f.p.tx(() => stopSide(f.p, f.side(next.id), 'Done'))
+    c.guard()
+    f.say('Please report progress')
+    assert.deepEqual(
+      giveNews(f.p, first, c.run)?.ownerInMainChat?.map((row) => row.text),
+      ['Please report progress'],
+    )
+    const seen = f.p.one('select given_owner from side_sessions where id=?', id).given_owner
+    assert.deepEqual(
+      readBefore(f.p, { ...first, seen_owner: seen }).ownerInMainChat.map((row) => row.text),
+      ['Please report progress'],
+    )
+    f.say('Do not change anything')
+    assert.throws(() => c.guard(), /request behind this assignment changed/)
+  })
+})
+
+test('a /side prefix alone cannot discard an owner limit', async (t) => {
+  const f = authority(t)
+  await f.fork('Run the existing test suite', (_, c) => {
+    f.say('/side Do not change anything')
+    assert.throws(() => c.guard(), /request behind this assignment changed/)
   })
 })
 

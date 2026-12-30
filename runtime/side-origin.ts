@@ -79,14 +79,26 @@ export const ownerInSide = (p: Pack, side: Row): string[] =>
     )
     .map(({ text }) => String(text ?? ''))
 
+// A typed /side start appears in the parent chat but addresses its own job.
+// Match the exact opening event and accepted command, even after it closes.
+// A message that merely looks like a command must still limit this session.
+export const openedSide = `exists(
+  select 1 from commands c join side_sessions s on s.origin=c.result
+  where c.id=json_extract(events.body,'$.requestKey') and c.result=events.task
+    and s.parent=events.thread and s.forked_at=events.rowid
+) as openedSide`
+export const ownerUpdate = (row: Row) => !row.openedSide || !typedSide.test(row.text)
+
 /** What the owner wrote in the main chat after the fork, and in the session itself. Hiding a message does not take back a limit. */
-export const ownerSinceFork = (p: Pack, side: Row): string[] =>
+export const ownerSinceFork = (p: Pack, side: Row, scope: 'all' | 'instructions' = 'all'): string[] =>
   p
     .rows(
-      `select json_extract(body,'$.text') text from events
+      `select json_extract(body,'$.text') text, ${openedSide} from events
         where author='owner' and kind='text' and ((thread=? and rowid>?) or thread=?) order by rowid`,
       side.parent,
       side.forked_at,
       side.thread,
     )
+    // Page access still considers everything the owner wrote for possible revocations.
+    .filter((row) => scope === 'all' || ownerUpdate(row))
     .map(({ text }) => String(text ?? ''))
