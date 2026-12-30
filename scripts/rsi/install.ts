@@ -34,6 +34,7 @@ if (values.remove) {
   const files = [
     'scripts/rsi/run.ts',
     'scripts/rsi/render.ts',
+    'scripts/rsi/dashboard.css',
     'scripts/rsi/evaluate.ts',
     'scripts/rsi/session-signals.ts',
     'scripts/rsi/reply-outcomes.ts',

@@ -9,6 +9,16 @@ open "$HOME/.wolfpack/harness-eval/rsi/index.html"
 
 Pass `--out /path/to/private-directory` for a separate report. Keep reports private. They contain Pack names, PR numbers, short revisions and counts. Prompts, repository paths, thread text and test paths stay out of the report. The journal identifies each Pack, watch, revision and path combination by a digest.
 
+## Read the overview
+
+Choose **24 hours** or **7 days** to compare your jobs, feedback, repeat issues and GitHub repairs with the same length of time immediately before it. The week opens by default.
+
+- **Finished without asking you** counts jobs marked complete without a posted input card in that period. Jobs with a request for input stay in their own group, even after they finish. The remaining jobs may still be running, stopped or unsuccessful. A finished job can still have a wrong answer.
+- **Your feedback** shows ratings for the selected period. Its suggested action uses the current review queue across all Packs, even if a session began earlier. When a fix has been tried on real work, look for the number of later checks it passed. Expand the card to see all six ratings.
+- **What keeps happening?** ranks repeat issues by the number of jobs or tasks that saw them at least twice. Expand the card to include one-off incidents and check coverage.
+
+Under **More detail**, expand the rows for GitHub repair attempts, Workshop verification and the dependency warning experiment. Workshop and experiment figures have their own time ranges. The prediction percentage measures how often a blocked test was blocked again. It cannot measure overall job quality.
+
 ## Reply feedback
 
 On an admin device, hover over a desktop chat reply or tab to **Feedback**. Select a rating, change it or remove it. Each reply has one current Pack rating. Rate routine successes as well as misses. Emoji and silence carry no rating. The report compares explicit ratings by the time they were last set. The mix is self-selected and cannot estimate overall success.

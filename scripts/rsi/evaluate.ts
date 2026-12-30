@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { replySamples } from '../../runtime/reply-samples.ts'
 import { contextExpiredFunction } from '../../runtime/source-context.ts'
-import { replyCounts, countReplies } from './reply-outcomes.ts'
+import { replyCounts, countReplies, feedbackQueue, countQueue } from './reply-outcomes.ts'
 import {
   learningWindow,
   RepairHistory,
@@ -167,6 +167,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
     forecasts: Forecast[] = [],
     baseline: Baseline[] = []
   const policies: { threshold: number; hits: number; sample: number; name: string; held: boolean }[] = []
+  const queue = feedbackQueue()
   const windows = [1, 7].map((days) => ({
     days,
     conflictHolds: null as number | null,
@@ -209,7 +210,8 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
         }
       }
       db.function('context_expired', contextExpiredFunction(db))
-      const replies = table('reply_feedback') ? replySamples(db, now - 14 * day, now) : null
+      const replies = table('reply_feedback') ? replySamples(db, 0, now) : null
+      if (replies) countQueue(db, replies, queue)
       for (const window of windows) {
         const { days, owners } = window
         if (table('watch_conflict_holds')) {
@@ -278,7 +280,16 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
       calls: summary.calls,
     }
   })
-  return { at: now, sources, periods, trend, policies, trial: compareTrial(trials), workshop: workshopStats }
+  return {
+    at: now,
+    sources,
+    periods,
+    feedbackQueue: queue,
+    trend,
+    policies,
+    trial: compareTrial(trials),
+    workshop: workshopStats,
+  }
 }
 
 export type Evaluation = ReturnType<typeof evaluate>

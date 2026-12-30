@@ -51,3 +51,41 @@ export function countReplies(
     .get(from, to)!
   for (const key of ['reviewed', 'applied', 'checked', 'passing'] as const) total[key] += Number(cohort[key])
 }
+
+// A repeat in the chart can already have a fix. Mirror Therapy's current
+// eligibility separately from historical counts, without reading any prompts.
+export function feedbackQueue() {
+  return { sessions: 0, reviewable: 0, costs: 0, waiting: 0, missed: 0, monitoring: 0 }
+}
+
+export function countQueue(db: DatabaseSync, rows: ReplySample[], queue: ReturnType<typeof feedbackQueue>) {
+  const busy = new Set<string>()
+  const cutoff = new Map<string, number>()
+  if (db.prepare("select 1 from sqlite_master where type='table' and name='therapy_sessions'").get()) {
+    const sessions =
+      db.prepare(`select s.member,s.trigger,s.state,s.closed,json_extract(s.incident,'$.feedback.verdict') verdict,
+      w.state watch,json_array_length(w.runs) checked,
+      exists(select 1 from json_each(w.runs) j where json_extract(j.value,'$.pass')=0) missed
+      from therapy_sessions s join active_agents a on a.id=s.member left join therapy_watch w on w.session=s.id
+      where s.state in ('open','proposed','awaiting_owner') or (s.state='applied' and s.trigger='reply_feedback')`)
+    for (const s of sessions.iterate()) {
+      if (s.state !== 'applied') {
+        busy.add(String(s.member))
+        if (s.trigger === 'reply_feedback') queue.sessions++
+        continue
+      }
+      if (s.watch === 'rolled_back') continue
+      const key = s.member + '/' + s.verdict
+      cutoff.set(key, Math.max(cutoff.get(key) ?? 0, Number(s.closed)))
+      if (s.watch !== 'watching' && s.watch !== 'slipped') continue
+      if (s.missed) queue.missed++
+      else if (s.checked) queue.monitoring++
+      else queue.waiting++
+    }
+  }
+  const eligible = rows.filter((r) => !busy.has(r.member) && r.replied > (cutoff.get(r.member + '/' + r.verdict) ?? 0))
+  for (const [sample] of repeatGroups(eligible)) {
+    if (sample.verdict === 'expensive') queue.costs++
+    else queue.reviewable++
+  }
+}
