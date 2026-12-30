@@ -11,6 +11,9 @@ const builtIn: ChatCommand[] = browseCommands.map(({ id, description }) => ({
   everyone: true,
 }))
 
+/** Nothing but the command, under its name or the one it had first. */
+const isQuest = (text: string) => ['/quest', '/side'].includes(text.trim().toLowerCase())
+
 export function useSlashPicker({
   pack,
   thread,
@@ -51,12 +54,14 @@ export function useSlashPicker({
   }, [active, pack, thread])
   const current = loaded?.thread === thread ? loaded : undefined
   const matches = active
-    ? [...(current?.items ?? []), ...builtIn].filter((item) => item.id.toLowerCase().includes(query))
+    ? [...(current?.items ?? []), ...builtIn].filter((item) =>
+        [item.id, item.also].some((word) => word?.toLowerCase().includes(query)),
+      )
     : []
   const open = active && !!current && dismissed !== draft
   const index = cursor.query === query ? Math.min(cursor.index, Math.max(matches.length - 1, 0)) : 0
   const browse = (text: string) => {
-    if (openSides && !readOnly && text.trim().toLowerCase() === '/side') {
+    if (openSides && !readOnly && isQuest(text)) {
       setDraft('')
       openSides()
       return true
@@ -68,8 +73,8 @@ export function useSlashPicker({
     return true
   }
   const pick = (command: ChatCommand) => {
-    // Picking /side leaves room for its goal. Typing all of it and pressing Enter opens the list.
-    if (command.id === 'side' ? draft.toLowerCase() !== '/side' || !browse(draft) : !browse('/' + command.id))
+    // Picking /quest leaves room for its goal. Typing all of it and pressing Enter opens the list.
+    if (command.id === 'quest' ? !isQuest(draft) || !browse(draft) : !browse('/' + command.id))
       setDraft('/' + command.id + ' ')
   }
   const keyDown = (event: KeyboardEvent) => {

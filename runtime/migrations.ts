@@ -1,4 +1,5 @@
 import { sideAnswerSchema } from './side-answers.ts'
+import { messageStartSchema } from './message-starts.ts'
 import { sideGoalSchema, sideKindSchema, sideSchema } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
@@ -99,6 +100,11 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index merge_rechecks_task on merge_rechecks(task)')
     },
   },
+  'message-starts': {
+    up(p) {
+      p.db.exec(messageStartSchema)
+    },
+  },
   'model-call-traces': {
     up(p) {
       p.db.exec('alter table model_usage add column trace text')
@@ -149,6 +155,12 @@ export const migrations: Record<string, Migration> = {
         consent text, head text, sensitive text, nudged text, finisher text, held integer not null default 0,
         heard integer not null default 0, listener text, listening integer)`)
       p.db.exec('create table pr_authors(url text not null collate nocase, member text not null, primary key(url,member)) without rowid')
+    },
+  },
+  'pr-push-tests': {
+    up(p) {
+      p.db.exec(`create table pr_push_tests(head text not null, url text not null, root text not null references roots on delete cascade,
+        passed integer not null, left_to_ci integer not null, at integer not null, ci text, ci_at integer, primary key(head,url))`)
     },
   },
   'pr-tool-calls': {
@@ -271,6 +283,12 @@ export const migrations: Record<string, Migration> = {
   'source-birth-identity': {
     up(p) {
       p.db.exec('alter table kit_sources add column birth text')
+    },
+  },
+  'toolkit-failure-reasons': {
+    up(p) {
+      p.db.exec(`create table toolkit_failure_reasons(invocation text primary key references kit_activity on delete cascade,
+        reason text not null)`)
     },
   },
   'watch-agent-stops': {

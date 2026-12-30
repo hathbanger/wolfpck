@@ -53,9 +53,9 @@ function routineProvider(p: Pack, task: Task): string | undefined {
 export class RoutineQuotaPacer {
   private readonly starts = new WeakMap<Pack, Map<string, number>>()
 
-  claim(p: Pack, active: string[], ordinary: boolean, builds: boolean, now = Date.now(), sides = true) {
+  claim(p: Pack, active: string[], ordinary: boolean, builds: boolean, now = Date.now(), sides = true, elsewhere = 0) {
     const pressure = ordinary && pressuredProviders(p, now)
-    if (!pressure || !pressure.size) return p.tx(() => p.claim(active, ordinary, builds, undefined, sides))
+    if (!pressure || !pressure.size) return p.tx(() => p.claim(active, ordinary, builds, undefined, sides, elsewhere))
     const starts = this.starts.get(p) ?? new Map<string, number>()
     let admittedProvider: string | undefined
     const task = p.tx(() =>
@@ -73,6 +73,7 @@ export class RoutineQuotaPacer {
           return true
         },
         sides,
+        elsewhere,
       ),
     )
     // Claim commits before charging a slot. Deferred tasks stay queued with no new attempt.

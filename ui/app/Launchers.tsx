@@ -35,7 +35,7 @@ export function Launchers({
   attachments: FileDraftsState
   actions: ActionsState
 }) {
-  const { pack, centerAccess, page, thread, packs, data, agent, ch, group, setInspected } = shell
+  const { pack, canAdminister, centerAccess, page, thread, packs, data, agent, ch, group, setInspected } = shell
   const { issueSource } = issues
   const { palette, setPalette, setInviting, inviting, uploads, setUploads, setRemoving } = overlays
   const { refresh } = feed
@@ -57,6 +57,7 @@ export function Launchers({
       {palette && (
         <CommandPalette
           hasIssueRemote={!!issueSource.remote}
+          admin={canAdminister}
           pack={pack}
           packs={packs}
           data={data}

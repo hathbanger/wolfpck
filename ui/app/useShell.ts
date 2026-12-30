@@ -22,7 +22,9 @@ export function useShell() {
   currentCenterAccess.current = centerAccess
   const lastOrdinaryPack = useRef('')
   // Paired clients report their device role; the server still authorizes creation.
-  const canCreatePack = !connection.role || connection.role === 'operator' || connection.role === 'admin'
+  // The computer that runs the server connects without a role.
+  const canAdminister = !connection.role || connection.role === 'admin'
+  const canCreatePack = canAdminister || connection.role === 'operator'
   const [drawer, setDrawer] = useState<'pack' | 'tools' | null>(null)
   const [destination, setDestination] = useState({ page: '', section: '', key: 0 })
   const closeTools = useCallback(() => setDrawer(null), [])
@@ -107,6 +109,7 @@ export function useShell() {
     setDrawer,
     connection,
     canCreatePack,
+    canAdminister,
     err,
   }
 }

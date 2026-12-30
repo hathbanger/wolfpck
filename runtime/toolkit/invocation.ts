@@ -1,4 +1,6 @@
 import { StoppedForMainChat } from '../side-turns.ts'
+import { oracleHost } from '../oracle/store.ts'
+import { readsPack } from '../oracle/policy.ts'
 import { pausableTimeout } from './slots.ts'
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { recordRefusal, type Refusal } from '../authority/refusals.ts'
@@ -30,7 +32,7 @@ import { recordAccess } from './access.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { type Pack } from '../store.ts'
-import { scrub, KitError, envelope, type Principal, type Row, type ToolId } from './contracts.ts'
+import { scrub, KitError, envelope, type FailureReason, type Principal, type Row, type ToolId } from './contracts.ts'
 import { clipSummary, summaryLimit } from '../extensions/registry.ts'
 import { vaultCitation } from './sources.ts'
 import { recordSourceFailure } from './source-recovery.ts'
@@ -73,6 +75,7 @@ export type InvokeState = {
   inspectedDestination?: string
   deniedReason?: string
   refusal?: Refusal
+  failureReason?: FailureReason
   runtimeFault: boolean
   turnEnded?: boolean
   pluginGrant?: string
@@ -323,6 +326,12 @@ export function parseToolInput(inv: InvokeState) {
     p.run('insert or replace into watch_work_steps values(?,?)', key, a.action ?? 'inspect')
 }
 
+/** An Oracle's reads run against its Pack, as the Oracle, so what the Pack keeps private from others stays closed. */
+export function onPack(inv: InvokeState): InvokeState {
+  const host = inv.c.oracle && readsPack(inv.tool) ? oracleHost(inv.p) : undefined
+  return host ? Object.create(inv, { p: { value: host } }) : inv
+}
+
 export async function recordUse(inv: InvokeState) {
   const { p, c, a, key, signal, result, projectResources, tool: t } = inv,
     d = toolSpec(t)
@@ -349,8 +358,9 @@ export async function recordUse(inv: InvokeState) {
     (t === 'knowledge.search' || t === 'source.read')
   ) {
     const hits = t === 'source.read' ? [result.data as Row] : ((result.data as Row).hits as Row[])
-    p.knowledge.sync()
-    const refs = hits.filter((h) => h.source === 'vault').map((h) => vaultCitation(p, h.path, h.hash))
+    const library = onPack(inv).p
+    library.knowledge.sync()
+    const refs = hits.filter((h) => h.source === 'vault').map((h) => vaultCitation(library, h.path, h.hash))
     const row = p.rows('select manifest from segments where id=? and thread=?', c.run, c.session)[0]
     if (row && refs.length) {
       const manifest = JSON.parse(row.manifest)
@@ -480,6 +490,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
   if (e instanceof KitError) {
     inv.deniedReason = e.reason
     inv.refusal = e.refusal
+    inv.failureReason = e.code
   }
   inv.runtimeFault = !signal.aborted && !(e instanceof KitError) && !ended
   if (inv.runtimeFault) logFault(t, e)
@@ -804,6 +815,7 @@ export function settleInvocation(inv: InvokeState) {
                   : 'input'
       p.run('insert or replace into toolkit_failures values(?,?,?)', key, kind, scrub(result.summary).slice(0, 360))
       recordRefusal(p, key, inv.refusal, kind)
+      if (inv.failureReason) p.run('insert or replace into toolkit_failure_reasons values(?,?)', key, inv.failureReason)
       if (input != null)
         p.run(
           'insert or replace into toolkit_failure_inputs values(?,?)',

@@ -110,6 +110,9 @@ test('model-facing tool schemas leave host-checked constraints to the host', () 
   assert.ok(sessionDynamicTools({tools: [{id: 'people.lookup'}]}).some(tool => tool.name === 'pack_people_lookup'))
   assert.ok(!catalogTools.some(tool => tool.name === 'pack_wolfplan_report'))
   assert.ok(sessionDynamicTools({tools: [{id: 'wolfplan.report'}]}).some(tool => tool.name === 'pack_wolfplan_report'))
+  assert.doesNotMatch(JSON.stringify(catalogTools), /pack_oracle_/)
+  assert.deepEqual(sessionDynamicTools({tools: [{id: 'oracle.map'}, {id: 'oracle.change'}, {id: 'oracle.ask'}]}).map(tool=>tool.name),
+    ['pack_oracle_map', 'pack_oracle_change', 'pack_oracle_ask'])
   assert.doesNotMatch(wire, /pack_workshop_model_metrics/)
   assert.doesNotMatch(JSON.stringify(catalogTools), /pack_workshop_model_metrics/)
   assert.ok(sessionDynamicTools({tools: [{id: 'workshop.model_metrics'}]}).some(tool => tool.name === 'pack_workshop_model_metrics'))
@@ -141,7 +144,7 @@ test('a resumed thread past the rollover size starts fresh', (t) => {
   assert.equal(threadOutgrown(p, undefined), false)
 })
 
-function fakeAppServer(finishAt: number, stray = false, failCompaction = false) {
+function fakeAppServer(finishAt: number, stray = false, failCompaction = false, says = 'Review posted.') {
   const stdin = new PassThrough(), stdout = new PassThrough()
   const child = Object.assign(new EventEmitter(), { stdin, stdout }) as unknown as ChildProcess
   const thread = randomUUID()
@@ -182,7 +185,7 @@ function fakeAppServer(finishAt: number, stray = false, failCompaction = false) 
         spend(turnId, turnInputBudget * 0.6)
       } else {
         spend(turnId, 30_000)
-        notify('item/completed', { turnId, item: { type: 'agentMessage', phase: 'final_answer', text: 'Review posted.' } })
+        if (says) notify('item/completed', { turnId, item: { type: 'agentMessage', phase: 'final_answer', text: says } })
         notify('turn/completed', { turn: { id: turnId, status: 'completed' } })
       }
     } else if (msg.method === 'turn/interrupt') {
@@ -208,13 +211,13 @@ function fakeAppServer(finishAt: number, stray = false, failCompaction = false) 
   return { thread, methods, prompts, open }
 }
 
-function budgetedTurn(finishAt: number, stray = false, failCompaction = false) {
-  const fake = fakeAppServer(finishAt, stray, failCompaction)
+function budgetedTurn(finishAt: number, stray = false, failCompaction = false, says?: string, wordless = false) {
+  const fake = fakeAppServer(finishAt, stray, failCompaction, says)
   const executed: { id: string; callId?: string }[] = []
   const checkpoints: TurnCheckpoint[] = []
   const opened: string[] = []
   const result = appServerTaskTurn({
-    packDir: '.', owner: 'o', thread: 't', model: 'fixture', system: 's', deadline: Infinity,
+    packDir: '.', owner: 'o', thread: 't', model: 'fixture', system: 's', deadline: Infinity, wordless,
     prompt: 'Review PR #12 and post one review.', signal: new AbortController().signal,
     reserve: () => {}, opened: id => opened.push(id), checkpoint: state => checkpoints.push(state),
     toolkit: { tools: [{ id: 'github.issue_update', description: 'Post', fields: {} }], nonce: 'n',
@@ -248,6 +251,11 @@ test('a failed compaction never announces that the task is continuing from a che
   const { checkpoints, result } = budgetedTurn(2, false, true)
   await assert.rejects(result, /could not compact/)
   assert.deepEqual(checkpoints, [])
+})
+
+test('a completed Codex turn without a reply is an error, unless the job settles that itself', async () => {
+  await assert.rejects(budgetedTurn(1, false, false, '').result, IncompleteAccountTurn)
+  assert.equal((await budgetedTurn(1, false, false, '', true).result).text, '')
 })
 
 test('an interrupted turn never returns its partial text as the answer', async () => {

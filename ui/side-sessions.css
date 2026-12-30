@@ -13,6 +13,8 @@
 .side-line > .side-state { flex: none; }
 .side-wait { flex: 1 1 0; min-width: 0; }
 .side-wait::before { content: '·\00a0'; }
+/* A long goal gives way, so the line still says what it waits for. */
+.side-strip .side-wait { min-width: min(12rem, 45%); }
 .side-line:is([data-state='stuck'], [data-state='needs you']) > :is(svg, .side-state), .side-now:is([data-state='stuck'], [data-state='needs you']) { color: var(--blue); font-weight: 600; }
 .side-dot { width: 6px; height: 6px; margin: 5px; border-radius: 50%; background: var(--blue); }
 :is([data-state='returned'], [data-state='stopped']) > .side-dot { background: var(--quiet); }

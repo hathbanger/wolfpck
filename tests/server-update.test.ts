@@ -269,3 +269,21 @@ test('inconsistent release metadata and other manifest or lock changes need a pa
   f.commit('package-lock.json', '{malformed', 'Invalid lock')
   assert.equal((await u.check()).dependencies, true)
 })
+
+test('an update waits for a Pack’s Oracle that is still answering', async (t) => {
+  const f = fixture(t)
+  const dir = join(f.root, 'oracles', '22222222-3333-4444-8555-666666666666')
+  mkdirSync(dir, { recursive: true })
+  const db = new DatabaseSync(join(dir, 'state.sqlite'))
+  t.after(() => db.close())
+  db.exec("create table pack(name text); create table tasks(state text); insert into tasks values('running'); create table conversation_turns(state text)")
+  f.commit('b.txt', '2', 'Add b')
+  const waiting = f.make()
+  await (await waiting.start()).done
+  assert.match(waiting.status().last!.error!, /did not finish in time/)
+  assert.equal(f.restarts(), 0)
+  db.exec("update tasks set state='completed'")
+  const free = f.make()
+  await (await free.start()).done
+  assert.equal(free.status().last?.ok, true)
+})

@@ -7,12 +7,13 @@ import { checkGoal } from '../side-goal.ts'
 import { bringBack, checkedEnough, checkEvidence, inheritSide, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
 import type { WaitCondition } from '../side-waits.ts'
-import { currentFacts, endSide, setWait, steerSide } from '../side-work.ts'
+import { currentFacts, endSide, setWait, steerSide, unansweredThere, handOverWords } from '../side-work.ts'
 import { KitError, type Row } from './contracts.ts'
 import { readingInSlot, type InvokeState } from './invocation.ts'
 import { running } from './host.ts'
 import { recordPublicTaskUpdate } from '../task-trace.ts'
 import { outsideReaders } from './outside-readers.ts'
+import { pinRevision, pinnedRevision } from './read-pins.ts'
 import { readOnlyEffects } from './session-policy.ts'
 
 const minute = 60_000
@@ -57,7 +58,7 @@ export function turnOf({ p, c, key, signal }: InvokeState, what: Shared, stoppab
       if (!on) return
       tell = setTimeout(() => {
         const task = running.has(key) && p.rows('select task from segments where id=?', c.run)[0]?.task
-        if (task) recordPublicTaskUpdate(p, task, `Waiting for a side session to finish with ${sharedName[what]}`)
+        if (task) recordPublicTaskUpdate(p, task, `Waiting for a side quest to finish with ${sharedName[what]}`)
       }, 500)
     },
   }
@@ -98,18 +99,47 @@ const endings = {
   stopped: 'It stopped. Its record stays readable, and a message starts it again.',
 }
 
+/**
+ * Whether this run was already shown what the owner wrote there, up to this message. The session follows the newest
+ * message, so one written without knowing the owner's would undo it.
+ */
+function hasSeen({ p, c }: InvokeState, side: SideSession, message: number) {
+  const subject = 'side-owner/' + side.id
+  if (Number(pinnedRevision(p, c, subject) ?? 0) >= message) return true
+  pinRevision(p, c, subject, String(message))
+  return false
+}
+
 function steer(inv: InvokeState, side: SideSession): [Row, string] {
   const { p, c, a } = inv
+  const asked = unansweredThere(p, side)
+  if (asked && !hasSeen(inv, side, asked.last))
+    throw new KitError(
+      'conflict',
+      `Nothing was sent or ended. The owner wrote in its chat and has no answer yet: ${asked.words}. Their words go before yours. Do this again only if it still fits with them.`,
+    )
   if (a.state === 'bring_back' || a.state === 'stop') {
+    // What the owner wrote in the main chat after that can be about ending it, so then the main session decides.
+    if (asked?.answers && !asked.later)
+      throw new KitError(
+        'conflict',
+        `It goes on. The owner wrote in its chat and has no answer yet: ${asked.words}. It answers that first. End it after that if it is still not needed.`,
+      )
     p.tx(() => {
       if (a.text) steerSide(p, side, c.member, { text: a.text })
       if (a.state === 'bring_back') bringBack(p, sideById(p, side.id)!)
       else endSide(p, sideById(p, side.id)!)
+      if (asked) handOverWords(p, side, asked.words)
     })
     const { stage } = sideById(p, side.id)!
     return [
       { ...brief(inv, side), state: stage },
-      stage === 'returned' || stage === 'stopped' ? endings[stage] : 'It finishes its current step first, then ends.',
+      (stage === 'returned' || stage === 'stopped'
+        ? endings[stage]
+        : 'It finishes its current step first, then ends.') +
+        (asked
+          ? ` It could not answer what the owner wrote there: ${asked.words}. Take that over in this chat now.`
+          : ''),
     ]
   }
   if (![a.text, a.goal, a.subject, a.conditions, a.state].some((given) => given !== undefined))

@@ -162,7 +162,9 @@ test('a side session on hold says so to the owner and to the main session', asyn
   assert.equal(notes(), before + 1)
   f.ask('Tell it to go on')
   await f.run(async (call) => {
-    const steered = await call('work.side', { action: 'message', id, text: 'Go on' })
+    const steer = () => call('work.side', { action: 'message', id, text: 'Go on' })
+    assert.match((await steer()).summary, /Carry on here/, 'it reads what the owner wrote there first')
+    const steered = await steer()
     assert.equal(steered.outcome, 'ok', steered.summary)
     assert.equal(steered.data.pausedBy.id, origin)
     return 'It is on hold.'

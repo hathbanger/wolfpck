@@ -211,7 +211,7 @@ test('a side session takes a pull request to merged, and the main session answer
   )
   assert.deepEqual(
     lines.map(({ text }) => text),
-    ['Started a side session: Pull request 7 is merged', 'Done: Pull request 7 is merged'],
+    ['Started a side quest: Pull request 7 is merged', 'Done: Pull request 7 is merged'],
   )
 })
 
@@ -252,7 +252,7 @@ async function asleep(t: TestContext) {
     })
   const helped = () =>
     f.run((_, prompt) => {
-      assert.match(prompt, /A side session is stuck/)
+      assert.match(prompt, /A side quest is stuck/)
       return 'I cannot help.'
     })
   const told = () => f.p.rows("select scope text from cards where kind='input' and state='pending'")

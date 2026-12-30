@@ -61,7 +61,7 @@ export function publish(root: string, destination: string, at: number, keep: num
   try {
     const data = join(stage, 'data')
     mkdirSync(data, folderMode)
-    for (const group of ['packs', 'sealed']) {
+    for (const group of ['packs', 'oracles', 'sealed']) {
       const from = join(root, group), to = join(data, group)
       if (!entry(from, true, true)) continue
       mkdirSync(to, folderMode)
@@ -69,7 +69,7 @@ export function publish(root: string, destination: string, at: number, keep: num
         const pack = join(from, id), saved = join(to, id)
         entry(pack, true)
         mkdirSync(saved, folderMode)
-        if (group === 'packs') {
+        if (group !== 'sealed') {
           database(join(pack, 'state.sqlite'), join(saved, 'state.sqlite'))
           assets(join(pack, 'knowledge'), join(saved, 'knowledge'))
         } else {

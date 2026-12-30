@@ -493,6 +493,8 @@ try {
     const history = backup?.statusError ? `\n  backup status: ${backup.statusError}` : ''
     const backupLine = backup ? last + (backup.enabled ? '' : ' (disabled)') + failure + history : 'status unavailable'
     const api = `http://127.0.0.1:${info.port}`
+    const { strayOracles } = await import('../runtime/oracle/store.ts')
+    const strays = strayOracles(info.root)
     output(
       {
         ok: health.ok,
@@ -505,8 +507,9 @@ try {
         interviews: info.publicUrl,
         root: info.root,
         backup,
+        ...(strays.length && { oraclesWithoutPack: strays }),
       },
-      `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}${health.prListener ? `\n  github     ${(await import('./pr-listener.ts')).listenerLine(health.prListener)}` : ''}`,
+      `wolfpackd ${health.version} ${health.ok ? 'running' : 'up, runtime ' + health.runtime} (pid ${info.pid}, up ${health.uptime}s)\n  api        ${api}\n  interviews ${info.publicUrl}\n  root       ${info.root}\n  backup     ${backupLine}${health.prListener ? `\n  github     ${(await import('./pr-listener.ts')).listenerLine(health.prListener)}` : ''}${strays.map((stray) => `\n  oracle     without its Pack ${stray.pack || '(name unreadable)'}, kept in ${stray.path}`).join('')}`,
     )
     if (!health.ok) process.exitCode = 4
   } else if (command === 'perf') {

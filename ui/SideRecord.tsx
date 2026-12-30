@@ -343,7 +343,7 @@ function SideChat({
               )}
             </p>
           ) : asking ? (
-            <div className="side-ends" role="group" aria-label="Stop this side session?">
+            <div className="side-ends" role="group" aria-label="Stop this side quest?">
               <span>Stop it? What it did stays in the record.</span>
               <button
                 type="button"

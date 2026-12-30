@@ -56,10 +56,10 @@ export function SideStrip({
   return (
     <>
       <p className="sr-only" role="status">
-        {waiting > 0 && `${waiting} side session${waiting === 1 ? ' needs' : 's need'} attention`}
+        {waiting > 0 && `${waiting} side quest${waiting === 1 ? ' needs' : 's need'} attention`}
       </p>
       {lines > 0 && (
-        <section className="side-strip" aria-label="Side sessions" style={{ minHeight: lines * 28 }}>
+        <section className="side-strip" aria-label="Side quests" style={{ minHeight: lines * 28 }}>
           <ul>
             {shown.map((side, at) => (
               <li key={side.id}>
@@ -103,8 +103,8 @@ function SideList({
       {!active.length && (
         <p className="side-empty">
           {value.on
-            ? 'No open side sessions. Type /side and a goal in the chat to start one.'
-            : 'Side sessions are off in this Pack.'}
+            ? 'No open side quests. Type /quest and a goal in the chat to start one.'
+            : 'Side quests are off in this Pack.'}
         </p>
       )}
       <ul>
@@ -156,14 +156,14 @@ export function SidePanel({
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => closeButton.current?.focus({ preventScroll: true }), [id])
   return (
-    <RightSidebar label={id ? 'Side session' : 'Side sessions'} className="side-panel" close={close} defaultWidth={360}>
+    <RightSidebar label={id ? 'Side quest' : 'Side quests'} className="side-panel" close={close} defaultWidth={360}>
       <header>
         {id ? (
-          <button type="button" aria-label="All side sessions" title="All side sessions" onClick={() => open()}>
+          <button type="button" aria-label="All side quests" title="All side quests" onClick={() => open()}>
             <ArrowLeft size={16} aria-hidden="true" />
           </button>
         ) : null}
-        <h2>{id ? 'Side session' : 'Side sessions'}</h2>
+        <h2>{id ? 'Side quest' : 'Side quests'}</h2>
         <button type="button" ref={closeButton} aria-label="Close" onClick={close}>
           <X size={16} aria-hidden="true" />
         </button>

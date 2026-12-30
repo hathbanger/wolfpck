@@ -217,7 +217,7 @@ export function settleTurn(
             ? '\n\nWolfpack delivered my report to the owner in my personal chat (receipt ' + directReport + ').'
             : ''),
       )
-    } else {
+    } else if (!path.wordless || result.text.trim()) {
       const scout = scopedScoutReceipt(p, t.id)
       if (scout) {
         finish('completed')

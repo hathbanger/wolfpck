@@ -13,6 +13,7 @@ export async function runClaude(turn: Turn, plan: TurnReady) {
 
     workspace,
     providerThread,
+    path,
 
     prompt,
     attachments,
@@ -47,6 +48,7 @@ export async function runClaude(turn: Turn, plan: TurnReady) {
         workspace.system +
         taskBoundary +
         (composing ? composeInstructions : sys + speaker + (editing ? '\n' + editInstructions : '')),
+      wordless: path.wordless,
       signal: controller.signal,
       toolkit: nativeToolkit,
       remainingRequests: () =>

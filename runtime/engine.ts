@@ -29,6 +29,7 @@ import type { PackEnvelope as Envelope } from './pack-envelope.ts'
 import type { PeerConnection } from './extensions/api.ts'
 import { currentPeerTransport } from './peer-transport.ts'
 import { tickSides } from './side-work.ts'
+import type { OracleStores } from './oracle/store.ts'
 import { councilTick } from './council.ts'
 import { roundTick } from './group-room.ts'
 import { buildContext } from './turn/context.ts'
@@ -50,6 +51,8 @@ export class Engine {
   readonly ownerTasks = ownerTasks
   private readonly routineQuota = new RoutineQuotaPacer()
   packs: Set<Pack>
+  /** Each Pack's Oracle, by Pack. Kept apart from `packs`, which much of Wolfpack lists. */
+  readonly oracles: OracleStores = new Map()
   broker: Broker
   // A task ID is local to a Pack and survives retries. The claimed row belongs
   // to exactly one run, so its cleanup cannot release a different attempt.
@@ -189,15 +192,15 @@ export class Engine {
   }
   private checkingIssueBatches = new Set<string>()
   private councilDeliveries = new Set<string>()
-  private lastOrdinaryClaim?: string
+  private lastOrdinaryClaim?: Pack
   get inFlight() {
     return this.active.size + this.sending.size + this.checkingIssueBatches.size + this.councilDeliveries.size
   }
   tick(admit = true) {
     // Start after the Pack that received the last ordinary slot. Full ticks
     // leave the cursor alone until another slot actually becomes available.
-    const packs = [...this.packs]
-    const start = packs.findIndex(p => p.id === this.lastOrdinaryClaim) + 1
+    const packs = [...this.packs].flatMap((p) => [p, ...(this.oracles.has(p) ? [this.oracles.get(p)!] : [])])
+    const start = packs.findIndex(p => p === this.lastOrdinaryClaim) + 1
     for (const p of [...packs.slice(start), ...packs.slice(0, start)]) {
       p.tx(() => settleWaitingTeams(p))
       tickSides(p)
@@ -290,9 +293,11 @@ export class Engine {
         const issueBuilds = [...this.active.values()].filter(r=>r.t.issueBuild).length
         const activeTasks = [...this.active.values()].filter(r => r.p === p).map(r => r.t.id)
         const ordinary = this.active.size-issueBuilds
-        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1)
+        const elsewhere = this.runningBeside(p)
+        if (this.isOracle(p) && (activeTasks.length >= limits.oracle || activeTasks.length + elsewhere >= limits.pack - limits.ownerPlaces)) break
+        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1, elsewhere)
         if (!t) break
-        if (!t.issueBuild) this.lastOrdinaryClaim = p.id
+        if (!t.issueBuild) this.lastOrdinaryClaim = p
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch
         if (buildBatch) syncIssueBatchLiveMessage(p,buildBatch)
         const abort = new AbortController()
@@ -300,6 +305,14 @@ export class Engine {
         void this.run(p, t, abort).catch(error => reportTurnFault(error))
       }
     }
+  }
+  private isOracle(p: Pack) {
+    return !this.packs.has(p)
+  }
+  /** A Pack and its Oracle share one set of places, but each database only counts its own jobs. */
+  private runningBeside(p: Pack) {
+    const beside = this.oracles.get(p) ?? [...this.oracles].find(([, store]) => store === p)?.[0]
+    return [...this.active.values()].filter((r) => r.p === beside && !r.t.issueBuild).length
   }
   removeMember(p: Pack, id: string) {
     const replies = p.tx(() => p.removeMember(id))

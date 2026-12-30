@@ -1,3 +1,4 @@
+import { recordPushCi } from './pr-push-tests.ts'
 import { leadLimitText } from './lead-brief.ts'
 import { leftOpen, ownerSetsMerge } from './apps/pr-finish.ts'
 import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch } from './apps/watch-review-ready.ts'
@@ -135,6 +136,7 @@ export function recordCareRead(p:Pack,c:Principal,data:Row,checked=Date.now()) {
   p.run(`insert into watch_live values(?,?,?,?) on conflict(watch) do update set generation=excluded.generation,
     observed=excluded.observed,snapshot=excluded.snapshot where excluded.observed>=watch_live.observed`,
     w.id,w.generation,checked,JSON.stringify(state))
+  recordPushCi(p,w.url,state,checked)
   signalObservedFacts(p,w.id,state,'read',checked)
   chatMergeStatuses(p,w.id)
 }
@@ -1535,6 +1537,7 @@ export async function runWatchCheck(
         w.id,
       )
       recorded = state
+      if (state) recordPushCi(p,w.url,state,now)
       chatMergeStatuses(p,w.id)
       // Preserve an immediate check requested by the owner during an in-flight poll.
       const consent = mergeConsent()

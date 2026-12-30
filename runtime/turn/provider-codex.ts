@@ -134,7 +134,9 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
         ? Infinity
         : p.one('select budget_windows*request_limit-requests remaining from roots where id=?', t.root).remaining -
           (consultation ? 2 : 0),
+    ...(path.keepsNoSession && { ephemeral: true }),
     documentEdit: editing,
+    wordless: path.wordless,
     ...(accountMode && (binding.effort || lightRun) ? { effort: binding.effort ?? ('low' as const) } : {}),
     teammates: candidates,
     draftRecipient,

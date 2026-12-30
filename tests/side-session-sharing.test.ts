@@ -175,7 +175,7 @@ test('a session saves the working note in each step, and never over a newer one'
       "insert into working_revisions select 'f0000000000000000000000000000000',member,id,'Owner’s own','Owner',at,null,null from working_revisions order by rowid desc limit 1",
     )
     assert.throws(() => save(c.run!, 'Stale'), /changed/)
-    return ''
+    return 'Read.'
   })
   assert.equal(body(), 'Owner’s own')
 })

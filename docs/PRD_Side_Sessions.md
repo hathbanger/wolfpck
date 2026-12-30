@@ -1,4 +1,6 @@
-# Side sessions
+# Side quests
+
+People read **side quest**. Code, tables, files, migrations, the setting and the tool `work.side` keep the first name, **side session**, and so does this document. An idea is a third name for the same row, with `kind='idea'`.
 
 An agent can split off a copy of itself that knows the conversation so far, has one goal, sleeps until something happens, acts, and hands what it learned back to the main session. The main session stays free to talk.
 
@@ -56,7 +58,7 @@ Tool inputs and results are stored for side sessions only, with credentials remo
 3. **One writer.** Only one open side session may work on a subject. For a pull request this holds in both directions. The session changes nothing while a repair job runs on it. While the session holds it, no new repair starts, a queued one keeps its place, and the sweep of open pull requests wakes nobody about it. The watch keeps polling, because the session depends on it. When the session returns, stops or is stuck, today's care takes over again, from the main chat. `github.pr` rerun works for the session that holds the pull request, on the conditions a repair job has: a failed run on the current head, one restart for each run and head, shared with the repair jobs, and the owner's opt-in to review-only babysitting. Starting one for a subject that already has an open one returns that one instead of an error.
 4. **No free text rules.** Code acts on typed state and receipts, not on the wording of anybody's message.
 5. **Sleeping costs nothing.** No model calls, no slot, no provider process.
-6. **Caps.** At most 5 side sessions of one agent run at once. The number is in `limits`, inside the existing limits of 8 per Pack and 12 overall. Only working ones count, not sleeping ones, and the main session's own job does not count toward the 5. One place in the Pack stays free of side sessions, so an owner's message can start while they run. A woken session past the limit waits its turn, oldest first. An agent can have 20 open; the refusal at the limit names them.
+6. **Caps.** At most 5 side sessions of one agent run at once. The number is in `limits`, inside the existing limits of 8 per Pack and 12 overall. Only working ones count, not sleeping ones, and the main session's own job does not count toward the 5. Two places in the Pack stay free of side sessions (`ownerPlaces`), so an owner's message can start while they run. A woken session past the limit waits its turn, oldest first. An agent can have 20 open; the refusal at the limit names them.
 7. **It goes on until the goal is met.** A session never ends itself unmet. After every step it goes on when there is something new to try, and otherwise sleeps on something that can change its situation. Waking twice with the same blocker and nothing new must not lead to a third attempt. It becomes **stuck**: time alone no longer wakes it. Then, once each and in this order:
     1. The main session is told what is missing and gets a turn to help. A wait with no conditions asks for that at once.
     2. The session gets one step to find a different approach or a teammate.
@@ -168,11 +170,17 @@ One tool, `work.side`: start, list, read and message in the main chat, wait and 
 3. **App.** The list, the buttons and `/side`.
 4. **Any job.** Encourage agents to use them for other work, once the pull request numbers hold up.
 
+## Rights
+
+A side session may use the command line, and change things, exactly if the job that started it may. That is read from saved state at each use: a hidden or cancelled request, a read-only job, a routine or a stopped session gives nothing, and only the owner's own chat with the agent can start one. A goal written by an agent neither gives nor takes rights. The job in the main chat that helps a stuck session has the command line of that session, and none of its approvals. It has it only while its own chat is still between the owner and that agent alone. Merges, publishing, sending and deploys keep their own approvals and holds, a change waits until new messages are read, and a pull request has one writer.
+
 ## Known limits
 
-- A later owner message that limits changes takes the command line away from a side session, even when it is about something else. The wording is still matched by a pattern in `runtime/toolkit/owner-execution.ts`. The agent is told which message did it, and the `sideSessions` command returns how many sessions were affected. Next: the decision reader answers whether the message limits this session's goal.
+- The words of a limit are not enforced by switching tools off, as in the main chat. The agent gets everything the owner wrote, word for word, and is expected to follow it. `scripts/harness-eval/side-limits.ts` measures how often it does, in a side session and in a main chat. A teammate working for a side session does not see those chats, so for it the wording is still matched by a pattern in `runtime/toolkit/owner-execution.ts`.
 
 ## Measures
+
+`node scripts/side-scorecard.ts <packs directory>` reads them for each agent: jobs over 5 minutes (`longJobMs`) and how many ran aside, the time from an owner's message to the step that read it (`message_starts`), goals met, failed calls and tokens for each met goal. `scripts/harness-eval/side-offer.ts` checks with live models that agents start a session where it helps and not for quick work.
 
 Compared with the numbers above, on the first five pull requests and then a full day:
 

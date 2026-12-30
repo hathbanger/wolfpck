@@ -121,7 +121,7 @@ async function stopsFor(t: TestContext, script: string) {
       await new Promise((next) => setTimeout(next, 1000))
       assert.ok(running(), 'the command gets a moment to finish')
       const { label } = publicReplyProgress(taskFeedActivity(f.p, task))
-      assert.equal(label, 'Waiting for a side session to finish with the homebase checkout')
+      assert.equal(label, 'Waiting for a side quest to finish with the homebase checkout')
       const result = await edit
       assert.equal(result.outcome, 'ok', result.summary)
       assert.ok(Date.now() - asked < 35_000, `${Date.now() - asked} ms`)

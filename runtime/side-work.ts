@@ -2,11 +2,12 @@ import { continuesItself } from './run-stops.ts'
 import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance } from './job-budget-renewals.ts'
-import { renewSpentWindow } from './open-questions.ts'
 import { forgetRefusals } from './refused-assignment.ts'
 import { pausedBy } from './paused-jobs.ts'
 import { expireSideCalls } from './side-calls.ts'
 import { unreadMessages } from './side-news.ts'
+import { IncompleteAccountTurn } from './account-errors.ts'
+import { owedAnswer } from './side-answered.ts'
 import { SideRefused } from './side-origin.ts'
 import { bringBack, closeReturned, dropReturn, noteStuck, refusedReturn } from './side-returns.ts'
 import { reopenSide } from './side-reopen.ts'
@@ -36,7 +37,7 @@ import {
   type WaitScope,
   type Woken,
 } from './side-waits.ts'
-import type { Pack } from './store.ts'
+import { limits, type Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 
 // How a side session sleeps and wakes. It costs nothing while asleep: no model call, no place and no process.
@@ -217,6 +218,7 @@ export function settleIdeas(p: Pack, now: number) {
 /** Settles a finished step. Call in its transaction, after its reply is recorded. */
 export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now = Date.now()) {
   const current = sideById(p, side.id)!
+  if (current.kind === 'work' && !text.trim() && settleWordless(p, current, t)) return
   const reported = p.rows("select 1 from side_returns where side=? and kind='return'", side.id).length > 0
   if (current.stage === 'stopping') {
     p.finish(t, 'completed')
@@ -233,6 +235,30 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
     if (reported) dropReturn(p, side)
     fallAsleep(p, current, t, now)
   }
+}
+
+/**
+ * Whether a step that wrote nothing goes straight on. Silence is fine for a session that did its work, unless the owner
+ * wrote here and still has no answer. A model can believe it answered, so its record then says nothing was sent.
+ */
+function settleWordless(p: Pack, current: SideSession, t: Row) {
+  const owed = current.stage === 'open' && !hasNews(p, current) ? owedAnswer(p, current) : undefined
+  // A step that worked and saved no wait still sleeps on what it was missing. One that did nothing was cut short.
+  const worked = p.rows(
+    'select 1 from kit_activity where run=(select id from segments where task=? order by rowid desc limit 1) limit 1',
+    t.id,
+  ).length
+  // Silent twice, or cut short: the ordinary retry starts a fresh model session.
+  if (owed?.reminded || (!owed && !worked && current.stage === 'open'))
+    throw new IncompleteAccountTurn('The step ended without a reply. Retry the task.')
+  if (!owed) return false
+  p.run('delete from side_waits where side=? and slept is null', current.id)
+  p.event(current.thread, t.id, 'system', 'outcome', {
+    text: 'The last step ended without an answer to you. Going on to write it.',
+    unanswered: 1,
+  })
+  p.finish(t, 'queued')
+  return true
 }
 
 function describe(woken: Woken) {
@@ -274,7 +300,13 @@ export function renewAllowance(p: Pack, side: SideSession, task: string, now: nu
     ms,
     requests,
   )
-  renewSpentWindow(p, side.root)
+  // A full one, also when some of the last was left. Two requests are not enough for a new message.
+  p.run(
+    `update roots set budget_windows=max(budget_windows,1+cast((ms+?1-1)/?1 as integer),
+      1+coalesce((requests+request_limit-1)/request_limit,0)) where id=?2`,
+    limits.computeMs,
+    side.root,
+  )
 }
 
 function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number) {
@@ -304,6 +336,23 @@ export function wakeSides(p: Pack, now = Date.now()) {
       const woken = wait && reasons(p, side, wait, now)
       if (!wait || !woken?.length) return
       wake(p, side, wait, woken, now)
+      woke++
+    })
+  // One that waits for an answer reads what else it is told. Its question stays open, and it waits for that again after.
+  for (const { id } of p.rows(
+    `select s.id from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread and t.parent is null
+      where s.closed is null and s.stage='open' and t.state='waiting_for_input'`,
+  ))
+    p.tx(() => {
+      const side = sideById(p, id)!
+      if (!hasNews(p, side)) return
+      const task = sideTask(p, side)
+      if (
+        !p.run("update tasks set state='queued',started=null where id=? and state='waiting_for_input'", task.id).changes
+      )
+        return
+      renewAllowance(p, side, task.id, now)
+      p.run('update side_sessions set woken=?,ready=(select max(rowid) from tasks) where id=?', now, side.id)
       woke++
     })
   return woke
@@ -462,7 +511,11 @@ export function steerSide(p: Pack, side: SideSession, author: string, steer: Ste
     reopenSide(p, side, 'main', now, steer.subject)
     return steerSide(p, sideById(p, side.id)!, author, { ...steer, wake: true }, now)
   }
-  if (side.stage !== 'open') throw new KitError('stale', 'This side session is ending. Write again once it has ended.')
+  if (side.stage !== 'open')
+    throw new KitError(
+      'stale',
+      `This ${side.kind === 'idea' ? 'idea' : 'side session'} is ending. Write again once it has ended.`,
+    )
   const subject = steer.subject ? sideSubject(steer.subject) : side.subject
   if (
     subject !== side.subject &&
@@ -509,6 +562,48 @@ export function endSide(p: Pack, side: SideSession, now = Date.now()) {
   else stopSide(p, side, stopped, now)
 }
 
+const answerWithin = 10 * 60_000
+
+/**
+ * What the owner wrote in its chat that it has not read or not answered. The main session has not seen it. `answers`
+ * says whether the session is still going to answer it soon, and `later` whether the owner wrote in the main chat since.
+ */
+export function unansweredThere(p: Pack, side: SideSession, now = Date.now()) {
+  const rows = p.rows(
+    `select json_extract(e.body,'$.text') text,e.at,e.rowid position from events e
+      where e.thread=?1 and e.author='owner' and e.kind='text' and e.id not in (select event from hidden_messages)
+      and (e.rowid>(select heard from side_sessions where id=?2) or not exists(select 1 from events a
+        where a.thread=?1 and a.rowid>e.rowid and a.kind='text' and a.author not in ('owner','system')
+          and json_extract(a.body,'$.sideMessage') is null))
+      order by e.rowid`,
+    side.thread,
+    side.id,
+  )
+  if (side.closed || !rows.length) return
+  const { id, state } = sideTask(p, side)
+  const able = ['queued', 'running', 'waiting_for_event', 'waiting_for_input'].includes(state) && !pausedBy(p, id)
+  const last = rows.at(-1)!.position as number
+  return {
+    words: rows.map(({ text }) => `“${String(text).slice(0, 500)}”`).join(' '),
+    answers: able && now - rows[0].at < answerWithin,
+    last,
+    later:
+      p.rows(
+        "select 1 from events where thread=? and author='owner' and kind='text' and rowid>? limit 1",
+        side.parent,
+        last,
+      ).length > 0,
+  }
+}
+
+/** It ended without answering the owner, so their words go to the main chat, where the main session goes on with them. */
+export function handOverWords(p: Pack, side: SideSession, words: string) {
+  p.event(side.parent, null, 'system', 'outcome', {
+    text: `The side quest ended before it answered your message: ${words}`,
+    side: side.id,
+  })
+}
+
 type OwnerWords = { peopleOwner: boolean; connectedOwner?: boolean; quote?: Row }
 
 /** What the owner writes in its chat is an owner message like any other. */
@@ -547,13 +642,18 @@ function deliverToSide(p: Pack, side: SideSession, key: string, write: (task: st
     } catch (error) {
       throw error instanceof KitError ? new SideRefused(error.message) : error
     }
+  // It was ending, and its running step comes first. The owner has something new for it, so it goes on instead.
+  p.run(
+    "update side_sessions set stage='open',stopped_by=null where id=? and stage in ('returning','stopping')",
+    side.id,
+  )
   const event = write(sideTask(p, side).id)
   p.run('insert into commands values(?,?)', key, event)
   restart(p, side)
   const held = pausedBy(p, sideTask(p, side).id)
   if (held)
     p.event(side.thread, sideTask(p, side).id, 'system', 'outcome', {
-      text: `Your message is saved. This side session is on hold because “${held.title}” is paused. Resume that job in the main chat and it reads your message then.`,
+      text: `Your message is saved. This side quest is on hold because “${held.title}” is paused. Resume that job in the main chat and it reads your message then.`,
     })
   return event
 }

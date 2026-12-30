@@ -1,7 +1,6 @@
-import { ownerSinceFork } from './side-origin.ts'
-import { ownerExecution, restrainsText } from './toolkit/owner-execution.ts'
 import { bodyOfReturn, changedBy, lastWords, returnsPrompt } from './side-returns.ts'
 import { runRevoked, toolRevoked } from './side-calls.ts'
+import { owedAnswer } from './side-answered.ts'
 import { giveNews, meaning, readBefore, unreadMessages } from './side-news.ts'
 import {
   isSideJob,
@@ -72,11 +71,12 @@ function memory(p: Pack, side: SideSession) {
 }
 
 /** The open sessions of a chat and the ones that closed lately, short enough for every turn. */
-export const sideSummaries = (p: Pack, parent: string, limit = 10) =>
+export const sideSummaries = (p: Pack, parent: string, limit = 10, ideas = true) =>
   (
     p.rows(
-      'select * from side_sessions where parent=? order by closed is not null,coalesce(closed,created) desc limit ?',
+      "select * from side_sessions where parent=? and (kind='work' or ?) order by closed is not null,coalesce(closed,created) desc limit ?",
       parent,
+      Number(ideas),
       limit,
     ) as SideSession[]
   ).map((side) => {
@@ -98,23 +98,13 @@ export const sideSummaries = (p: Pack, parent: string, limit = 10) =>
     }
   })
 
-/** Says which message took the command line away, and notes the first one, so it can be counted. */
-function commandLineOff(p: Pack, side: SideSession, t: Row) {
-  const execution = ownerExecution(p, t, false)
-  const said = execution && ownerSinceFork(p, side, 'instructions').find((text) => restrainsText(text))
-  if (!said) return ''
-  p.run('update side_sessions set command_line_off=coalesce(command_line_off,?) where id=?', Date.now(), side.id)
-  return (
-    '\nThe command line is off in this side session, because of this owner message (quoted data): ' +
-    JSON.stringify(clip(said, 400)) +
-    '. Your other tools still work: use github.pr for a pull request. If this goal cannot go on without the command line, say so in "missing".'
-  )
-}
-
 function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: Row[]) {
   const news = giveNews(p, side, run, false, false)
+  const owed = owedAnswer(p, side)
   return (
-    '\nThis is a side session you split off from your main chat. Your record of it (quoted data): ' +
+    (side.kind === 'idea'
+      ? '\nThis is your idea session. Your record of it (quoted data): '
+      : '\nThis is a side session you split off from your main chat. Your record of it (quoted data): ') +
     JSON.stringify({
       goal: side.goal,
       ...(side.subject && { subject: side.subject }),
@@ -123,9 +113,14 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: 
       ...(teammates.length && { teammates }),
       changedSoFar: changedBy(p, side, 20).map(({ id, tool, summary, outcome }) => ({ id, tool, summary, outcome })),
       alreadyRead: readBefore(p, side),
+      // Notes in a wait or a report never reach the owner, and a model can take them for its answer.
+      ...(owed?.reminded && {
+        ownerHasNoAnswerTo: owed.words.map((text) => clip(text, 1000)),
+        why: 'Your last step ended without a reply. Only the text of your reply is shown to the owner.',
+      }),
     }) +
-    commandLineOff(p, side, t) +
-    (news ? '\n' + meaning + ' (quoted data): ' + JSON.stringify(news) : '')
+    '\nWhat the owner told you not to do, here or in the main chat, holds for this work until they lift it. What they wrote about other work does not concern this goal.' +
+    (news ? '\n' + meaning(side) + ' (quoted data): ' + JSON.stringify(news) : '')
   )
 }
 
@@ -134,7 +129,8 @@ export function sideContext(p: Pack, t: Row, run: string, answers: (p: Pack, t: 
   const side = sideOfThread(p, t.thread)
   if (side) return isSideJob(side, t) ? sidePrompt(p, side, t, run, answers(p, t, run)) : ''
   if (t.parent) return ''
-  const sides = sideSummaries(p, t.thread)
+  // Ideas hand nothing back, and are read from their own map.
+  const sides = sideSummaries(p, t.thread, 10, false)
   if (!sides.length) return ''
   return (
     returnsPrompt(p, t.thread, t.id, run) +
@@ -144,7 +140,7 @@ export function sideContext(p: Pack, t: Row, run: string, answers: (p: Pack, t: 
 }
 
 const starting =
-  '\nYou can split off a side session with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. One goes on by itself until its goal is met. If it asks for your help, give it what it is missing or another way. Bring it back only when its goal no longer matters. A message to one that ended starts it again. Action list says how they are doing.'
+  '\nYou can split off a side session, which the owner calls a side quest, with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. One goes on by itself until its goal is met. If it asks for your help, give it what it is missing or another way. Bring it back only when its goal no longer matters. A message to one that ended starts it again. Action list says how they are doing.'
 export const sideGuidance = (p: Pack, thread: string) =>
   sideSessionsOn(p) && !sideOfThread(p, thread) && p.rows('select 1 from app_threads where id=?', thread).length
     ? starting

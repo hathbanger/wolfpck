@@ -697,7 +697,7 @@ test('only the owner wakes an idea the owner stopped, and ideas take no place am
     f.p.tx(() => ownerEndsSide(f.p, id, 'stop'))
     tickSides(f.p, Date.now() + 60 * minute)
     assert.deepEqual([f.state(id), f.side(id).met], ['stopped', null])
-    assert.throws(() => f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Go on' })), /owner ended/)
+    assert.throws(() => f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Go on' })), /owner stopped/)
     f.p.tx(() => ownerToSide(f.p, f.side(id), 'key-' + when, 'Go on', { peopleOwner: true }))
     assert.equal(f.state(id), 'working')
   }
@@ -880,4 +880,27 @@ test('Stop right after Retry holds: no answer comes', async (t) => {
   recover()
   quiet()
   assert.equal(f.state(id), 'stopped')
+})
+
+test('an idea is called an idea in its own prompt, its errors and its news, and its main chat is told nothing', async (t) => {
+  const { f, id } = await idea(t)
+  const side = () => f.side(id)
+  assert.match(
+    f.p.one('select body from events where thread=? and body like \'%"side":%\'', f.thread).body,
+    /Started an idea/,
+  )
+  f.p.tx(() => ownerToSide(f.p, side(), 'ask', 'And now?', { peopleOwner: true }))
+  await f.run((_, prompt) => {
+    assert.match(prompt, /This is your idea session/)
+    assert.match(prompt, /New for this idea session/)
+    assert.doesNotMatch(prompt, /side session/i)
+    return 'This.'
+  })
+  f.ask('Anything else?')
+  await f.run((_, prompt) => {
+    assert.doesNotMatch(prompt, /A map of every idea|Side sessions of this chat/)
+    return 'No.'
+  })
+  f.p.tx(() => ownerEndsSide(f.p, id, 'stop'))
+  assert.throws(() => f.p.tx(() => steerSide(f.p, side(), side().member, { text: 'Go on' })), /owner stopped this idea/)
 })

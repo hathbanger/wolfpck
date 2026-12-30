@@ -9,9 +9,10 @@ import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { limitsRoot, ownerSinceFork } from '../runtime/side-origin.ts'
 import { giveNews, readBefore } from '../runtime/side-news.ts'
 import { ownerStartsSide } from '../runtime/side-owner.ts'
-import { commandLineLosses, stopSide } from '../runtime/side-sessions.ts'
-import { agentPrincipal, toolkitCommand } from '../runtime/toolkit/host.ts'
+import { stopSide } from '../runtime/side-sessions.ts'
+import { agentPrincipal, ownerCommand, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { ownerExecution, restrainsChanges } from '../runtime/toolkit/owner-execution.ts'
+import { sessionAllows } from '../runtime/toolkit/session-policy.ts'
 import { plainGrant, readPlainly } from './fixtures/owner-reader.ts'
 import { sideFixture } from './fixtures/side-session.ts'
 
@@ -174,15 +175,138 @@ test('turning a tool on needs the owner’s request, and a later no wins', async
   })
 })
 
-test('the command line works for the owner’s request, and stops at their first limit', async (t) => {
+/** Whether this step may use the command line: it is offered, and a command would start. */
+function commandLine(f: ReturnType<typeof authority>, c: Principal) {
+  if (!sessionAllows(c, 'computer.terminal')) return false
+  try {
+    ownerCommand(f.p, c, 'No request')
+    return true
+  } catch {
+    return false
+  }
+}
+
+// The three sessions that lost their command line on 2026-12-30, and the plain limits people write.
+const limits = [
+  'Delete only comment 7. If it is absent, reconcile and report without repeating the delete.',
+  '/side Step A now, read-only. Later steps only when I steer.',
+  'Do not change anything',
+  'read-only',
+  "don't push",
+  "don't change anything yet",
+  'no commands please',
+]
+
+test('the owner’s words never take the command line from a side session, and reach it word for word', async (t) => {
+  for (const words of limits)
+    for (const where of ['side', 'main'] as const) {
+      const f = authority(t)
+      const { id } = await f.fork('Check the importer', (_, c, id) => {
+        assert.equal(commandLine(f, c), true)
+        if (where === 'main') f.say(words)
+        else f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), words, { peopleOwner: true }))
+        assert.equal(commandLine(f, c), true, words)
+        assert.match(JSON.stringify(giveNews(f.p, f.side(id), c.run, true)), new RegExp(words.slice(0, 20)))
+      })
+      // Much later, and with a provider that starts over, the words are still there.
+      for (let n = 0; n < 12; n++)
+        f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'More ' + n, { peopleOwner: true }))
+      wakeSides(f.p)
+      await f.run((_, __, c) => {
+        assert.equal(c.side, 'main')
+        return 'It goes on now.'
+      })
+      for (const last of [false, true]) {
+        wakeSides(f.p)
+        await f.run((_, prompt, c) => {
+          assert.equal(c.side, 'side')
+          assert.ok(prompt.includes(JSON.stringify(words).slice(1, -1)), words)
+          assert.doesNotMatch(prompt, /command line is off/)
+          assert.equal(commandLine(f, c), true)
+          if (!last) f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'Go on', { peopleOwner: true }))
+          return 'Done.'
+        })
+      }
+    }
+})
+
+test('a session that was told its command line is off has it at its next step', async (t) => {
   const f = authority(t)
-  await f.fork('Check the importer', (task, c) => {
-    assert.equal(c.ownerExecution, true)
-    f.say('How is the weather?')
-    c.guard()
-    f.say('Do not change anything')
-    assert.throws(() => c.guard(), /request behind this assignment changed/)
-    assert.match(ownerExecution(f.p, task, false)!.answers.join(), /Do not change anything/)
+  const { id } = await f.fork('Check the importer', (_, __, id) => {
+    f.p.run('update side_sessions set command_line_off=1 where id=?', id)
+  })
+  f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), limits[0]!, { peopleOwner: true }))
+  await f.run((_, prompt, c) => {
+    assert.doesNotMatch(prompt, /command line is off/)
+    assert.equal(commandLine(f, c), true)
+    return 'Deleted.'
+  })
+})
+
+test('a side session may use the command line only if the job that started it may', async (t) => {
+  // The owner's request was hidden: nobody asked any more.
+  const hidden = authority(t)
+  await hidden.fork('Check the importer', (_, c) => {
+    hidden.p.run("insert into hidden_messages(event) select id from events where author='owner'")
+    assert.equal(commandLine(hidden, c), false)
+  })
+  // Started as read-only, by the same rule as in the main chat. A steer by the agent does not lift it.
+  const look = authority(t)
+  const origin = look.p.tx(() =>
+    ownerStartsSide(look.p, look.thread, 'look', '/side Read-only: find what fills the disk', {
+      peopleOwner: true,
+      connectedOwner: true,
+    }),
+  )
+  const side = look.p.one('select * from side_sessions where origin=?', origin)
+  look.p.tx(() => steerSide(look.p, look.side(side.id), side.member, { goal: 'Clean the disk' }))
+  await look.run((_, __, c) => {
+    assert.equal(c.readOnlyTask, true)
+    assert.equal(commandLine(look, c), false)
+    return 'Looked.'
+  })
+  // What an agent writes as the goal neither gives nor takes rights.
+  const goal = authority(t)
+  await goal.fork('Check the importer', (_, c) => assert.equal(commandLine(goal, c), true), 'Read-only: check it')
+})
+
+test('the main chat helping a stuck session has the command line of that session, and no approval', async (t) => {
+  const f = authority(t)
+  const stick = (id: string) => {
+    f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Go on' }))
+    wakeSides(f.p)
+  }
+  const { id } = await f.fork('Merge #42', () => {})
+  stick(id)
+  const helper = () => f.p.rows('select t.* from tasks t join side_waits w on w.help=t.id order by t.rowid desc')[0]
+  assert.ok(helper(), 'the main chat was asked to help')
+  await f.run(async (_, __, c) => {
+    assert.equal(c.session, f.thread)
+    assert.equal(commandLine(f, c), true)
+    assert.notEqual(await merge(f, helper()!), 'approved', 'an approval is not passed on')
+    f.p.run("insert into hidden_messages(event) select id from events where author='owner'")
+    assert.equal(commandLine(f, c), false, 'it ends with the request')
+    f.p.run('delete from hidden_messages')
+    // The session's own right stays, but others may read along in the chat that would help it.
+    const { binding } = f.p.one('select binding from threads where id=?', f.thread)
+    f.p.agent('Vale', 'Reviewer', 'V', JSON.parse(binding))
+    const { id: peer } = f.p.one("select id from agents where name='Vale'")
+    const shared: [string, string][] = [
+      [
+        `update threads set peer='${peer}' where id='${f.thread}'`,
+        `update threads set peer=null where id='${f.thread}'`,
+      ],
+      [`insert into groups(id,members) values('${f.thread}','[]')`, `delete from groups where id='${f.thread}'`],
+    ]
+    for (const [share, undo] of shared) {
+      f.p.run(share)
+      assert.equal(commandLine(f, c), false, 'it needs its own private chat')
+      f.p.run(undo)
+      assert.equal(commandLine(f, c), true)
+    }
+    f.p.tx(() => endSide(f.p, f.side(id)))
+    assert.equal(commandLine(f, c), false, 'and with the session')
+    return 'Helped.'
   })
 })
 
@@ -216,15 +340,15 @@ test('a read-only /side request limits its own job and never steers an older sib
       ['Please report progress'],
     )
     f.say('Do not change anything')
-    assert.throws(() => c.guard(), /request behind this assignment changed/)
+    assert.match(JSON.stringify(giveNews(f.p, first, c.run)), /Do not change anything/)
   })
 })
 
 test('a /side prefix alone cannot discard an owner limit', async (t) => {
   const f = authority(t)
-  await f.fork('Run the existing test suite', (_, c) => {
+  await f.fork('Run the existing test suite', (_, c, id) => {
     f.say('/side Do not change anything')
-    assert.throws(() => c.guard(), /request behind this assignment changed/)
+    assert.match(JSON.stringify(giveNews(f.p, f.side(id), c.run)), /Do not change anything/)
   })
 })
 
@@ -307,7 +431,7 @@ test('its question appears in the main chat, names the side session, and the ans
     assert.equal(shown.length, 1)
     const scope = JSON.parse(f.p.one('select scope from cards where id=?', card).scope)
     assert.equal(scope.originThread, f.thread)
-    assert.match(scope.askedBy, /^Bolt \(side session: PR 42 is merged\)$/)
+    assert.match(scope.askedBy, /^Bolt \(side quest: PR 42 is merged\)$/)
     f.p.event(task.thread, task.id, 'owner', 'text', { text: 'Yes', request: card })
     assert.equal(await merge(f, task), 'approved')
   })
@@ -333,21 +457,6 @@ test('a tool taken from the agent after the fork is gone in the side session at 
     assert.equal((await call('pack.schema', {})).outcome, 'denied')
     return 'Gone.'
   })
-})
-
-test('the first owner message that takes the command line away is named to the agent and counted once', async (t) => {
-  const f = authority(t)
-  const { id } = await f.fork('Check the importer', () => {})
-  f.p.event(f.thread, null, 'owner', 'text', { text: 'Do not change the logo' })
-  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Go on' }))
-  assert.equal(wakeSides(f.p), 1)
-  await f.run(() => 'It was stuck, and goes on now.')
-  await f.run((_, prompt) => {
-    assert.match(prompt, /command line is off[^.]*owner message[^.]*Do not change the logo/)
-    assert.match(prompt, /use github\.pr/)
-    return 'I use the other tools.'
-  })
-  assert.deepEqual({ ...commandLineLosses(f.p) }, { sessions: 1, commandLineOff: 1 })
 })
 
 test('a stopped session keeps the limits of the routine that started it, and gets nothing', async (t) => {

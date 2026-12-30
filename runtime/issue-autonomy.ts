@@ -271,13 +271,15 @@ function waitForReviewPhase(p:Pack,lead:Row,watch:Row,head:string,reviewer:Row,p
     const mergeRecheck = !!(usedProof || usedLocalProof)
     if (evidenceOnly && !newReceipt && !mergeRecheck)
       return reviewer.name+'’s review will be checked on the next merge poll'
+    // Failures from before reasons were stored are still known by their sentence.
     const runnerRetry = recheck && !mergeRecheck && waitingSince &&
       p.rows(`select 1 from kit_activity attempt join toolkit_failures failure on failure.invocation=attempt.id
+        left join toolkit_failure_reasons coded on coded.invocation=attempt.id
         join tasks t on t.id=? and t.root=attempt.root and t.owner=attempt.member
         where attempt.tool='github.pull_request' and attempt.outcome='failed' and attempt.finished<=?
-        and (failure.detail like 'Isolated test failed: %. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.%'
+        and (coded.reason in ('test-denied','test-port-blocked','test-file-absent','test-not-selected') or coded.reason is null and (failure.detail like 'Isolated test failed: %. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.%'
           or failure.detail like 'Isolated test failed: %. The selected test file is absent from the exact checkout. Choose an existing test path from the assigned PR.'
-          or failure.detail in (?, 'Supply the exact source edits to check.'))
+          or failure.detail in (?, 'Supply the exact source edits to check.')))
         limit 1`,recheck.task,waitingSince,unchangedCheckTestsRequired).length>0
     const recheckReason = mergeRecheck ? 'GitHub merge conditions' : runnerRetry ? 'isolated test setup' : null
     if (review?.verdict==='waiting' && !newReceipt && !recheckReason) return reviewer.name+'’s verification · '+review.detail

@@ -8,8 +8,9 @@ export function scrubSource(s: string) {
 
 const placeholder = String.raw`(?:<[a-z][a-z _-]*>|\$\{[a-z_$][\w$.]*\})(?![\w-])`
 const bearerMention = String.raw`['"](?:[\s,;)}\]]|$|\+\s*[a-z_$])|(?:tokens?|auth|authentication|headers?|schemes?|credentials?)(?![\w=/+-]|\.\w)|${placeholder}`
+// An npm token has no underscore after its prefix, so Dependabot's npm_and_yarn branches are not one.
 const bearer = new RegExp(
-  String.raw`\b(?:Bearer\s+(?!${bearerMention})\S+|(?:ctx7sk-|sk-|gh[pousr]_|github_pat_|npm_|sntry[uso]_|AKIA|xox[baprs]-)[A-Za-z0-9_-]{10,})`,
+  String.raw`\b(?:Bearer\s+(?!${bearerMention})\S+|(?:ctx7sk-|sk-|gh[pousr]_|github_pat_|sntry[uso]_|AKIA|xox[baprs]-)[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{10,})`,
   'gi',
 )
 // Authorization text that names the header or its scheme but holds no value:
@@ -24,6 +25,11 @@ const emptyAuthorization = new RegExp(
     ')',
   'i',
 )
+
+/** A branch name is only useful whole. One that looks like a credential is left out, never partly shown. */
+export function wholeName(v: unknown) {
+  return typeof v === 'string' && v && v.length <= 255 && !/[\x00-\x1f]/.test(v) && scrub(v) === v ? v : undefined
+}
 
 function redactCredentials(s: string, preserveLines: boolean) {
   const redact = (match: string) => '[redacted]' + (preserveLines ? match.replace(/[^\n]/g, '') : '')

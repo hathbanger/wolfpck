@@ -245,6 +245,9 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         if (action === 'snapshot') transcripts.prepare(input)
         const result = await (d.telemetry ? d.telemetry.timed('wolfpack.command.duration', { action }, execute, 'command ' + action) : execute())
         d.frames?.changed(action, input)
+        // Whoever switches an Oracle on is told which devices can open it.
+        if (action === 'oracleSetting')
+          Object.assign(result as object, { seenBy: d.devices.list().filter((x) => x.role === 'admin' && !x.revoked).map((x) => x.name) })
         // The historical Telegram view also projects linked, visible Pack messages.
         if (action === 'messageVisibility') d.events.externalChanged(true)
         if (write) audited(device, 'command', { action, ok: true })

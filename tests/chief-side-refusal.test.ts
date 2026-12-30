@@ -45,13 +45,13 @@ test('/side in Chief’s chat is refused with the reason and saves nothing, so t
   const refused = (answer: Row) => {
     assert.equal(answer.composerSend, 'rejected-before-acceptance')
     assert.equal(answer.explained, true)
-    assert.match(answer.message, /Chief doesn’t start side sessions.*chat of the agent/)
+    assert.match(answer.message, /Chief doesn’t start side quests.*chat of the agent/)
     assert.deepEqual(f.saved(), before)
   }
   refused(await f.say({ text }))
   refused(await f.say({ text: '/side' }))
   refused(await f.attach({ caption: text, files: [{ name: 'notes.txt', bytes: 'Zml4dHVyZQ==' }] }))
-  await assert.rejects(f.say({ text, composerSendReceipt: false }), /Chief doesn’t start side sessions/)
+  await assert.rejects(f.say({ text, composerSendReceipt: false }), /Chief doesn’t start side quests/)
   assert.deepEqual(f.saved(), before)
   assert.equal(
     chatCommands(f.center, f.thread).some(({ id }) => id === 'side'),

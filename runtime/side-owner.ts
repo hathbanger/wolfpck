@@ -10,14 +10,14 @@ import { limits, type Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 
-// What the owner does with side sessions from the apps. Reading uses no model and wakes nobody.
+// What the owner does with side quests from the apps. Reading uses no model and wakes nobody.
 
 export { SideRefused }
 
 function shown(p: Pack, id: string): SideSession {
   const side = sideById(p, id)
   if (!side || !p.rows('select 1 from app_threads where id=?', side.parent).length)
-    throw Error('This side session is not available.')
+    throw Error('This side quest is not available.')
   return side
 }
 
@@ -32,14 +32,14 @@ function onlyPull(goal: string) {
   return pulls.size === 1 ? [...pulls][0] : undefined
 }
 
-export const sideAlone = 'Send /side with its goal and files only, without a reply, a recipient or a selected item.'
+export const sideAlone = 'Send /quest with its goal and files only, without a reply, a recipient or a selected item.'
 export const sideOnlyMessage =
-  'Send a side session a message, files, agent tags or a reply to one of its messages. Use the main chat for anything else.'
-export const sideNotChief = 'Chief doesn’t start side sessions. Send this in the chat of the agent that should do it.'
+  'Send a side quest a message, files, agent tags or a reply to one of its messages. Use the main chat for anything else.'
+export const sideNotChief = 'Chief doesn’t start side quests. Send this in the chat of the agent that should do it.'
 export const isSideCommand = (text: string) => typed.test(text)
 
 /**
- * /side <goal>. The typed message is an owner message on a job that ends at once, and the session starts from that job.
+ * /quest <goal>, or /side as it was called first. The typed message is an owner message on a job that ends at once, and the session starts from that job.
  * So whatever asks what the owner said finds the message itself.
  */
 export function ownerStartsSide(
@@ -52,14 +52,14 @@ export function ownerStartsSide(
   const prior = p.rows('select result from commands where id=?', key)[0]
   if (prior) return prior.result
   if (p.id === commandCenterPack) throw new SideRefused(sideNotChief)
-  if (!sideSessionsOn(p)) throw new SideRefused('Side sessions are off in this Pack.')
+  if (!sideSessionsOn(p)) throw new SideRefused('Side quests are off in this Pack.')
   const chat = p.rows(
     'select owner from app_threads where id=? and peer is null and id not in (select id from groups)',
     thread,
   )[0]
-  if (!chat) throw new SideRefused('Start a side session from an agent’s own chat.')
+  if (!chat) throw new SideRefused('Start a side quest from an agent’s own chat.')
   const goal = typed.exec(text)?.[1]?.trim()
-  if (!goal) throw new SideRefused('Say what it should get done: /side <goal>.')
+  if (!goal) throw new SideRefused('Say what it should get done: /quest <goal>.')
   if (goal.length > 1000) throw new SideRefused('Keep the goal under 1,000 characters.')
   const { open, name } = p.one(
     `select a.name,(select count(*) from side_sessions where member=a.id and kind='work' and closed is null) open from agents a where a.id=?`,
@@ -67,7 +67,7 @@ export function ownerStartsSide(
   )
   if (open >= limits.openSideSessions)
     throw new SideRefused(
-      `${name} already has ${open} open side sessions. Bring one back or stop one, then send this again.`,
+      `${name} already has ${open} open side quests. Bring one back or stop one, then send this again.`,
     )
   const root = crypto.randomUUID()
   p.run('insert into roots(id,objective) values(?,?)', root, text)
@@ -79,7 +79,7 @@ export function ownerStartsSide(
     ...(from.connectedOwner && { ownerReportAuthorized: 1 }),
   })
   const { side, existing } = startSide(p, { id: task, owner: chat.owner, thread }, { goal, subject: onlyPull(goal) })
-  if (existing) throw new SideRefused(`A side session already works on this: ${side.goal}`)
+  if (existing) throw new SideRefused(`A side quest already works on this: ${side.goal}`)
   p.run('insert into commands values(?,?)', key, task)
   return task
 }

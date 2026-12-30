@@ -11,7 +11,16 @@ import {
 } from '../apps/required-checks.ts'
 import { prNext, prProblems, type PrFacts } from '../pr-next.ts'
 import type { Pack } from '../store.ts'
-import { KitError, toolSpec, type envelope, type Principal, type Row, type ToolId } from './contracts.ts'
+import { recordPushCi, recordPushTests, type TestTally } from '../pr-push-tests.ts'
+import {
+  KitError,
+  toolSpec,
+  type FailureReason,
+  type envelope,
+  type Principal,
+  type Row,
+  type ToolId,
+} from './contracts.ts'
 import { githubItemLink } from './evidence-url.ts'
 import { canReadFullJobLog } from './github-job-log.ts'
 import { describeInputError } from './input-errors.ts'
@@ -30,6 +39,10 @@ type Seen = {
   checks: { name: string; state: string; job?: number; report?: number; url?: string }[]
   threads: { id?: string; url: string; path: string }[]
   more: Partial<Record<'log' | 'read' | 'diff' | 'conflicts', Row>>
+  /** What was read to its end, so another request for more is answered instead of refused. */
+  ended?: Partial<Record<'log' | 'read' | 'diff' | 'conflicts', Row>>
+  /** What the tests of the saved edits showed. */
+  tests?: TestTally
   /** Tests that last ran with the target branch merged in. A merge is only published with a test. */
   mergeTests?: string[]
   /** Jobs whose saved edits were on this pull request when the agent started over, so they do not come back. */
@@ -58,7 +71,9 @@ function chosenPull(p: Pack, c: Principal, given?: string) {
   const number = /^#?([1-9]\d{0,8})$/.exec(given.trim())?.[1]
   const repo = githubItemLink(last)?.repo
   if (number && repo) return `https://github.com/${repo}/pull/${number}`
-  throw new KitError('failed', 'Use the full pull request URL the first time. After that a #number is enough.')
+  // Before any pull request is known, a number means the Pack's own repository.
+  if (number) return Number(number)
+  throw new KitError('failed', 'Say which pull request with pr, as a URL or a #number.')
 }
 
 // A log page numbers its lines, so the marker GitHub puts on an error is not at the start.
@@ -70,7 +85,7 @@ const aroundError = (text: string) => {
 
 const jobOf = (url?: string) => Number(/\/job\/([1-9]\d*)/.exec(url ?? '')?.[1]) || undefined
 
-function pickCheck(seen: Seen, wanted?: string) {
+function pickCheck(seen: Seen, wanted?: string): Seen['checks'][number] | undefined {
   const failing = seen.checks.filter((check) => failedCheck(check.state))
   const index = Number(wanted)
   const text = wanted?.trim().toLowerCase()
@@ -79,13 +94,32 @@ function pickCheck(seen: Seen, wanted?: string) {
     : (seen.checks[index - 1] ??
       seen.checks.find((check) => check.name.toLowerCase() === text) ??
       seen.checks.find((check) => check.name.toLowerCase().includes(text)))
-  const names = seen.checks.map((check, at) => `${at + 1}. ${check.name}`).join(', ')
-  if (!found)
-    throw new KitError(
-      'failed',
-      (text ? 'No such check. ' : 'No check has failed. ') + (names ? 'Checks: ' + names : 'None were reported.'),
-    )
   return found
+}
+
+const listChecks = (seen: Seen) =>
+  seen.checks.length
+    ? 'Checks:\n' +
+      seen.checks
+        .map((check, at) => `${at + 1}. ${check.name}: ${check.state.toLowerCase().replaceAll('_', ' ')}`)
+        .join('\n')
+    : 'GitHub has reported no checks on this commit.'
+
+const words = (text: string) =>
+  new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean),
+  )
+/** The one check that shares the most words with a name nobody has. A tie is no answer. */
+function closestCheck(seen: Seen, wanted: string) {
+  const asked = words(wanted)
+  const ranked = seen.checks
+    .map((check) => ({ check, shared: [...words(check.name)].filter((word) => asked.has(word)).length }))
+    .sort((a, b) => b.shared - a.shared)
+  const [best, next] = ranked
+  return best && best.shared * 2 >= asked.size && best.shared > (next?.shared ?? 0) ? best.check : undefined
 }
 
 function describeStatus(issue: Row, policy?: RequiredChecks): { seen: Seen; next: string; text: string } {
@@ -274,6 +308,10 @@ class Stopped extends Error {
   }
 }
 
+const reasonOf = (p: Pack, receipt: Receipt) =>
+  p.rows('select reason from toolkit_failure_reasons where invocation=?', receipt.id)[0]?.reason as
+    FailureReason | undefined
+
 /** The tools underneath keep their own receipts. This records the one call the agent made. */
 export async function runPrTool(
   p: Pack,
@@ -286,11 +324,19 @@ export async function runPrTool(
   let steps = 0
   const result = await callActions(p, c, input, allowed, (tool, args) => (steps++, run(tool, args)))
   const action = toolSpec('github.pr').input.shape.action.safeParse((input as Row | undefined)?.action)
+  // A test that ran and failed is an answer about the change, not a fault of the tool.
+  const reason = result.outcome === 'failed' ? reasonOf(p, result) : undefined
+  const outcome =
+    reason === 'test-failed'
+      ? 'tests_failed'
+      : reason === 'test-denied' || reason === 'test-port-blocked' || reason === 'test-blocked'
+        ? 'tests_blocked'
+        : result.outcome
   p.run(
     'insert into pr_tool_calls(root,action,outcome,steps,ms,at) values(?,?,?,?,?,?)',
     c.root,
     action.success ? action.data : 'unknown',
-    result.outcome,
+    outcome,
     steps,
     Date.now() - started,
     started,
@@ -339,13 +385,16 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     const before = recall(p, c, url)
     if (before?.head === status.seen.head) status.seen.mergeTests = before.mergeTests
     status.seen.dropped = before?.dropped
+    if (before?.head === status.seen.head) status.seen.tests = before.tests
     remember(p, c, status.seen)
+    recordPushCi(p, url, issue.tracking)
     const note = savedNote(p, c, status.seen)
     return note ? { ...status, text: status.text + '\n' + note } : status
   }
   const conflicts = async (seen: Seen, args: Row) => {
     // github.pr_check takes no path or offset, so this uses the tool behind it.
     const page = await step('github.pull_request', { action: 'check', ...args })
+    seen.ended = { ...seen.ended, conflicts: page.nextOffset ? undefined : args }
     seen.more.conflicts = page.nextOffset ? { ...args, path: page.path, offset: page.nextOffset } : undefined
     remember(p, c, seen)
     return answer(
@@ -368,7 +417,18 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         'Correct github.pr input (' + describeInputError(spec.input, parsed.error, input) + ').',
       )
     const a = parsed.data as Row
-    const url = chosenPull(p, c, a.pr)
+    const chosen = chosenPull(p, c, a.pr)
+    let url = String(chosen)
+    if (typeof chosen === 'number') {
+      const found = await step('github.issues', { number: chosen, evidence: true })
+      const item = (found.issues as Row[])?.find((one) => one.number === chosen)
+      if (item?.kind !== 'pull_request')
+        throw new KitError(
+          'failed',
+          `#${chosen} is not a pull request in ${found.configuredRepository ?? 'this Pack’s repository'}. For another repository, use the full URL.`,
+        )
+      url = item.url.toLowerCase()
+    }
     pinRevision(p, c, current, url)
     if (a.action === 'status') {
       const status = await look(url)
@@ -378,16 +438,36 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     const known = recall(p, c, url)
     let seen = known ?? (await look(url)).seen
     // After a push, or once a check fails later, what this job remembers says nothing about failures.
+    const reading = a.action === 'log' && (seen.more.log || seen.ended?.log)
     const stale = !seen.checks.length || (!a.check && !seen.checks.some((check) => failedCheck(check.state)))
-    if (known && !a.more && ['log', 'rerun'].includes(a.action) && stale) seen = (await look(url)).seen
+    if (known && !(a.more && reading) && ['log', 'rerun'].includes(a.action) && stale) seen = (await look(url)).seen
 
     if (a.action === 'log') {
+      let check = pickCheck(seen, a.check)
+      if (a.check && !check && known && !stale) {
+        seen = (await look(url)).seen
+        check = pickCheck(seen, a.check)
+      }
+      const guessed = a.check && !check ? closestCheck(seen, a.check) : undefined
+      check ??= guessed
+      const source = check?.job ?? check?.report
+      const note = guessed ? `No check is called “${a.check}”. This is the closest: ${guessed.name}` : ''
+      const same = (page?: Row) => page && (!a.check || page.job === source) && (!a.find || page.find === a.find)
+      const previous = a.more && same(seen.more.log) ? seen.more.log : undefined
+      if (a.more && !previous && same(seen.ended?.log))
+        return answer(url, 'That was the end of the log', 'There is no further page.')
+      if (!previous && !check)
+        return answer(
+          url,
+          a.check ? `No check is called “${a.check}”. Name one of these` : 'No check has failed',
+          listChecks(seen),
+        )
       const failing = seen.checks
         .filter((check) => failedCheck(check.state) && (check.job || check.report))
         .sort((a, b) => Number(!!b.job) - Number(!!a.job))
       if (!canReadFullJobLog(c)) {
-        if (a.more) throw new KitError('failed', 'Job diagnostics have no further pages.')
-        const checks = !a.check && !a.find && failing.length ? failing.slice(0, 3) : [pickCheck(seen, a.check)]
+        if (a.more) return answer(url, 'Job diagnostics are a single page', 'There is no further page.')
+        const checks = !a.check && !a.find && failing.length ? failing.slice(0, 3) : [check!]
         const parts = []
         for (const check of checks) {
           if (!check.job) {
@@ -400,9 +480,13 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           )
           parts.push(check.name + '\n' + (lines.join('\n').slice(0, 3000) || 'No matching diagnostics.'))
         }
-        return answer(url, 'Job diagnostics only. Full logs are unavailable in this assignment.', parts.join('\n\n'))
+        return answer(
+          url,
+          'Job diagnostics only. Full logs are unavailable in this assignment.',
+          [note, ...parts].filter(Boolean).join('\n\n'),
+        )
       }
-      if (!a.more && !a.check && !a.find && failing.length > 1) {
+      if (!previous && !a.check && !a.find && failing.length > 1) {
         const parts: string[] = []
         let read = 0
         let unread: Stopped | undefined
@@ -433,35 +517,56 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           parts.join('\n\n'),
         )
       }
-      const previous = a.more ? seen.more.log : undefined
-      if (a.more && !previous) throw new KitError('failed', 'There is no further page of a log here.')
-      const check = previous ? undefined : pickCheck(seen, a.check)
-      const source = check?.job ?? check?.report
-      if (check && !source)
+      if (!previous && check && !source)
         return answer(
           url,
           `${check.name}: ${check.state.toLowerCase().replaceAll('_', ' ')}. It left no log or report on GitHub`,
-          check.url ? 'Its own page: ' + check.url : 'GitHub has no link to it either.',
+          [note, check.url ? 'Its own page: ' + check.url : 'GitHub has no link to it either.']
+            .filter(Boolean)
+            .join('\n'),
         )
       const args: Row = previous ?? { action: 'job_log', job: source, ...(a.find && { find: a.find }) }
-      const page = await step('github.repository', args)
+      let page: Row
+      try {
+        page = await step('github.repository', args)
+      } catch (error) {
+        if (!(error instanceof Stopped) || reasonOf(p, error.receipt) !== 'job-running') throw error
+        return answer(
+          url,
+          (check?.name ?? 'This check') + ' is still running',
+          [note, error.receipt.summary, whileChecksRun(c)].filter(Boolean).join('\n'),
+        )
+      }
       seen.more.log = page.next == null ? undefined : { ...args, offset: page.next }
+      seen.ended = { ...seen.ended, log: page.next == null ? args : undefined }
       remember(p, c, seen)
       return answer(
         url,
-        (check?.name ?? 'Log') + (seen.more.log ? ' · more=true for the next page' : ''),
-        page.text || 'No lines matched.',
+        ((!previous && check?.name) || 'Log') + (seen.more.log ? ' · more=true for the next page' : ''),
+        [note, page.text || 'No lines matched.'].filter(Boolean).join('\n'),
       )
     }
     if (a.action === 'read') {
-      const previous = a.more ? seen.more.read : undefined
-      if (a.more && !previous) throw new KitError('failed', 'That file has no further page.')
-      const args: Row = previous ?? {
+      const asked: Row = {
         ...(a.fromTarget ? { base: seen.base } : { target: url }),
         ...(a.path && !/^\.?\/*$/.test(a.path) && { path: a.path }),
       }
-      const page = await step('github.pr_inspect', args)
+      const same = (page?: Row) =>
+        page && (!a.path || page.path === asked.path) && (!a.fromTarget || page.base === asked.base)
+      const previous = a.more && same(seen.more.read) ? seen.more.read : undefined
+      if (a.more && !previous && same(seen.ended?.read))
+        return answer(url, 'That was the end of ' + (seen.ended!.read!.path ?? 'the list'), 'There is no further page.')
+      if (a.more && !previous && !a.path) throw new KitError('failed', 'Say which file to read with path.')
+      const args = previous ?? asked
+      let page: Row
+      try {
+        page = await step('github.pr_inspect', args)
+      } catch (error) {
+        if (!(error instanceof Stopped) || reasonOf(p, error.receipt) !== 'path-absent') throw error
+        return answer(url, args.path + ' does not exist at this commit', error.receipt.summary)
+      }
       seen.more.read = page.nextOffset ? { ...args, offset: page.nextOffset } : undefined
+      seen.ended = { ...seen.ended, read: page.nextOffset ? undefined : args }
       remember(p, c, seen)
       return answer(
         url,
@@ -471,11 +576,13 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     }
     if (a.action === 'diff') {
       const previous = a.more ? seen.more.diff : undefined
-      if (a.more && !previous) throw new KitError('failed', 'You have read the whole diff.')
+      if (a.more && !previous && seen.ended?.diff)
+        return answer(url, 'That was the end of the diff', 'There is no further page.')
       const page = await step('github.issue_update', previous ?? { action: 'diff', target: url })
       seen.more.diff = page.nextPage
         ? { action: 'diff', target: url, revision: page.revision, page: page.nextPage, offset: page.nextOffset }
         : undefined
+      seen.ended = { ...seen.ended, diff: page.nextPage ? undefined : { target: url } }
       remember(p, c, seen)
       return answer(url, seen.more.diff ? 'Diff · more=true for the next page' : 'End of the diff', page.text ?? '')
     }
@@ -504,7 +611,12 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         remember(p, c, seen)
       }
       if (a.more) {
-        if (!seen.more.conflicts) throw new KitError('failed', 'There is no further page of a conflict here.')
+        if (!seen.more.conflicts)
+          return answer(
+            url,
+            seen.ended?.conflicts ? 'That was the end of the conflict' : 'No conflict is open here',
+            'Use try with mergeTarget=true to see the conflicts, or add path to read one file.',
+          )
         return await conflicts(seen, seen.more.conflicts)
       }
       // What this job prepared last may be a merge. A plain push then means that merge.
@@ -593,7 +705,18 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
             'Nothing was pushed, because the pull request already has this',
             [...done.checks, 'No new checks will start.'].join('\n'),
           )
-        remember(p, c, { ...seen, head: done.revision, checks: [], more: {}, mergeTests: undefined })
+        // Edits sent with the push replace what earlier tests showed.
+        const tally = done.tests ?? (edits.length ? undefined : seen.tests)
+        recordPushTests(p, c.root, url, done.revision, tally ?? { passed: 0, left: 0 })
+        remember(p, c, {
+          ...seen,
+          head: done.revision,
+          checks: [],
+          more: {},
+          ended: undefined,
+          tests: undefined,
+          mergeTests: undefined,
+        })
         const left = savedNote(p, c, { ...seen, head: done.revision })
         return answer(
           url,
@@ -626,6 +749,9 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         }
         return rest.length < edits.length ? { ...args, reuseDraft: true, edits: rest } : { ...args, ...choices }
       }
+      // Until these edits pass, what earlier tests showed says nothing about them.
+      if (edits.length || a.startOver || a.format) seen.tests = undefined
+      remember(p, c, seen)
       let done: Row | undefined
       try {
         done = await step('github.pr_check', await carried())
@@ -650,10 +776,9 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           `${done!.unresolved.length === 1 ? '1 conflict' : done!.unresolved.length + ' conflicts'} left. The rest is saved; send the others with mergeTarget=true`,
           [...done!.checks, done!.text].filter(Boolean).join('\n'),
         )
-      if (a.mergeTarget && a.tests) {
-        seen.mergeTests = a.tests
-        remember(p, c, seen)
-      }
+      if (a.mergeTarget && a.tests) seen.mergeTests = a.tests
+      seen.tests = done!.tests ?? seen.tests
+      remember(p, c, seen)
       const kept = a.format ? [] : savedEdits(p, c, seen, baseRevision)
       return answer(
         url,
@@ -711,6 +836,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         'Only a job that looks after this pull request can restart its checks. A push starts new ones.',
       )
     const check = pickCheck(seen, a.check)
+    if (!check) throw new KitError('failed', (a.check ? 'No such check. ' : 'No check has failed. ') + listChecks(seen))
     if (!a.body)
       throw new KitError('failed', 'Read the log first, then say in body why this change did not cause the failure.')
     if (!check.job)

@@ -26,6 +26,7 @@ import { Droplets,
   Mic,
   Link2,
   GitPullRequest,
+  Orbit,
 } from 'lucide-react'
 import { Dialog, Face } from './Chrome'
 import { agentChatRoutes } from './agent-chat-routes'
@@ -58,6 +59,7 @@ type Props = {
   data: PackSnapshotView | null
   agent?: Row
   hasIssueRemote: boolean
+  admin: boolean
   peer: boolean
   close: () => void
   nav: (id: string, event?: string) => void
@@ -89,6 +91,7 @@ export function CommandPalette({
   agent,
   peer,
   hasIssueRemote,
+  admin,
   close,
   nav,
   inspect,
@@ -152,6 +155,7 @@ export function CommandPalette({
     }
     add('page/Project library','Ask the Librarian','Workspace','Go to',<LibraryBig />,()=>page('Project library','ask/'),'library ask questions chat graph project')
     add('library/browse','Browse documents','Librarian','Go to',<BookOpen />,()=>page('Project library','docs/'),'cards recipe box README project library')
+    if (admin) add('page/Mind Room','Mind Room','Workspace','Go to',<Orbit />,()=>page('Mind Room'),'oracle ideas goals brainstorm map strategy')
     add('page/Runbooks','Runbooks','Workspace','Go to',<ScrollText />,()=>page('Runbooks'),'runbook procedure checklist run inputs schema retire')
     for (const [title, Icon, keywords] of [
       ['Watering Hole', Droplets, 'shared room guests invite other packs conversation'],

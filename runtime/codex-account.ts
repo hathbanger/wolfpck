@@ -407,6 +407,8 @@ type AccountInput = {
   deadline: number
   remainingRequests?: () => number
   answerOnly?: boolean
+  // The caller settles a completed turn that wrote nothing, so it is returned with an empty text.
+  wordless?: boolean
   reserve: () => void
   opened: (id: string) => void
   /** Filled in while the turn runs, so a turn that is stopped still says where its time went. */
@@ -450,7 +452,7 @@ export async function accountAppServerTurn(input: AccountInput) {
   const catalog = join(home,'chat-model.json')
   writeFileSync(catalog,JSON.stringify(textOnlyCatalog(input.model,false,'',selected.images)),{mode:0o600})
   return appServerTaskTurn(input,{
-    opts:{cwd:home,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',
+    opts:{cwd:home,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',...(input.ephemeral && {ephemeral:true}),
       baseInstructions:input.system+'\n'+(input.workspaceInstructions ?? '')+
         '\nUse the available Wolfpack tools while an authorized step can advance the assignment. Return the final answer as text.'+
         (input.thought ? ' Before you start a new step with tools, write one very short sentence, under 12 words, about what you are checking. The owner sees these as breadcrumbs while you work, so dry humor is welcome. Never name tools or commands.' : '')},
@@ -675,7 +677,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
       // Settle the receiving RPC before the engine advances to another turn.
       await steering?.catch(() => {})
       steering = undefined
-      if (text && status==='completed') return {id:thread,text,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
+      if ((text || input.wordless) && status==='completed') return {id:thread,text,draft:undefined,usage:usage.usage(),context:usage.context(),rateLimits}
       // Codex can blank its usage windows just before it reports the limit, so
       // read them again for the reset time instead of inferring from them.
       if (status==='failed' && limitReached) rateLimits = await race(readRateLimits(app.rpc)) ?? rateLimits

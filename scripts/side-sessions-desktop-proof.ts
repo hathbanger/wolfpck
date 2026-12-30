@@ -44,7 +44,7 @@ const model = createServer(async (req, res) => {
 await new Promise<void>((done) => model.listen(0, '127.0.0.1', done))
 const profile = tempRoot('wolfpack-side-desktop-')
 let app: Awaited<ReturnType<typeof launchDesktop>> | undefined
-const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side sessions proof')
+const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side quests proof')
 try {
   const thread = p.agent('Bolt', 'Engineer', 'B', { provider: 'ollama', model: 'fixture' })
   p.agent('Maya', 'Designer', 'M', { provider: 'ollama', model: 'fixture' })
@@ -69,11 +69,11 @@ try {
     await page.screenshot({ path: join(shots, name + '.png') })
   }
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
-  const strip = page.getByRole('region', { name: 'Side sessions' })
+  const strip = page.getByRole('region', { name: 'Side quests' })
   const lines = strip.locator('.side-line')
   await page
     .getByRole('region', { name: 'Packs' })
-    .getByRole('button', { name: 'Side sessions proof' })
+    .getByRole('button', { name: 'Side quests proof' })
     .click({ timeout: 60_000 })
   await page.getByRole('button', { name: 'Chat with Bolt' }).first().click()
   await expect(composer).toBeVisible()
@@ -106,13 +106,13 @@ try {
     })
 
   await composer.fill('/si')
-  await expect(page.getByRole('option', { name: /\/side/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /\/quest/ })).toBeVisible()
   await shot('picker')
   await composer.press('Enter')
-  await expect(composer).toHaveValue('/side ')
+  await expect(composer).toHaveValue('/quest ')
   await composer.fill('/side')
   await composer.press('Enter')
-  await expect(page.getByText('No open side sessions.', { exact: false })).toBeVisible()
+  await expect(page.getByText('No open side quests.', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(composer).toBeFocused()
 
@@ -171,7 +171,7 @@ try {
 
   await lines.nth(1).focus()
   await page.keyboard.press('Enter')
-  const panel = page.getByRole('complementary', { name: 'Side session' })
+  const panel = page.getByRole('complementary', { name: 'Side quest' })
   await expect(panel.getByRole('heading', { name: stuck.goal })).toBeVisible()
   await expect(panel.getByText('It can go on once the Pack is resumed')).toBeVisible()
   const note = panel.getByText('Access to the staging database')
@@ -186,7 +186,7 @@ try {
   await page.keyboard.press('Enter')
   await expect(note).toBeVisible()
   await shot('stuck-note-dark')
-  const box = panel.getByRole('textbox', { name: 'Message this side session' })
+  const box = panel.getByRole('textbox', { name: 'Message this side quest' })
   await box.fill('Use the read replica')
   await box.press('Enter')
   await expect(panel.getByRole('log').getByText('Use the read replica')).toBeVisible({ timeout: 20_000 })
@@ -225,7 +225,7 @@ try {
   await page.setViewportSize({ width: 1200, height: 800 })
 
   await strip.getByRole('button', { name: '2 more' }).click()
-  const all = page.getByRole('complementary', { name: 'Side sessions' })
+  const all = page.getByRole('complementary', { name: 'Side quests' })
   await expect(all.locator('.side-line')).toHaveCount(5)
   await shot('list')
   await all.locator('.side-line').filter({ hasText: parser.goal }).click()
@@ -250,7 +250,8 @@ try {
     )
     .toBe(true)
   const returnedRecord = panel.getByRole('log')
-  await expect(returnedRecord.getByText('Fixture progress 17', { exact: false })).toBeVisible()
+  // Brought back early, its last words are also its report.
+  await expect(returnedRecord.getByText('Fixture progress 17', { exact: false }).last()).toBeVisible()
   for (const scroller of [transcript, returnedRecord]) {
     await expect
       .poll(() =>
@@ -445,7 +446,7 @@ try {
   await expect(chatBox.getByText('main.txt')).toBeVisible()
   await expect(sideBox.getByText('main.txt')).toHaveCount(0)
   await panel
-    .getByLabel('Choose side session files')
+    .getByLabel('Choose side quest files')
     .setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: png }])
   await expect(sideBox.getByText('shot.png')).toBeVisible()
   await expect(chatBox.getByText('shot.png')).toHaveCount(0)
@@ -513,7 +514,7 @@ try {
     )
   await composer.fill('/side One too many')
   await composer.press('Enter')
-  await expect(page.getByRole('alert').getByText(/already has 20 open side sessions/)).toBeVisible()
+  await expect(page.getByRole('alert').getByText(/already has 20 open side quests/)).toBeVisible()
   await expect(composer).toHaveValue('/side One too many')
   await shot('refused')
 
@@ -526,7 +527,7 @@ try {
   await expect(tray.getByText('notes.txt')).toBeVisible()
   await composer.fill('/side Fix what the notes describe')
   await composer.press('Enter')
-  await expect(page.getByRole('alert').getByText(/already has 20 open side sessions/)).toBeVisible()
+  await expect(page.getByRole('alert').getByText(/already has 20 open side quests/)).toBeVisible()
   await expect(composer).toHaveValue('/side Fix what the notes describe')
   await expect(tray.getByText('notes.txt')).toBeVisible()
   await expect(tray.getByText('shot.png')).toBeVisible()
@@ -555,7 +556,7 @@ try {
   })
   p.run('update pack set paused=0')
   await page
-    .locator('p', { hasText: 'Started a side session: ' + idea.goal })
+    .locator('p', { hasText: 'Started an idea: ' + idea.goal })
     .getByRole('button', { name: 'Open record' })
     .click()
   await expect(panel.getByRole('heading', { name: idea.goal })).toBeVisible()

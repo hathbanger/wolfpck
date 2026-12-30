@@ -1,4 +1,4 @@
-import { commandLineLosses, setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
+import { setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
 import { ownerToSide } from '../side-work.ts'
 import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone, sideOnlyMessage } from '../side-owner.ts'
 import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
@@ -203,7 +203,7 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
         return ownerEndsSide(p, uid(a.id), z.enum(['bring_back', 'stop']).parse(a.how))
       case 'sideSessions':
         setSideSessions(p, z.boolean().parse(a.on))
-        return { on: sideSessionsOn(p), ...commandLineLosses(p) }
+        return { on: sideSessionsOn(p) }
       case 'agentColor':
         p.one('select id from active_agents where id=?', uid(a.id))
         return p.run(

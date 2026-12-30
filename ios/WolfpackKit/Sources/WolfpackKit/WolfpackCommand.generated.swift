@@ -164,6 +164,14 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case modelOptions
     case modelPlacementSet
     case notes
+    case oracleChange
+    case oracleChat
+    case oracleHistory
+    case oracleIdea
+    case oracleMap
+    case oracleMessage
+    case oracleSetting
+    case oracleStop
     case ownerInputState
     case ownerPageAsk
     case ownerPageRead
@@ -356,7 +364,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
 
     public var readsOnly: Bool {
         switch self {
-        case .agentArchiveImpact, .agentDesign, .agentInstructionOptions, .agentInterviewState, .agentSkills, .agentWorkExamples, .attachmentSendStatus, .chatCommands, .chiefForwardOptions, .chiefIntakeOptions, .chiefIntakeSource, .chiefIntakeStatus, .choiceArtifact, .citationDetails, .commandCenter, .conversationState, .councilWatchList, .dailyHowlArchive, .deck, .discovery, .embeddingModels, .extensionCatalog, .extensionLinkAllowed, .extensionList, .externalConversations, .externalForwardOptions, .fullAccess, .githubLinkStates, .history, .hostPermissions, .interviewList, .issueBuilders, .issueRemote, .knowledgeDetail, .knowledgeGuideSource, .knowledgeList, .knowledgeSearch, .librarianDesk, .librarianHistory, .librarianQuestions, .libraryDocument, .libraryGarden, .libraryGardenStatus, .libraryImage, .libraryRuns, .linkPreview, .memberInstructions, .messageSearch, .modelOptions, .notes, .ownerInputState, .ownerPageRead, .packDashboard, .packDens, .packNotificationCounts, .packProjectOverview, .packPullRequestWatches, .packSetupView, .packs, .peopleDirectory, .prFinishSettings, .previewAgentInstruction, .projectDocs, .projectLibrary, .pullRequestBoard, .readAttachment, .readMemory, .replyFeedback, .repositoryIssueDetail, .repositoryIssueOptions, .repositoryIssues, .reviewPreview, .reviewReadySettings, .routineState, .runbookCatalog, .runbookPlan, .serverUpdate, .sideList, .sideRead, .skillBrowse, .skillInspect, .skillInstalled, .snapshot, .sync, .taskFeedActivity, .taskHistory, .taskTrace, .toolkitActivity, .toolkitCodingResult, .toolkitCodingSettings, .toolkitConnections, .toolkitEvidence, .toolkitGraph, .toolkitIntegrations, .toolkitProfiles, .toolkitState, .version, .wateringHoleView, .workshopAuditState, .workshopCrewFeed, .workshopDependencyItems, .workshopDependencyState, .workshopHome, .workshopInfo, .workshopInspect, .workshopState: true
+        case .agentArchiveImpact, .agentDesign, .agentInstructionOptions, .agentInterviewState, .agentSkills, .agentWorkExamples, .attachmentSendStatus, .chatCommands, .chiefForwardOptions, .chiefIntakeOptions, .chiefIntakeSource, .chiefIntakeStatus, .choiceArtifact, .citationDetails, .commandCenter, .conversationState, .councilWatchList, .dailyHowlArchive, .deck, .discovery, .embeddingModels, .extensionCatalog, .extensionLinkAllowed, .extensionList, .externalConversations, .externalForwardOptions, .fullAccess, .githubLinkStates, .history, .hostPermissions, .interviewList, .issueBuilders, .issueRemote, .knowledgeDetail, .knowledgeGuideSource, .knowledgeList, .knowledgeSearch, .librarianDesk, .librarianHistory, .librarianQuestions, .libraryDocument, .libraryGarden, .libraryGardenStatus, .libraryImage, .libraryRuns, .linkPreview, .memberInstructions, .messageSearch, .modelOptions, .notes, .oracleChat, .oracleHistory, .oracleIdea, .oracleMap, .ownerInputState, .ownerPageRead, .packDashboard, .packDens, .packNotificationCounts, .packProjectOverview, .packPullRequestWatches, .packSetupView, .packs, .peopleDirectory, .prFinishSettings, .previewAgentInstruction, .projectDocs, .projectLibrary, .pullRequestBoard, .readAttachment, .readMemory, .replyFeedback, .repositoryIssueDetail, .repositoryIssueOptions, .repositoryIssues, .reviewPreview, .reviewReadySettings, .routineState, .runbookCatalog, .runbookPlan, .serverUpdate, .sideList, .sideRead, .skillBrowse, .skillInspect, .skillInstalled, .snapshot, .sync, .taskFeedActivity, .taskHistory, .taskTrace, .toolkitActivity, .toolkitCodingResult, .toolkitCodingSettings, .toolkitConnections, .toolkitEvidence, .toolkitGraph, .toolkitIntegrations, .toolkitProfiles, .toolkitState, .version, .wateringHoleView, .workshopAuditState, .workshopCrewFeed, .workshopDependencyItems, .workshopDependencyState, .workshopHome, .workshopInfo, .workshopInspect, .workshopState: true
         default: false
         }
     }

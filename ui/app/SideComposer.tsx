@@ -8,7 +8,7 @@ export function SideComposer({ side, agent }: { side: SideComposerState; agent: 
   const { filesLoading, pendingFile, fileChanging, filePicker } = attachments
   return (
     <>
-      <FilePicker attachments={attachments} label="Choose side session files" />
+      <FilePicker attachments={attachments} label="Choose side quest files" />
       <ComposerBox
         shell={shell}
         view={view}
@@ -20,7 +20,7 @@ export function SideComposer({ side, agent }: { side: SideComposerState; agent: 
         sender={sender}
         sendingKey={compose.sendingMessages[compose.draftScope]}
         messageActions={messageActions}
-        label="Message this side session"
+        label="Message this side quest"
         placeholder={'Message ' + agent + ' here…'}
         attach={
           <button

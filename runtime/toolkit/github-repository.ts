@@ -12,7 +12,8 @@ import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
 import { executable, executableDirs } from './integrations.ts'
 import { approvedRoot, approvedScratch, allowedSources, inScratch } from './sources.ts'
-import { KitError, deny, scrub, type Principal, type Row } from './contracts.ts'
+import { failure, KitError, deny, scrub, type Principal, type Row } from './contracts.ts'
+import { wholeName } from '../credential-redaction.ts'
 
 export const branchPattern =
   /^(?![-./])(?!.*(?:\.\.|\/\/|@\{|\.lock(?:\/|$)))[a-zA-Z0-9_./-]{1,160}(?<![./])$/
@@ -727,6 +728,21 @@ export async function inspectRepository(
       revision +
       '/' +
       (a.path ?? '').split('/').map(encodeURIComponent).join('/')
+  } else if (action === 'branches') {
+    if (a.base) {
+      if (!branchPattern.test(a.base)) throw new KitError('failed', 'Choose a valid Git branch.')
+      const branch = await api('branches/' + encodeURIComponent(a.base))
+      revision = String(branch.commit?.sha)
+      if (branch.name !== a.base || !oid.test(revision)) throw new KitError('failed', 'GitHub did not return that branch.')
+      items = [{ branch: a.base, commit: revision, committedAt: branch.commit.commit?.committer?.date }]
+      url = root + '/tree/' + revision
+    } else {
+      const branches = await api('branches?per_page=100&page=' + page)
+      if (!Array.isArray(branches)) throw new KitError('failed', 'GitHub did not return branches.')
+      items = branches.map((branch: Row) => ({ branch: wholeName(branch.name) ?? null, commit: branch.commit?.sha }))
+      next = branches.length === 100 ? page + 1 : null
+      url = root
+    }
   } else if (action === 'release') {
     const release = await inspectRelease(api, repo, a.tag)
     url = release.url
@@ -807,7 +823,16 @@ export async function inspectRepository(
     if (job.id !== a.job || !(report || Number.isSafeInteger(job.run_id)) || !oid.test(job.head_sha ?? ''))
       throw new KitError('failed', 'GitHub did not return that job.')
     if (job.status !== 'completed')
-      throw new KitError('failed', 'This job is still ' + job.status + '. GitHub serves its log when it ends.')
+{
+      const steps: Row[] = Array.isArray(job.steps) ? job.steps : []
+      const at = steps.findIndex((step) => step.status === 'in_progress')
+      throw failure(
+        'job-running',
+        'This job is still ' + String(job.status).replaceAll('_', ' ') +
+          (at < 0 ? '' : `, at step ${at + 1} of ${steps.length}: ${scrub(String(steps[at].name)).slice(0, 120)}`) +
+          '. GitHub serves its log when it ends.',
+      )
+    }
     let log: string
     if (report)
       log = [report.output?.title, report.output?.summary, report.output?.text].filter(Boolean).join('\n')
@@ -927,7 +952,7 @@ export async function inspectRepository(
             event: r.event,
             status: r.status,
             conclusion: r.conclusion,
-            branch: scrub(String(r.head_branch)).slice(0, 160),
+            branch: wholeName(r.head_branch) ?? null,
             commit: r.head_sha,
             startedAt: r.created_at,
             url: root + '/actions/runs/' + r.id,

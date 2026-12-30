@@ -181,7 +181,7 @@ export function serverUpdates(o: Options) {
       if (Date.now() - started >= grace) step('Pausing work until after the update')
       const s = (await o.command('deploymentDrain', { mode: 'status' })) as { ready?: boolean }
       if (s.ready) {
-        const busy = idleCheck(join(o.root, 'packs'))
+        const busy = ['packs', 'oracles'].flatMap((folder) => idleCheck(join(o.root, folder)))
         if (!busy.length) return
       }
       await delay(o.poll ?? 3_000)

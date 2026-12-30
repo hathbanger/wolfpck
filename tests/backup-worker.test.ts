@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -60,4 +60,17 @@ test('an invalid keep value fails the attempt without touching snapshots', async
   assert.equal(await backup.run(true), false)
   assert.equal(backup.status().lastAttempt?.error, 'Invalid backup configuration')
   assert.deepEqual(readdirSync(destination), [])
+})
+
+test('a backup includes each Pack’s Oracle', async (t) => {
+  const { root, destination, configure } = fixture(t)
+  const id = '22222222-3333-4444-8555-666666666666'
+  mkdirSync(join(root, 'oracles', id), { recursive: true, mode: 0o700 })
+  copyFileSync(join(root, 'packs', '11111111-2222-4333-8444-555555555555', 'state.sqlite'), join(root, 'oracles', id, 'state.sqlite'))
+  configure({ destination })
+  const backup = backups(root)
+  assert.equal(await backup.run(true), true)
+  const saved = new DatabaseSync(join(destination, backup.status().lastSuccess!.snapshot, 'data', 'oracles', id, 'state.sqlite'))
+  t.after(() => saved.close())
+  assert.equal(saved.prepare('select count(*) n from t').get()!.n, 20000)
 })

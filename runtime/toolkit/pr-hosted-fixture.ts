@@ -87,6 +87,7 @@ export class FixtureBindDenied extends KitError {
   readonly cases: string[]
   constructor(path: string, cases: string[]) {
     super('failed','Isolated test failed: '+path+'. A loopback fixture bind was denied; no local pass.')
+    this.code = 'test-port-blocked'
     this.path = path
     this.cases = cases
   }

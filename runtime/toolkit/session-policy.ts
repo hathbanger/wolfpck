@@ -1,6 +1,7 @@
 import { readOnlyText } from '../lead-brief.ts'
 import { connectedAllowed } from '../extensions/connected.ts'
 import { repoIndexTools } from './tools/repo-index.ts'
+import { oracleAllows, type OracleRole } from '../oracle/policy.ts'
 import { requestedReadOnlyScope, type ReadOnlyScope } from '../read-only.ts'
 import { type TelegramGuestLevel } from '../telegram-guest-access.ts'
 import { extensionTool } from '../extensions/registry.ts'
@@ -24,6 +25,8 @@ export type Principal = {
   side?: 'main' | 'side'
   /** Its own job in a side session that only answers and rests. */
   idea?: boolean
+  /** Set for every job in an Oracle's store. It decides alone what that job may use. */
+  oracle?: OracleRole
   buildLead?: string
   buildConversation?: boolean
   issueBuild?: { task: string; url: string; repository: string; base?: string | null }
@@ -286,6 +289,8 @@ const slackWrites = new Set<ToolId>([
 ])
 
 export function sessionAllows(c: Principal, t: ToolId): boolean {
+  if (c.oracle) return oracleAllows(c.oracle, t)
+  if (t === 'oracle.map' || t === 'oracle.change' || t === 'oracle.ask') return false
   if (c.idea && (t === 'work.side' || t === 'team.ask_owner')) return false
   if (t === 'work.side')
     return (

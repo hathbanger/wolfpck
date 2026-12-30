@@ -3,6 +3,7 @@ import { type Row, api, Card } from '../cards'
 import { ownerInput, setOwnerInput } from '../owner-inputs'
 import { PackDashboard } from '../PackDashboard'
 import { WorkshopHome } from '../WorkshopHome'
+import { MindRoom } from '../mind-room/MindRoom'
 import { RepositoryIssues } from '../RepositoryIssues'
 import { Routines } from '../Routines'
 import { TaskInbox } from '../TaskInbox'
@@ -66,8 +67,23 @@ export function WorkspacePages({
   archives: TaskArchiveState
   presentation: PackPresentationState
 }) {
-  const { pack, packs, data, page, thread, T, member, agents, connection, destination, E, agent, modal, localSetup } =
-    shell
+  const {
+    pack,
+    packs,
+    data,
+    page,
+    thread,
+    T,
+    member,
+    agents,
+    connection,
+    destination,
+    E,
+    agent,
+    modal,
+    localSetup,
+    canAdminister,
+  } = shell
   const { issueSource } = issues
   const { packDrafts, setPickerPack } = overlays
   const { S } = compose
@@ -92,7 +108,9 @@ export function WorkspacePages({
             ? 'panel library-panel'
             : workspacePage === 'Issues'
               ? 'panel issues-panel'
-              : 'panel'
+              : workspacePage === 'Mind Room'
+                ? 'panel mind-panel-page'
+                : 'panel'
         }
         style={page === 'Chats' || page === 'Pack notifications' ? { display: 'none' } : undefined}
       >
@@ -115,6 +133,8 @@ export function WorkspacePages({
             chat={nav}
             addAgent={() => M('Add agent')}
           />
+        ) : workspacePage === 'Mind Room' ? (
+          canAdminister && <MindRoom key={pack} pack={pack} packName={data.pack.name} color={data.pack.colorTheme} />
         ) : workspacePage === 'Dashboard' && data.workshop ? (
           <WorkshopHome
             member={member}
@@ -246,7 +266,7 @@ export function WorkspacePages({
             pack={pack}
             packs={packs}
             faces={data?.agents ?? []}
-            canManage={!connection.role || connection.role === 'admin'}
+            canManage={canAdminister}
             openChats={(id) => (id ? nav(id) : goWorkspace('Chats'))}
           />
         ) : workspacePage === 'Runbooks' ? (

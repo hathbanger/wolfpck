@@ -79,7 +79,13 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     return {
       ...own,
       briefs: [...origin.briefs, ...own.briefs],
-      answers: [...origin.answers, ...ownerSinceFork(p, side, 'instructions'), ...own.answers],
+      // The session has the rights of the job that started it, as its main chat has. What the owner writes later reaches
+      // it word for word in its prompt. A teammate working for it does not see those chats, so it is held to them here.
+      answers: [
+        ...origin.answers,
+        ...(chain.links.length ? ownerSinceFork(p, side, 'instructions') : []),
+        ...own.answers,
+      ],
       updates: origin.updates,
     }
   }
@@ -111,7 +117,7 @@ const restraint =
 const stateCondition =
   /\b(?:if|when|because|since)\s+(?:(?!(?:not|never|no|without|don['’]?t|avoid)\b)[\w’'-]+\s+){1,6}?(?:is|are|was|were)\s+not\s+(?:yet\s+)?(?:installed|deployed|fixed|repaired)\b/giu
 
-export const restrainsText = (text: string) => restraint.test(text.replace(stateCondition, ''))
+const restrainsText = (text: string) => restraint.test(text.replace(stateCondition, ''))
 
 // Only the owner's words are read this way. A teammate sets a limit with lookOnly, and the worker reads their wording.
 export function restrainsChanges(execution: OwnerExecution) {

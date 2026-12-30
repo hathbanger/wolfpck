@@ -44,6 +44,28 @@ export function checkProjectScope(p: Pack,c: Principal,input: Row,resources: Set
   return {root,dir,check,paths}
 }
 
+const auditedCheckouts = (p: Pack, root: string): string[] => {
+  const audit = p.rows('select report from team_audit where homebase=?', root)[0]?.report
+  return audit ? JSON.parse(audit).repos.map((r: { path: string }) => r.path).filter((d: string) => d !== '.') : []
+}
+/** The GitHub repositories of the checkouts this agent could already name with `directory`. */
+async function projectRepositories(p: Pack, root: string, check: (path: string) => void, signal: AbortSignal) {
+  const found = new Set<string>()
+  for (const path of ['.', ...auditedCheckouts(p, root)]) {
+    const dir = path === '.' ? root : join(root, path)
+    try {
+      check(dir)
+      if ((await approvedRoot(p, dir)) !== dir) continue
+      const slug = (await checkoutRemotes(dir, signal))[0]?.github
+      if (slug) found.add(slug)
+    } catch {
+      signal.throwIfAborted()
+    }
+    if (found.size > 20) break
+  }
+  return [...found]
+}
+
 export async function projectLookup(
   p: Pack,
   c: Principal,
@@ -71,6 +93,12 @@ export async function projectLookup(
   if (c.telegramOwnerRepository && slug?.toLowerCase() !== c.telegramOwnerRepository)
     throw new KitError('denied','Choose the Telegram owner’s configured repository.')
   if (tool === 'github.issues') {
+    const filtered = !!(input.state || input.base || input.head || input.search || input.allProjects)
+    if (input.number && filtered)
+      throw new KitError('failed', 'state, base, head, search and allProjects apply to lists. Leave out number, or the filters.')
+    // Work limited to one repository stays there.
+    if (input.allProjects && (c.care || c.telegramOwnerRepository || c.slackOperator || c.authenticatedIssue || c.issueBuild || c.batchReview || c.batchRepair || c.telegramGuestLevel))
+      throw new KitError('denied', 'This assignment reads one repository. Leave out allProjects.', 'context')
     if (input.number && input.author)
       throw new KitError('failed', 'Use the author filter on a list, or supply a number to inspect its author.')
     if (!slug)
@@ -80,6 +108,7 @@ export async function projectLookup(
       )
     if (input.expectedRepository && input.expectedRepository.toLowerCase() !== slug.toLowerCase())
       throw new KitError('stale', 'This item belongs to a different GitHub repository than the Pack homebase.')
+    const repositories = input.allProjects ? (await projectRepositories(p, root, check, signal)).filter((one) => one !== slug) : undefined
     let result
     try {
       result = await issues(
@@ -94,6 +123,7 @@ export async function projectLookup(
         input.author,
         undefined,
         input.closingPulls === true,
+        filtered ? { state: input.state, base: input.base, head: input.head, search: input.search, repositories } : undefined,
       )
     } catch(e) {
       signal.throwIfAborted()
@@ -142,15 +172,7 @@ export async function projectLookup(
   )
   for (const path of paths) check(path)
   signal.throwIfAborted()
-  const audit = p.rows(
-    'select report from team_audit where homebase=?',
-    root,
-  )[0]?.report
-  const checkouts: string[] = audit
-    ? JSON.parse(audit)
-        .repos.map((r: { path: string }) => r.path)
-        .filter((d: string) => d !== '.')
-    : []
+  const checkouts = auditedCheckouts(p, root)
   return {
     directory: relative(root, dir) || '.',
     remotes: remotes.map((r) => ({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { liveGithubIssues } from '../runtime/ceremony-services.ts'
+import { liveGithubIssues, type GithubListFilter } from '../runtime/ceremony-services.ts'
 import { catalog, toolOutput } from '../runtime/toolkit/contracts.ts'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url.ts'
 import { githubAuthor, githubAuthorFilter } from '../runtime/toolkit/github-author.ts'
@@ -102,4 +102,85 @@ test('a numbered issue evidence read returns bounded, scrubbed discussion for th
   assert.equal(comments[0].excerpt.length,1200)
   assert.match(comments[0].excerpt,/Use per-Pack project settings\. \[redacted\]/)
   assert.doesNotMatch(comments[0].excerpt,/ghp_/)
+})
+
+const row = {
+  ...pr, id:'row-id', author:{login:'octocat',__typename:'User'}, state:'MERGED', createdAt:'2026-11-30T00:00:00Z', mergedAt:'2026-12-01T00:00:00Z',
+  isDraft:false, baseRefName:'main', headRefName:'feat/one', headRefOid:'a'.repeat(40), reviewDecision:'APPROVED',
+}
+const value = (args:string[],name:string) => args.find(arg=>arg.startsWith(name+'='))?.slice(name.length+1)
+const agentReads = (result:object) => toolOutput('github.issues').parse({
+  ...result,repository:repo,configuredRepository:repo,tracker:'https://github.com/'+repo+'/issues',checkedAt:42,
+}) as Awaited<ReturnType<typeof liveGithubIssues>>
+
+test('state, base and head list pull requests in full, without GitHub search, and say what a row leaves out', async () => {
+  let sent:string[] = []
+  const list = (filter:GithubListFilter,node:object=row) => liveGithubIssues(repo,undefined,undefined,signal,undefined,'pull_request',false,false,undefined,async(_bin,args)=>{
+    sent = args
+    return {data:{repository:{...repository,issues:{totalCount:1,pageInfo:{hasNextPage:false},nodes:[node]}}}}
+  },false,filter)
+  const merged = agentReads(await list({state:'merged',base:'main',head:'feat/one'}))
+  assert.equal(value(sent,'b'),'main')
+  assert.equal(value(sent,'h'),'feat/one')
+  assert.match(value(sent,'query')!,/states:\[MERGED\].*baseRefName:\$b.*headRefName:\$h/)
+  assert.equal(value(sent,'q'),undefined)
+  const [found] = merged.issues
+  assert.deepEqual([found.state,found.headBranch,found.head,found.merged,found.review],['MERGED','feat/one','a'.repeat(40),'2026-12-01T00:00:00Z','APPROVED'])
+  assert.doesNotMatch(value(sent,'query')!,/\bbody\b/)
+  assert.equal(found.references,undefined)
+  assert.match(String(merged.leftOut),/files.*checks.*who merged it.*evidence=true/)
+  assert.equal(found.checks,undefined)
+  const open = agentReads(await list({state:'open'},{...row,state:'OPEN',mergedAt:null,mergeable:'CONFLICTING',commits:{nodes:[{commit:{statusCheckRollup:{state:'FAILURE'}}}]}}))
+  assert.deepEqual([open.issues[0].mergeable,open.issues[0].checks],['CONFLICTING','FAILURE'])
+  await list({state:'all'})
+  assert.match(value(sent,'query')!,/states:\[OPEN,CLOSED,MERGED\]/)
+})
+
+test('a branch name is shown whole or not at all', async () => {
+  const read = async (headRefName:string) => agentReads(await liveGithubIssues(repo,undefined,undefined,signal,undefined,'pull_request',false,false,undefined,
+    async()=>({data:{repository:{...repository,issues:{totalCount:1,pageInfo:{hasNextPage:false},nodes:[{...row,headRefName}]}}}}),false,{state:'all'}))
+  for (const name of ['dependabot/npm_and_yarn/packages/app/npm_and_yarn-d4928a4996','feat/'+'x'.repeat(190)]) {
+    const result = await read(name)
+    assert.equal(result.issues[0].headBranch,name)
+    assert.doesNotMatch(String(result.leftOut),/headBranch/)
+  }
+  const secret = await read('try/npm_'+'a1'.repeat(18))
+  assert.equal(secret.issues[0].headBranch,null)
+  assert.match(String(secret.leftOut),/headBranch of null/)
+  assert.doesNotMatch(JSON.stringify(secret),/npm_a1/)
+})
+
+test('search stays inside the chosen repositories and names one it could not read', async () => {
+  let q:string|undefined
+  const search = (filter:GithubListFilter,nodes:unknown[]=[row]) => liveGithubIssues(repo,undefined,undefined,signal,undefined,'pull_request',false,false,undefined,async(_bin,args)=>{
+    if (value(args,'q') === undefined) {
+      if (value(args,'r') === 'hidden') throw Error('Could not resolve to a Repository')
+      return {data:{repository:{id:'other-id',nameWithOwner:'example/other'}}}
+    }
+    q = value(args,'q')
+    return {data:{repository,matches:{totalCount:nodes.length,pageInfo:{hasNextPage:false},nodes}}}
+  },false,filter)
+  const other = {...row,id:'elsewhere',number:3,repository:{id:'other-id',nameWithOwner:'example/other'}}
+  const both = agentReads(await search({state:'merged',search:'retry in:title',repositories:['example/other','example/hidden']},[{...row,repository},other]))
+  assert.equal(q,'(repo:example/project OR repo:example/other) is:pr is:merged (retry in:title) sort:updated-desc')
+  assert.deepEqual(both.searched,['example/project','example/other'])
+  assert.deepEqual(both.unread,['example/hidden'])
+  assert.deepEqual(both.issues.map((one:{url:string})=>one.url),['https://github.com/example/project/pull/17','https://github.com/example/other/pull/3'])
+  assert.equal((await search({state:'closed',search:'(retry OR "try (again")'})).issues[0].state,'MERGED')
+  assert.equal(q,'repo:example/project is:pr is:closed ((retry OR "try (again")) sort:updated-desc')
+  for (const words of ['a) OR (b','(a','a)','"a','"a) OR (b']) await assert.rejects(search({search:words}),/Close every bracket and quote/)
+  await assert.rejects(search({state:'all',search:'retry'},[other]),/metadata disagree/)
+  await assert.rejects(search({state:'open',search:'retry'}),/metadata disagree/)
+  for (const words of ['repo:someone/private','x org:acme','-user:me','(owner:me)','ORG : acme']) await assert.rejects(search({search:words}),/qualifiers out of search/)
+  for (const input of [{base:'main repo:a/b'},{head:'x"y'},{search:' '}]) assert.equal(catalog['github.issues'].input.safeParse(input).success,false)
+})
+
+test('@me asks for the signed-in account, not for a person called me', async () => {
+  let q:string|undefined
+  const result = await liveGithubIssues(repo,undefined,undefined,signal,undefined,'pull_request',false,false,'@me',async(_bin,args)=>{
+    q = value(args,'q')
+    return {data:{repository,matches:{totalCount:1,pageInfo:{hasNextPage:false},nodes:[{...row,repository}]}}}
+  },false,{state:'merged'})
+  assert.equal(q,'repo:example/project is:pr is:merged author:@me sort:updated-desc')
+  assert.equal(result.issues[0].author?.login,'octocat')
 })

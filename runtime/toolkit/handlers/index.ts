@@ -9,6 +9,7 @@ import { councilHandlers } from './council.ts'
 import { githubHandlers } from './github.ts'
 import { knowledgeHandlers } from './knowledge.ts'
 import { messagingHandlers } from './messaging.ts'
+import { oracleHandlers } from './oracle.ts'
 import { packHandlers } from './pack.ts'
 import { peopleHandlers } from './people.ts'
 import { connectedTool } from '../../extensions/connected.ts'
@@ -35,6 +36,7 @@ export function toolHandler(id: ToolId): ToolHandler {
     ...githubHandlers,
     ...knowledgeHandlers,
     ...messagingHandlers,
+    ...oracleHandlers,
     ...packHandlers,
     ...peopleHandlers,
     ...providersHandlers,

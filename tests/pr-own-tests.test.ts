@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { nodeTestCommand, registeredSuite, startsContainer } from '../runtime/toolkit/pr-test-command.ts'
-import { needsDatabase, leftToCi, testFailure } from '../runtime/toolkit/pr-test-output.ts'
+import { needsDatabase, leftToCi, suiteFailure, testFailure } from '../runtime/toolkit/pr-test-output.ts'
 import { runSelectedTests } from '../runtime/toolkit/pull-request.ts'
 import { testPolicy } from '../runtime/sandbox/seatbelt.ts'
 
@@ -109,6 +109,8 @@ test('a failure says what the test reported', mac, async (t) => {
     'syntax.test.ts': 'class A { constructor(readonly b: string) {} }\nnew A("x")',
   })
   await assert.rejects(run(root, 'throws.test.mjs'), /totals: the total was 3/)
+  await assert.rejects(run(root, 'throws.test.mjs'), { code: 'test-failed' })
+  await assert.rejects(run(root, 'gone.test.mjs'), { code: 'test-file-absent' })
   await assert.rejects(run(root, 'setup.test.mjs'), /no fixture/)
   await assert.rejects(run(root, 'loads.test.mjs'), /TypeError: the module did not load/)
   await assert.rejects(run(root, 'syntax.test.ts'), /parameter property is not supported/)
@@ -125,12 +127,55 @@ test('a denied read or local port still says so in the words that reopen blocked
   const said = (path: string) => run(root, path).then(String, (error: Error) => error.message)
   const denied = (path: string) =>
     `Isolated test failed: ${path}. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.`
+  await assert.rejects(run(root, 'read.test.mjs'), { code: 'test-denied' })
   const read = await said('read.test.mjs')
   assert.ok(read.startsWith(denied('read.test.mjs')), read)
   assert.match(read, /It reported: reads: .*EPERM/)
+  await assert.rejects(run(root, 'port.test.mjs'), { code: 'test-port-blocked' })
   const port = await said('port.test.mjs')
   assert.ok(port.startsWith(denied('port.test.mjs')), port)
   assert.match(port, /It opens a local port.*loopback listen \(EPERM\)/)
+})
+
+test('a denied socket file is not a blocked port', mac, async (t) => {
+  const root = await checkout(t, {
+    'file.test.mjs':
+      "import test from 'node:test'\nimport { createServer } from 'node:net'\ntest('listens', async () => {\n  await new Promise((done, fail) => createServer().on('error', fail).listen('/tmp/denied.sock', done))\n})",
+  })
+  await assert.rejects(run(root, 'file.test.mjs'), { code: 'test-denied' })
+})
+
+test('a package suite names a blocked port only when its report shows one', () => {
+  // What Jest 29 and Vitest 3 wrote for a setup step that waits for its server, and for one that is only slow.
+  const timeout = 'Error: thrown: "Exceeded timeout of 5000 ms for a hook.'
+  const jest = (message: string) => ({
+    testResults: [
+      {
+        status: 'failed',
+        message,
+        assertionResults: [{ status: 'failed', title: 'uses it', failureMessages: [timeout] }],
+      },
+    ],
+  })
+  const read = (report: Parameters<typeof suiteFailure>[0]) => suiteFailure(report, 'a.test.ts', '/checkout')!
+  const waited = read(
+    jest(`● uses it\n\n${timeout}\n\n● uses it\n\n    listen EPERM: operation not permitted 127.0.0.1\n`),
+  )
+  assert.equal(waited.code, 'test-port-blocked')
+  assert.match(
+    waited.message,
+    /^a\.test\.ts: Error: thrown: "Exceeded timeout.*It opens a local port, which is blocked here\.$/,
+  )
+  const slow = read(jest(`● uses it\n\n${timeout}\n`))
+  assert.equal(slow.code, 'test-failed')
+  assert.doesNotMatch(slow.message, /local port/)
+  const vitest = read({
+    testResults: [
+      { status: 'failed', message: 'Hook timed out in 5000ms.', assertionResults: [{ status: 'skipped' }] },
+    ],
+  })
+  assert.equal(vitest.code, 'test-failed', 'Vitest does not report the port, so nothing is guessed')
+  assert.equal(suiteFailure(null, 'a.test.ts', '/checkout'), undefined)
 })
 
 test('system programs are the only thing a Node test gains', () => {

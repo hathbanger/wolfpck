@@ -45,6 +45,17 @@ const refusals = new Map<string, number>()
 const stops = new Map<string, { stops: number; resumed: number }>()
 const resumeWaits: number[] = []
 let unproven = 0
+const pull = {
+  calls: 0,
+  errors: 0,
+  failed: 0,
+  blocked: 0,
+  pushes: 0,
+  untested: 0,
+  untestedFailed: 0,
+  untestedKnown: 0,
+  ports: 0,
+}
 
 // Stops recorded before Wolfpack kept their cause have only their text.
 const olderCauses: [string, RegExp][] = [
@@ -181,6 +192,33 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
     count(cause, next?.author === 'system' ? next.at - e.at : undefined)
   }
   unproven += ended.size
+  const has = (table: string) => rows('select 1 from sqlite_master where name=?', table).length > 0
+  if (has('pr_tool_calls'))
+    for (const { outcome, n } of rows(
+      'select outcome,count(*) n from pr_tool_calls where at>=? and at<? group by outcome',
+      from,
+      to,
+    )) {
+      pull.calls += n
+      if (outcome === 'tests_failed') pull.failed += n
+      else if (outcome === 'tests_blocked') pull.blocked += n
+      else if (outcome !== 'ok') pull.errors += n
+    }
+  if (has('toolkit_failure_reasons'))
+    pull.ports += rows(
+      `select count(*) n from toolkit_failure_reasons r join kit_activity a on a.id=r.invocation
+        where r.reason='test-port-blocked' and a.at>=? and a.at<?`,
+      from,
+      to,
+    )[0].n
+  if (has('pr_push_tests'))
+    for (const push of rows('select passed,left_to_ci,ci from pr_push_tests where at>=? and at<?', from, to)) {
+      pull.pushes++
+      if (push.passed || !push.left_to_ci) continue
+      pull.untested++
+      if (push.ci) pull.untestedKnown++
+      if (push.ci === 'failed') pull.untestedFailed++
+    }
   db.close()
 }
 
@@ -233,6 +271,15 @@ const score = {
   'Median minutes from stop to resume': round(middle(resumeWaits) / 60_000),
   'Median minutes when it had to wait': round(middle(resumeWaits.filter((wait) => wait > 5000)) / 60_000),
   'Goals ended without proof': unproven,
+  'Pull request tool calls': pull.calls,
+  'Pull request tool errors (%)': round((100 * pull.errors) / Math.max(1, pull.calls)),
+  'Pull request tries whose test failed': pull.failed,
+  'Pull request tries whose test could not run': pull.blocked,
+  'Test runs stopped by a blocked local port': pull.ports,
+  'Pull request pushes': pull.pushes,
+  'Pushes where every named test was left to CI': pull.untested,
+  'Those with a CI result': pull.untestedKnown,
+  'Those where CI failed': pull.untestedFailed,
   'Refusal sites in the code': refusalSites,
   'Wording rules in the code': wordingRules,
 }

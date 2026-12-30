@@ -7,7 +7,8 @@ import { transactionCommands } from '../runtime/commands/transaction.ts'
 import { requestFiles } from '../runtime/request-files.ts'
 import { newSideMessages } from '../runtime/side-news.ts'
 import { listSides, showSide } from '../runtime/side-owner.ts'
-import { endSide, wakeSides } from '../runtime/side-work.ts'
+import { bringBack } from '../runtime/side-returns.ts'
+import { endSide, steerSide, unansweredThere, wakeSides } from '../runtime/side-work.ts'
 import { setSideSessions } from '../runtime/side-sessions.ts'
 import { limits } from '../runtime/store.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
@@ -37,19 +38,20 @@ function app(t: TestContext) {
 
 const pull = { repo: 'org/repo', number: 42, base: 'main', head: 'a'.repeat(40), title: 'Example' }
 
-test('/side starts a session from the typed message, once per send, without a model in the main chat', async (t) => {
-  const f = app(t)
-  const key = crypto.randomUUID()
-  const goal = 'Get https://github.com/org/repo/pull/42 merged.'
-  const task = await f.type('/side ' + goal, owner, { key })
-  assert.equal(await f.type('/side ' + goal, owner, { key }), task)
-  const [side, ...more] = f.open()
-  assert.deepEqual(more, [])
-  assert.equal(side.goal, goal)
-  assert.equal(side.subject, 'https://github.com/org/repo/pull/42')
-  assert.equal(f.task(task).state, 'completed')
-  assert.equal((await f.run(() => 'Looking.')).thread, side.thread)
-})
+for (const command of ['quest', 'side'])
+  test(`/${command} starts a session from the typed message, once per send, without a model in the main chat`, async (t) => {
+    const f = app(t)
+    const key = crypto.randomUUID()
+    const goal = 'Get https://github.com/org/repo/pull/42 merged.'
+    const task = await f.type(`/${command} ${goal}`, owner, { key })
+    assert.equal(await f.type(`/${command} ${goal}`, owner, { key }), task)
+    const [side, ...more] = f.open()
+    assert.deepEqual(more, [])
+    assert.equal(side.goal, goal)
+    assert.equal(side.subject, 'https://github.com/org/repo/pull/42')
+    assert.equal(f.task(task).state, 'completed')
+    assert.equal((await f.run(() => 'Looking.')).thread, side.thread)
+  })
 
 test('a merge typed after /side counts as much as the same words in the chat, for the owner and for a member', async (t) => {
   for (const from of [owner, member]) {
@@ -88,7 +90,7 @@ test('a refused /side changes nothing and says why, so the app can give the text
   await f.type('/side Watch https://github.com/org/repo/pull/42')
   await refused('/side Fix https://github.com/org/repo/pull/42', /already works on this/)
   for (let at = f.open().length; at < limits.openSideSessions; at++) await f.type('/side Goal ' + at)
-  await refused('/side One more', /already has 20 open side sessions/)
+  await refused('/side One more', /already has 20 open side quests/)
   setSideSessions(f.p, false)
   await refused('/side One more', /are off in this Pack/)
   assert.equal(
@@ -329,7 +331,7 @@ test('files with a message wake a side session, which opens them at every step',
       assert.match(prompt, /"text":"Here is what I measured","files":\["notes.txt","graph.png"\]/)
       assert.equal(images.length, 1)
       await sleep(call)
-      return ''
+      return 'Read.'
     })
     assert.equal(wakeSides(f.p), 0, 'opened files do not wake it again')
     if (first) assert.equal(wakeSides(f.p, Date.now() + 11 * 3600_000), 1)
@@ -418,7 +420,7 @@ test('what a side session cannot take is refused with nothing saved', async (t) 
     const refused = await f.send(id, { text: 'Hello', ...more, ...receipt }).catch((error) => error)
     assert.ok(refused instanceof Error || refused.composerSend === 'rejected-before-acceptance', JSON.stringify(more))
   }
-  assert.throws(() => f.attach(id, { files: [notes], appSelection: {} }), /side session/)
+  assert.throws(() => f.attach(id, { files: [notes], appSelection: {} }), /side quest/)
   assert.deepEqual([f.bodies(id, 'text'), f.bodies(id, 'upload')], [[], []])
   f.p.tx(() => endSide(f.p, f.side(id)))
   f.p.run('update roots set cancelled=1 where id=(select root from tasks where id=?)', f.side(id).origin)
@@ -460,4 +462,434 @@ test('a teammate it assigns gets the owner’s files from both chats, and hiding
   const upload = f.p.one("select id from events where thread=? and kind='upload'", f.side(id).thread).id
   f.p.run('insert into hidden_messages(event) values(?)', upload)
   assert.deepEqual(names(), ['notes.txt'])
+})
+
+test('only /quest is listed, typing either word finds it, and neither can be a skill of the same name', (t) => {
+  const f = app(t)
+  const listed = chatCommands(f.p, f.thread).filter(({ id, also }) =>
+    [id, also].some((word) => /side|quest/.test(word ?? '')),
+  )
+  assert.deepEqual(
+    listed.map(({ id, also }) => [id, also]),
+    [['quest', 'side']],
+  )
+  setSideSessions(f.p, false)
+  assert.equal(
+    chatCommands(f.p, f.thread).some(({ id }) => id === 'quest' || id === 'side'),
+    false,
+  )
+})
+
+test('a read-only /quest limits its own job like a read-only /side', async (t) => {
+  for (const command of ['/quest', '/side']) {
+    const f = app(t)
+    await f.type(command + ' Read-only: find what fills the disk')
+    let scope: unknown
+    await f.run((_, __, c) => {
+      scope = c.readOnlyScope
+      return 'Looked.'
+    })
+    assert.equal(scope, 'task', command)
+  }
+})
+
+test('a message reaches a session that waits for an answer, and its question stays open', async (t) => {
+  for (const from of ['owner', 'main'] as const) {
+    const f = app(t)
+    await f.type('/quest Pick a region')
+    const [{ id, thread }] = f.open()
+    const task = () => f.p.one('select * from tasks where thread=?', thread)
+    await f.run(async (call) => {
+      assert.equal((await call('team.ask_owner', { question: 'Which region?' })).outcome, 'ok')
+      return 'I asked you.'
+    })
+    const open = () => f.p.rows("select id from cards where task=? and state='pending'", task().id).map((row) => row.id)
+    assert.equal(task().state, 'waiting_for_input')
+    assert.equal(open().length, 1)
+    assert.equal(wakeSides(f.p), 0, 'nothing new, so nothing runs')
+    const write = async (text: string) => {
+      if (from === 'owner') await f.command('message', { thread, key: crypto.randomUUID(), text, ...owner })
+      else f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text }))
+    }
+    await write('Meanwhile, how many are there?')
+    assert.equal(wakeSides(f.p), 1)
+    await f.run(async (_, prompt) => {
+      assert.match(prompt, /how many are there/)
+      // This one comes after its last look, while the step is ending.
+      await write('And which is the oldest?')
+      return 'There are six.'
+    })
+    assert.equal(wakeSides(f.p), 1)
+    await f.run((_, prompt) => {
+      assert.match(prompt, /which is the oldest/)
+      return 'The first one.'
+    })
+    assert.equal(wakeSides(f.p), 0)
+    assert.equal(task().state, 'waiting_for_input', 'it waits for the answer again')
+    assert.equal(open().length, 1)
+    const { id: asked, version } = f.p.one('select id,version from cards where id=?', open()[0])
+    await f.command('answerInput', { id: asked, version, answer: 'Frankfurt' })
+    await f.run((_, prompt) => {
+      assert.match(prompt, /Frankfurt/)
+      return 'Frankfurt it is.'
+    })
+  }
+})
+
+test('every message gets a full allowance, also when a little of the last one was left', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look after the build')
+  const [{ thread }] = f.open()
+  await f.run(() => 'It reads the wrong file.')
+  const { root } = f.p.one('select root from tasks where thread=?', thread)
+  const budget = () =>
+    f.p.one('select requests,ms,budget_windows*request_limit cap,budget_windows windows from roots where id=?', root)
+  f.p.run('update roots set request_limit=24,budget_windows=1,requests=22,ms=? where id=?', limits.computeMs - 1, root)
+  await f.command('message', { thread, key: crypto.randomUUID(), text: 'Now read every file', ...owner })
+  assert.equal(wakeSides(f.p), 1)
+  const { cap, windows } = budget()
+  assert.equal(windows, 2)
+  assert.ok(cap - 22 >= 24, `${cap - 22} requests`)
+  assert.ok(windows * limits.computeMs - (limits.computeMs - 1) >= limits.computeMs)
+  // Short messages do not pile up allowances.
+  for (let i = 0; i < 5; i++) {
+    await f.run(() => 'Done.')
+    await f.command('message', { thread, key: crypto.randomUUID(), text: 'And this one?', ...owner })
+    wakeSides(f.p)
+  }
+  const used = budget()
+  assert.equal(used.windows, 1 + Math.max(Math.ceil(used.ms / limits.computeMs), Math.ceil(used.requests / 24)))
+})
+
+test('the main session cannot end one over an owner message that nobody answered', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build, change nothing yet')
+  const [{ id, thread }] = f.open()
+  await f.run(() => 'It reads the wrong file.')
+  // Its main session is asked to help it, and the owner writes in its chat before that starts.
+  await f.command('message', { thread, key: crypto.randomUUID(), text: 'ok go ahead and fix it', ...owner })
+  await f.run(async (call) => {
+    for (const state of ['stop', 'bring_back']) {
+      const refused = await call('work.side', { action: 'message', id, state })
+      assert.equal(refused.outcome, 'conflict')
+      assert.match(refused.summary, /ok go ahead and fix it/)
+      assert.equal(f.side(id).stage, 'open')
+    }
+    return 'Status.'
+  })
+  wakeSides(f.p)
+  await f.run((_, prompt) => {
+    assert.match(prompt, /ok go ahead and fix it/)
+    return 'Fixed.'
+  })
+  f.p.message(f.thread, 'Thanks')
+  await f.run(async (call) => {
+    assert.equal((await call('work.side', { action: 'message', id, state: 'stop' })).outcome, 'ok')
+    return 'Ended.'
+  })
+  assert.equal(f.side(id).stage, 'stopped')
+})
+
+test('the owner can have the main session stop one whose message is unanswered', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
+  await f.run(() => 'It reads the wrong file.')
+  await f.command('message', { thread, key: crypto.randomUUID(), text: 'Fix it', ...owner })
+  f.p.message(f.thread, 'Stop that side quest')
+  await f.run(async (call) => {
+    const stop = () => call('work.side', { action: 'message', id, state: 'stop' })
+    assert.match((await stop()).summary, /“Fix it”/, 'it reads what the owner wrote there first')
+    assert.equal((await stop()).outcome, 'ok')
+    return 'Stopped.'
+  })
+  assert.equal(f.side(id).stage, 'stopped')
+})
+
+test('one that cannot answer the owner can be ended, and their words reach the main chat', async (t) => {
+  type App = ReturnType<typeof app>
+  const cannot: Record<string, (f: App, task: string) => void> = {
+    // A provider that is down, a used up allowance and an error all end the step like this.
+    blocked: (f, task) => f.p.run("update tasks set state='blocked' where id=?", task),
+    interrupted: (f, task) => f.p.run("update tasks set state='interrupted' where id=?", task),
+    paused: (f, task) => f.p.run('insert into task_pauses(task) values(?)', task),
+    silent: (f) => f.p.run("update events set at=at-? where author='owner'", 11 * 60_000),
+  }
+  for (const [name, stop] of Object.entries(cannot))
+    for (const state of ['stop', 'bring_back']) {
+      const f = app(t)
+      await f.type('/quest Look at the build, change nothing yet')
+      const [{ id, thread }] = f.open()
+      await f.run(() => 'It reads the wrong file.')
+      await f.command('message', { thread, key: crypto.randomUUID(), text: 'ok go ahead and fix it', ...owner })
+      await f.run(async (call) => {
+        stop(f, f.p.one('select id from tasks where thread=?', thread).id)
+        assert.equal((await call('work.side', { action: 'message', id, state })).outcome, 'conflict')
+        const ended = await call('work.side', { action: 'message', id, state })
+        assert.equal(ended.outcome, 'ok', `${name} ${state}: ${ended.summary}`)
+        assert.match(ended.summary, /ok go ahead and fix it.*Take that over/)
+        return 'I take it over.'
+      })
+      assert.notEqual(f.side(id).stage, 'open', name)
+      const saved = f.p.rows("select body from events where thread=? and author='system' and kind='outcome'", f.thread)
+      assert.ok(saved.some(({ body }) => body.includes('ok go ahead and fix it')))
+    }
+})
+
+test('the main session reads what the owner wrote there before its own message goes in', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build, change nothing yet')
+  const [{ id, thread }] = f.open()
+  await f.run(() => 'It reads the wrong file.')
+  const write = (text: string) => f.command('message', { thread, key: crypto.randomUUID(), text, ...owner })
+  const sent = () =>
+    f.p.rows("select 1 from events where thread=? and json_extract(body,'$.sideMessage')=1", thread).length
+  await write('ok go ahead and fix it')
+  await f.run(async (call) => {
+    const steer = (text: string) => call('work.side', { action: 'message', id, text })
+    const held = await steer('Return your report now and change nothing.')
+    assert.equal(held.outcome, 'conflict')
+    assert.match(held.summary, /Nothing was sent.*ok go ahead and fix it/)
+    assert.equal(sent(), 0)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await write('and run it after that')
+    assert.match((await steer('The file is config/shop.json.')).summary, /Nothing was sent.*run it after that/)
+    assert.equal((await steer('The file is config/shop.json.')).outcome, 'ok', 'it has seen both')
+    assert.equal(sent(), 1)
+    return 'Told it.'
+  })
+})
+
+const go = 'ok go ahead and fix it'
+/** A side quest with an owner message nobody has read, and a job of its main session. */
+async function unheard(t: TestContext) {
+  const f = app(t)
+  await f.type('/quest Look at the build, change nothing yet')
+  const [{ id, thread }] = f.open()
+  await f.run(() => 'It reads the wrong file.')
+  const write = (text = go) => f.command('message', { thread, key: crypto.randomUUID(), text, ...owner })
+  await write()
+  const reaches = async (how: string) => {
+    wakeSides(f.p)
+    let read = ''
+    for (let step = 0; step < 4 && !read.includes(go); step++)
+      await f.run((_, prompt, c) => {
+        if (c.session === thread) read = prompt
+        return 'Read.'
+      })
+    assert.match(read, /ok go ahead and fix it/, `${how}: the side quest reads it`)
+  }
+  return { f, id, thread, write, reaches }
+}
+
+test('an unanswered owner message survives everything the main session can do to a side quest', async (t) => {
+  const conditions = [{ on: 'time', minutes: 30 }]
+  const steers: Row = {
+    text: { text: 'Return your report now and change nothing.' },
+    goal: { goal: 'Only report' },
+    subject: { subject: 'https://github.com/org/repo/pull/9' },
+    conditions: { conditions, missing: 'Nothing' },
+    wake: { state: 'wake' },
+    everything: { text: 'Change nothing.', goal: 'Only report', conditions, missing: 'Nothing', state: 'wake' },
+  }
+  for (const [name, input] of Object.entries(steers)) {
+    const { f, id, reaches } = await unheard(t)
+    await f.run(async (call) => {
+      const held = await call('work.side', { action: 'message', id, ...input })
+      assert.equal(held.outcome, 'conflict', name)
+      assert.match(held.summary, /ok go ahead and fix it/, name)
+      assert.equal(f.side(id).goal, 'Look at the build, change nothing yet', name)
+      assert.equal((await call('work.side', { action: 'message', id, ...input })).outcome, 'ok', name)
+      return 'Sent.'
+    })
+    await reaches(name)
+  }
+  for (const state of ['stop', 'bring_back']) {
+    const { f, id, reaches } = await unheard(t)
+    await f.run(async (call) => {
+      for (let i = 0; i < 3; i++)
+        assert.equal((await call('work.side', { action: 'message', id, state })).outcome, 'conflict', state)
+      return 'It goes on.'
+    })
+    await reaches(state)
+  }
+  for (const action of ['read', 'list', 'start']) {
+    const { f, id, reaches } = await unheard(t)
+    await f.run(async (call) => {
+      const same = { goal: 'Look at the build, change nothing yet' }
+      assert.equal((await call('work.side', { action, ...(action === 'start' ? same : { id }) })).outcome, 'ok', action)
+      return 'Looked.'
+    })
+    assert.equal(f.side(id).stage, 'open')
+    await reaches(action)
+  }
+})
+
+test('the owner wrote in both chats: the main session still reads the unanswered one before it ends the side quest', async (t) => {
+  const { f, id } = await unheard(t)
+  f.p.message(f.thread, 'How is the weather?')
+  await f.run(async (call) => {
+    const held = await call('work.side', { action: 'message', id, state: 'stop' })
+    assert.equal(held.outcome, 'conflict')
+    assert.match(held.summary, /ok go ahead and fix it/)
+    return 'It goes on.'
+  })
+  assert.equal(f.side(id).stage, 'open')
+})
+
+test('what the main session saw about one side quest does not count for another', async (t) => {
+  const { f, id } = await unheard(t)
+  await f.type('/quest Look at the docs')
+  const other = f.open().find((side) => side.id !== id)!
+  await f.command('message', { thread: other.thread, key: crypto.randomUUID(), text: 'Shorten them', ...owner })
+  await f.run(async (call) => {
+    const tell = (to: string) => call('work.side', { action: 'message', id: to, text: 'Change nothing.' })
+    assert.match((await tell(id)).summary, /ok go ahead and fix it/)
+    assert.match((await tell(other.id)).summary, /Shorten them/)
+    return 'Read both.'
+  })
+})
+
+test('an owner message to a side quest that is about to end keeps it going', async (t) => {
+  for (const state of ['stop', 'bring_back']) {
+    const f = app(t)
+    await f.type('/quest Look at the build, change nothing yet')
+    const [{ id, thread }] = f.open()
+    await f.run(async () => {
+      if (state === 'stop') endSide(f.p, f.side(id))
+      else bringBack(f.p, f.side(id))
+      assert.equal(f.side(id).stage, state === 'stop' ? 'stopping' : 'returning')
+      await f.command('message', { thread, key: crypto.randomUUID(), text: go, ...owner })
+      return 'It reads the wrong file.'
+    })
+    assert.equal(f.side(id).stage, 'open', state)
+    assert.equal(wakeSides(f.p), 1)
+    await f.run((_, prompt) => {
+      assert.match(prompt, /ok go ahead and fix it/)
+      return 'Fixed.'
+    })
+  }
+})
+
+test('a reply that was written before the owner’s message arrived does not count as its answer', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
+  await f.run(async () => {
+    await f.command('message', { thread, key: crypto.randomUUID(), text: go, ...owner })
+    return 'It reads the wrong file.'
+  })
+  assert.match(unansweredThere(f.p, f.side(id))!.words, /ok go ahead and fix it/)
+})
+
+// A model that saves its wait and then writes nothing. Codex did this in 8 of 498 trial sessions.
+const silent = async (call: Call) => {
+  await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 60 }], missing: 'I told the owner.' })
+  return ''
+}
+const says = (text: string) => async (call: Call) => (await silent(call)) || text
+
+test('a step that writes nothing while the owner waits goes on until they have an answer', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
+  const job = () => f.p.one('select * from tasks where thread=?', thread)
+  const replies = () =>
+    f.p.rows(
+      "select json_extract(body,'$.text') text from events where thread=? and kind='text' and author not in ('owner','system')",
+      thread,
+    )
+  // The goal the owner typed is a question too.
+  await f.run(silent)
+  assert.equal(job().state, 'queued')
+  await f.run((call, prompt) => {
+    assert.match(prompt, /"ownerHasNoAnswerTo":\["Look at the build"\]/)
+    return says('It reads the wrong file.')(call)
+  })
+  assert.equal(job().state, 'waiting_for_event')
+  await f.command('message', { thread, key: crypto.randomUUID(), text: 'What does it print?', ...owner })
+  wakeSides(f.p)
+  await f.run(silent)
+  assert.equal(job().state, 'queued')
+  await f.run((call, prompt) => {
+    assert.match(prompt, /"ownerHasNoAnswerTo":\["What does it print\?"\]/)
+    return says('It prints built.')(call)
+  })
+  assert.equal(job().state, 'waiting_for_event')
+  assert.equal(unansweredThere(f.p, f.side(id)), undefined)
+  assert.deepEqual(
+    replies().map(({ text }) => text),
+    ['It reads the wrong file.', 'It prints built.'],
+  )
+})
+
+test('a silent step sleeps when the owner has their answer, and leaves no empty message', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
+  await f.run(says('It reads the wrong file.'))
+  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Wait for the owner.' }))
+  wakeSides(f.p)
+  await f.run(silent)
+  assert.equal(f.p.one('select state from tasks where thread=?', thread).state, 'waiting_for_event')
+  assert.equal(
+    f.p.rows("select 1 from events where thread=? and kind='text' and json_extract(body,'$.text')=''", thread).length,
+    0,
+  )
+  assert.equal(
+    f.p.rows("select 1 from events where thread=? and json_extract(body,'$.unanswered')=1", thread).length,
+    0,
+  )
+})
+
+test('a second silent step in a row is an error, not another reminder', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ thread }] = f.open()
+  await f.run(silent)
+  await assert.rejects(f.run(silent), /ended without a reply/)
+  assert.equal(
+    f.p.rows("select 1 from events where thread=? and json_extract(body,'$.unanswered')=1", thread).length,
+    1,
+  )
+})
+
+test('a step that did nothing at all is retried, not put to sleep', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  await f.run(says('It reads the wrong file.'))
+  const [{ id }] = f.open()
+  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Look again.' }))
+  wakeSides(f.p)
+  await assert.rejects(
+    f.run(() => ''),
+    /ended without a reply/,
+  )
+})
+
+test('a side quest that was ended while it slept answers when somebody writes to it again, and can sleep again', async (t) => {
+  for (const end of [endSide, bringBack])
+    for (const from of ['owner', 'main']) {
+      const f = app(t)
+      await f.type('/quest Watch the build')
+      const [{ id, thread }] = f.open()
+      await f.sleep()
+      f.p.tx(() => void end(f.p, f.side(id)))
+      assert.ok(f.side(id).closed)
+      if (from === 'owner') await f.command('message', { thread, key: crypto.randomUUID(), text: go, ...owner })
+      else f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: go }))
+      await f.run((_, prompt) => {
+        assert.match(prompt, /ok go ahead and fix it/)
+        return 'Fixed.'
+      })
+      const said = f.p.rows(
+        "select json_extract(body,'$.text') text from events where thread=? and kind='text'",
+        thread,
+      )
+      assert.ok(said.some(({ text }) => text === 'Fixed.'))
+      assert.equal(f.p.one('select state from tasks where thread=?', thread).state, 'waiting_for_event')
+      f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'And once more' }))
+      assert.equal(wakeSides(f.p), 1)
+      await f.run(() => 'Done.')
+    }
 })

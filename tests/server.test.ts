@@ -67,6 +67,9 @@ test('wolfpackd compresses large snapshots for gzip clients and keeps conditiona
     })
   }
 
+  // The first resident check ends shortly after startup and changes the snapshot. Compare two taken after it.
+  while (!JSON.parse((await snapshot('identity')).body.toString()).result.resident.checked)
+    await new Promise(resolve => setTimeout(resolve, 50))
   const plain = await snapshot('gzip;q=0, *;q=1')
   const compressed = await snapshot('br, gzip')
   assert.equal(plain.headers['content-encoding'], undefined)

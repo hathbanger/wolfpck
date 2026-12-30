@@ -8,7 +8,7 @@ import type { Row } from './toolkit/contracts.ts'
 export class SideRefused extends Error {}
 
 /** What the owner types to start one themselves. The goal is their own words. */
-export const typedSide = /^\s*\/side(?:\s+([\s\S]*))?$/i
+export const typedSide = /^\s*\/(?:quest|side)(?:\s+([\s\S]*))?$/i
 
 const originOf = `select s.*,o.root origin_root from side_sessions s join tasks o on o.id=s.origin where s.root=? and s.stage!='stopped'`
 
@@ -32,6 +32,26 @@ export function sideOfJob(p: Pack, task: Row) {
 export function openedBy(p: Pack, task: Row): Row {
   const side = sideOfJob(p, task)
   return side ? p.one('select * from tasks where id=?', side.origin) : task
+}
+
+/** A chat between the owner and one agent: no Slack or Telegram chat, no teammate's chat, no group, no side session. */
+export const mainChat = `select 1 from app_threads where id=? and owner=? and peer is null and id not in (select id from groups)`
+
+/**
+ * The jobs behind the stuck side sessions a main chat was woken to help. Nobody wrote to that job, so what it may do
+ * for them comes from the jobs that started them. One that was stopped or whose request was cancelled gives nothing.
+ * Neither does a main chat that is no longer between the owner and this agent alone, whatever the session may still do.
+ */
+export const helpedBy = (p: Pack, task: Row): Row[] => {
+  if (!p.rows(mainChat, task.thread, task.owner).length) return []
+  const helped = p.rows(
+    `select o.*,s.stage='stopped' or r.cancelled=1 ended from side_waits w join side_sessions s on s.id=w.side
+      join tasks o on o.id=s.origin join roots r on r.id=o.root where w.help=? and s.parent=? and s.member=?`,
+    task.id,
+    task.thread,
+    task.owner,
+  )
+  return helped.some(({ ended }) => ended) ? [] : helped
 }
 
 /** The same for everything done under one job, such as a teammate's part of it. */

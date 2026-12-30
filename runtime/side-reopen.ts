@@ -31,13 +31,19 @@ export function reopenSide(
   now = Date.now(),
   subject = side.subject ?? undefined,
 ) {
-  if (!sideSessionsOn(p)) throw new KitError('denied', 'Side sessions are off in this Pack.', 'context')
+  // The owner reads side quests, an agent the name its tool uses.
+  const name = by === 'owner' ? 'side quest' : 'side session'
+  if (!sideSessionsOn(p)) throw new KitError('denied', `Side ${name.slice(5)}s are off in this Pack.`, 'context')
   if (by !== 'owner' && side.stopped_by === 'owner')
     throw new KitError(
       'denied',
-      'The owner ended this side session, so only a message from the owner in it starts it again.',
+      side.kind === 'idea'
+        ? 'The owner stopped this idea, so only the owner’s own message starts it again.'
+        : 'The owner ended this side session, so only a message from the owner in it starts it again.',
       'context',
     )
+  // It may have been ended while it slept. Its job does not wait for that any more, and it can only wait for one thing.
+  p.run('delete from task_event_waits where task=? and event is null', sideTask(p, side).id)
   if (side.kind === 'idea') return wakeIdea(p, side, now)
   if (
     p.rows(
@@ -45,16 +51,16 @@ export function reopenSide(
       side.origin,
     ).length
   )
-    throw new KitError('stale', 'The job that started this side session was cancelled. Start a new one.')
+    throw new KitError('stale', `The job that started this ${name} was cancelled. Start a new one.`)
   const { open } = p.one(
     "select count(*) open from side_sessions where member=? and kind='work' and closed is null",
     side.member,
   )
   if (open >= limits.openSideSessions)
-    throw new KitError('limited', `There are already ${open} open side sessions. Bring one back or stop one first.`)
+    throw new KitError('limited', `There are already ${open} open ${name}s. Bring one back or stop one first.`)
   const holder = sideOfPull(p, side, sideSubject(subject))
   if (holder)
-    throw new KitError('conflict', `Another side session works on this pull request now: ${holder.goal.slice(0, 200)}`)
+    throw new KitError('conflict', `Another ${name} works on this pull request now: ${holder.goal.slice(0, 200)}`)
   const task = sideTask(p, side)
   p.run(
     "update side_sessions set stage='open',closed=null,met=null,stopped_by=null,watches=null,carry_on=0,ready=(select max(rowid) from tasks) where id=?",

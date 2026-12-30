@@ -2314,6 +2314,24 @@ test('project discovery confines environment hints and binds issue reads to the 
     assert('repository' in moved)
     assert.equal(moved.repository, 'acme/moved')
     assert.deepEqual(seen, ['acme/field-guide', 'acme/moved'])
+    // Another project counts only when this agent may read its folder.
+    for (const name of ['open', 'closed', 'later']) {
+      execFileSync('/usr/bin/git', ['init', '-q', join(root, name)])
+      execFileSync('/usr/bin/git', ['-C', join(root, name), 'remote', 'add', 'origin', 'https://github.com/acme/' + name + '.git'])
+    }
+    p.run("insert into team_audit(id,revision,homebase,state,phase,report,at,questions,answers) values(1,1,?,'ready','Ready',?,?,'[]','{}')",
+      root, JSON.stringify({ repos: [{ path: '.' }, { path: 'open' }, { path: 'closed' }] }), Date.now())
+    p.run('insert into kit_denials values(?,?)', a, await mount(p, join(root, 'closed')))
+    const filters: unknown[] = []
+    const agent = ownerPrincipal(p, a)
+    const across = (extra: object) => projectLookup(p, { ...agent, ...extra } as typeof agent, 'github.issues', { allProjects: true, state: 'all' }, new AbortController().signal, undefined, new Set(),
+      async (...sent: unknown[]) => { filters.push(sent.at(-1)); return { ...(await mock(String(sent[0]))) } })
+    await across({})
+    assert.deepEqual(filters, [{ state: 'all', base: undefined, head: undefined, search: undefined, repositories: ['acme/open'] }])
+    for (const limited of [{ slackOperator: { repository: 'acme/moved' } }, { telegramOwnerRepository: 'acme/moved' }, { care: {} }, { batchReview: {} }, { telegramGuestLevel: 'read' }])
+      await assert.rejects(across(limited), /reads one repository|Choose the/)
+    assert.equal(filters.length, 1)
+    assert.match((await call(a, 'github.issues', { number: 3, state: 'closed' })).summary, /apply to lists/)
     const unrelated = launcherFacts(root, {
       PWD: f.base,
       APP_URL: 'https://other.example',

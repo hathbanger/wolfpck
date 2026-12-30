@@ -12,7 +12,7 @@ import { endSide, ownerToSide, steerSide, wakeSides } from '../runtime/side-work
 import { publishPage } from '../runtime/pages.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { catalog, type ToolId } from '../runtime/toolkit/contracts.ts'
-import { agentPrincipal, bindDiagnostics, invoke } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, bindDiagnostics, invoke, ownerCommand } from '../runtime/toolkit/host.ts'
 import { sessionAllows } from '../runtime/toolkit/session-policy.ts'
 import { sideFixture, type Call } from './fixtures/side-session.ts'
 
@@ -267,6 +267,27 @@ test('only the owner’s own chat with the agent can start one, so no guest or t
     assert.equal(c.side, undefined)
     assert.equal(c.ownerPeople, false)
     assert.equal((await call('work.side', { action: 'start', goal: 'More' })).outcome, 'denied')
+    return ''
+  })
+})
+
+test('a teammate working for a side session stays held to what the owner wrote after the fork', async (t) => {
+  const f = chat(t)
+  const id = await f.fork()
+  await f.run(async (call, _, c) => {
+    await call('team.consult', { member: 'Proof', focus: 'implement', mode: 'assign', note: 'Fix it' })
+    f.p.tx(() => ownerToSide(f.p, f.side(id), 'limit', 'Do not change anything', { peopleOwner: true }))
+    assert.equal(sessionAllows(c, 'computer.terminal'), true)
+    assert.doesNotThrow(() => ownerCommand(f.p, c, 'No request'))
+    await sleep(call)
+    return ''
+  })
+  f.deliver()
+  await f.run(async (_, __, c) => {
+    assert.equal(c.side, undefined)
+    assert.equal(c.ownerExecution, true)
+    assert.equal(c.ownerRestraint, true)
+    assert.equal(sessionAllows(c, 'computer.terminal'), false)
     return ''
   })
 })

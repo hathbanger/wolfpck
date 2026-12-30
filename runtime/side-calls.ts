@@ -61,7 +61,7 @@ export function holdChange(p: Pack, c: Principal, tool: ToolId, input: Row, call
       outcome: 'stale' as const,
       summary:
         'Nothing was changed. There are new messages you had not read. Read them, and make this call again only if it still fits.',
-      data: { ...news, meaning },
+      data: { ...news, meaning: meaning(side) },
     }
   if (side.subject && p.rows(repairing, side.subject).length)
     return {

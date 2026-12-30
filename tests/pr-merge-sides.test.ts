@@ -141,6 +141,7 @@ test('a teammate draft made on the target becomes the pull request, for the agen
   )
   const tried = await call(lead, { ...merge, fromDraft: child, takeTarget: [...many, '.npmrc', 'extra.mjs'] })
   assert.ok(tried.checks.includes('Passed check.test.mjs'))
+  assert.deepEqual({ ...tried.tests }, { passed: 1, left: 0 })
   assert.ok(tried.checks.includes("Drops this pull request's own change in extra.mjs (+1 −1)"))
   assert.match(tried.text, /changes 2 files compared with its target:\na\.mjs \+1 −1\nnew\.mjs \+1 −0/)
   assert.match(tried.text, /\+export const n = 1/)

@@ -211,7 +211,7 @@ export function noteStuck(p: Pack, side: SideSession, missing: string, now: numb
     side.parent,
   )
   if (waiting.length) return waiting[0].id
-  const text = 'A side session is stuck. See what it is missing below and help it if you can.'
+  const text = 'A side quest is stuck. See what it is missing below and help it if you can.'
   const root = randomUUID()
   p.run('insert into roots(id,objective) values(?,?)', root, text)
   const task = p.task(root, side.member, side.parent, text)

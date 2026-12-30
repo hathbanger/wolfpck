@@ -1,3 +1,4 @@
+import { noteMessageStarts } from './message-starts.ts'
 import { heldRepairs } from './side-holds.ts'
 import { bindingSchema } from './binding.ts'
 import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
@@ -125,6 +126,10 @@ export const limits = {
   // Running at once, and open at once, for one agent.
   sideSessions: 5,
   openSideSessions: 20,
+  // Places in a Pack that side sessions leave free, so what the owner writes can start.
+  ownerPlaces: 2,
+  // Oracle jobs running at once for one Pack. They count toward the Pack's own places.
+  oracle: 2,
 }
 export { bindingSchema }
 export const digest = (data: string | Buffer) =>
@@ -1730,8 +1735,8 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
@@ -1821,8 +1826,8 @@ export class Pack {
         consult.task is null and b.consultation_issue is null and
         (poll.id is null or b.poll is not null)
         and (review.task is null or (b.review is null and b.poll is null and b.repository is null)))
-      -- Side sessions run beside the agent's own work, and leave one place for it.
-      and (side.id is null or (side.closed is null and ? and cap.ordinary<${limits.pack - 1}
+      -- Side sessions run beside the agent's own work, and leave places for it. An Oracle's jobs count as well.
+      and (side.id is null or (side.closed is null and ? and cap.ordinary<${limits.pack - limits.ownerPlaces}-?
         and not exists(select 1 from busy b where b.thread=t.thread)
         and (select count(*) from busy b where b.side=side.member)<${limits.sideSessions}))
       and not exists(select 1 from busy b where b.owner=t.owner and b.consultation_issue=consult.url collate nocase)
@@ -1865,7 +1870,7 @@ export class Pack {
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
       then 1 else 0 end,coalesce(side.ready,t.rowid),side.woken,t.rowid limit ?`
-    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack,Number(sides),admit ? -1 : 1]
+    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,admit ? -1 : 1]
     const t = admit ? timedSql(this.db,sql,args,() => {
       for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
     }) : this.rows(sql,...args)[0]
@@ -1876,6 +1881,7 @@ export class Pack {
       t.id,
     )
     const claimed = this.one('select * from tasks where id=?', t.id)
+    noteMessageStarts(this,claimed,claimed.started)
     claimOwnerGoalWakes(this,t.id,claimed.epoch)
     readAnswers(this,t.id)
     readLeadUpdates(this,t.id)
@@ -2093,7 +2099,7 @@ export class Pack {
     return {
       thread: route?.thread ?? lead.thread,
       author: alias ? route.member : task.owner,
-      name: alias ? route.name : side ? `${asker.name} (side session: ${side.goal.slice(0,120)})` : asker.name,
+      name: alias ? route.name : side ? `${asker.name} (side quest: ${side.goal.slice(0,120)})` : asker.name,
       ...(route && { routedBuildQuestion: true }),
     }
   }

@@ -21,7 +21,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { passedCases, stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
 import { nodeTestCommand, startsContainer } from './pr-test-command.ts'
-import { LeftToCi, leftToCi, needsDatabase, testFailure } from './pr-test-output.ts'
+import { LeftToCi, leftToCi, needsDatabase, portDenied, tallyTests, testFailure } from './pr-test-output.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
@@ -32,7 +32,7 @@ import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
 import { recordThreadDecision, type WatchThread } from '../apps/watch-threads.ts'
 export { editablePath } from './github-repository.ts'
-import { KitError, deny, scrub, unchangedCheckTestsRequired, type Principal, type Row } from './contracts.ts'
+import { failure as toolFailure, KitError, deny, scrub, unchangedCheckTestsRequired, type Principal, type Row } from './contracts.ts'
 import type { Pack } from '../store.ts'
 import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
 import { githubItemLink } from './evidence-url.ts'
@@ -173,7 +173,7 @@ export async function runSelectedTests(
     await safeFile(scratch, join(scratch, path), editableFileLimit).catch((error: unknown) => {
       const code = (error as NodeJS.ErrnoException)?.code
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
-      throw new KitError('failed', 'Isolated test failed: '+path+
+      throw toolFailure('test-file-absent', 'Isolated test failed: '+path+
         '. The selected test file is absent from the exact checkout. Choose an existing test path from the assigned PR.')
     })
     if (!/\.(?:[cm]?[jt]s|py)$/.test(path) && !(trustedLock && (await packageSuitePaths(scratch, [path])).length))
@@ -353,14 +353,15 @@ export async function runSelectedTests(
         // Child test output may describe a denial, but never changes the runner's policy.
         const port = !missing && !failure.killed && !run.label.endsWith('.py') &&
           /^\s*error: 'listen EPERM: operation not permitted (?:127\.0\.0\.1|::1?|0\.0\.0\.0)?(?::\d+)?'$/m.test(failure.stdout ?? '')
+        const outside = !failure.killed && !missing && /(?:EPERM|Operation not permitted|PermissionError)/.test(output)
         const cause = failure.killed ? `Reached the ${isolatedTestLimit/1000}-second test limit. Select fewer test files, or rely on this repository’s CI for this one.` :
           missing ? 'A dependency is missing in the isolated checkout.' :
-          /(?:EPERM|Operation not permitted|PermissionError)/.test(output) ? 'The test requested an operation outside its sandbox.' :
+          outside ? 'The test requested an operation outside its sandbox.' :
           /(?:ERR_ASSERTION|AssertionError)/.test(output) ? 'An assertion failed.' :
           'The test process exited with '+(failure.code ?? 'an error')+'.'
         const said = testFailure(output,scratch)
-        throw new KitError(
-          'failed',
+        throw toolFailure(
+          !missing && portDenied(output) ? 'test-port-blocked' : failure.killed || missing ? 'test-blocked' : outside ? 'test-denied' : 'test-failed',
           'Isolated test failed: '+run.label+'. '+cause+' Compare with the same test on the unmodified revision.'+
             (port ? ' It opens a local port, which is blocked here. Node reported a denied IPv4 loopback listen (EPERM); no local pass.' :
               said ? ' It reported: '+said : ''),
@@ -643,6 +644,7 @@ export async function pullRequest(
     url: target?.url ?? '',
     text: '',
     checks: [] as string[],
+    tests: undefined as ReturnType<typeof tallyTests> | undefined,
     draftSaved: false,
     unresolved: undefined as string[] | undefined,
     path: undefined as string | undefined,
@@ -662,7 +664,7 @@ export async function pullRequest(
     const [file, currentTarget] = await Promise.all([
       inspectPath(api, sha, input.path ?? '', input.offset ?? 0, signal,reviewed).catch(error=>{
         if (error instanceof MissingPath)
-          throw new KitError('failed',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.${error.near}`)
+          throw toolFailure('path-absent',`File ${input.path} is absent on ${base} at ${sha.slice(0,12)}. Verify its prerequisite or correct the path.${error.near}`)
         return handoff(error)
       }),
       currentPR ? targetRevision(currentPR.base.ref).catch(() => undefined) : undefined,
@@ -720,11 +722,9 @@ export async function pullRequest(
     (!input.edits?.length && !baseline && !format && !syncBase) ||
     (action === 'open' && (!input.title?.trim() || !input.body?.trim()))
   )
-    throw new KitError(
+    throw action === 'check' ? toolFailure('test-not-selected', unchangedCheckTestsRequired) : new KitError(
       'failed',
-      action === 'open'
-        ? 'Supply the PR title, body and exact source edits.'
-        : action === 'check' ? unchangedCheckTestsRequired : 'Supply the exact source edits to update.',
+      action === 'open' ? 'Supply the PR title, body and exact source edits.' : 'Supply the exact source edits to update.',
     )
   const key = createHash('sha256')
     .update(JSON.stringify([p.id, c.member, c.session, c.root, repo, base]))
@@ -1024,6 +1024,7 @@ export async function pullRequest(
     await saveDraft()
     const checkedTree = publication ? await git('write-tree') : undefined
     if (input.tests?.length || behavior) {
+      const ranTests: string[] = []
       const scratch = join(temp, 'tests')
       await fs.mkdir(scratch)
       await git('checkout-index', '--all', '--prefix=' + scratch + '/')
@@ -1046,6 +1047,7 @@ export async function pullRequest(
         const ran = await execute(scratch)
         if (syncBase && action==='update' && !ran.some(line => line.startsWith('Passed ')))
           throw new KitError('failed','None of these tests can run here, and a merge needs one that passed. '+ran.join(' ')+' Add a test that needs no database or changed packages.')
+        ranTests.push(...ran)
         result.checks.push(...ran)
       }
       catch (error) {
@@ -1063,8 +1065,11 @@ export async function pullRequest(
         const isolated = join(temp,'additional-test-'+i)
         await fs.mkdir(isolated)
         await git('checkout-index','--all','--prefix='+isolated+'/')
-        result.checks.push(...await execute(isolated,[path]))
+        const more = await execute(isolated,[path])
+        ranTests.push(...more)
+        result.checks.push(...more)
       }
+      result.tests = tallyTests(ranTests)
       if (hostedRequired) output?.('status','Hosted CI required; the exact candidate did not pass the registered test locally.')
     }
     result.text = hostedRequired ? 'Hosted CI required · no local pass for '+fixture!.path :

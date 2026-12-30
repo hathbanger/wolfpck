@@ -134,3 +134,33 @@ test('sandboxed GitHub status explains a missing host sign-in without returning 
   assert.match(status.summary, /Missing GitHub access.*gh auth login/)
   assert.equal(status.data, null)
 })
+
+test('branches gives the latest commit of one branch, or a page of them, with names whole or absent', async (t) => {
+  const job = jobs(t)('What is the latest commit on main?')
+  const other = 'b'.repeat(40)
+  const asked: string[] = []
+  const from = {
+    ...provider(async () => 'octocat'),
+    connect: async () => async (endpoint: string) => {
+      asked.push(endpoint)
+      if (endpoint === 'branches/feat%2Fone')
+        return { name: 'feat/one', commit: { sha: head, commit: { committer: { date: '2026-12-01T00:00:00Z' } } } }
+      if (endpoint === 'branches/gone') return { name: 'renamed', commit: { sha: head } }
+      return [
+        { name: 'npm_and_yarn-d4928a4996', commit: { sha: head } },
+        { name: 'ghp_' + 'a1'.repeat(18), commit: { sha: other } },
+      ]
+    },
+  } as unknown as RepositoryProvider
+  const one = await job.read({ action: 'branches', base: 'feat/one' }, from)
+  assert.deepEqual(one.items, [{ branch: 'feat/one', commit: head, committedAt: '2026-12-01T00:00:00Z' }])
+  const all = await job.read({ action: 'branches' }, from)
+  assert.deepEqual(all.items, [
+    { branch: 'npm_and_yarn-d4928a4996', commit: head },
+    { branch: null, commit: other },
+  ])
+  assert.equal(all.next, null)
+  await assert.rejects(job.read({ action: 'branches', base: 'gone' }, from), /did not return that branch/)
+  await assert.rejects(job.read({ action: 'branches', base: '../../user' }, from), /valid Git branch/)
+  assert(!asked.some((endpoint) => endpoint.includes('user')))
+})

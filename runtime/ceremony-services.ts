@@ -9,7 +9,8 @@ import { userInfo } from 'node:os'
 import { join, basename, dirname } from 'node:path'
 import { safeFile, safeJson } from './toolkit/sources.ts'
 import { KitError, scrub } from './toolkit/contracts.ts'
-import { githubItemLink } from './toolkit/evidence-url.ts'
+import { wholeName } from './credential-redaction.ts'
+import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
 import type { AuditRepo } from './team-evidence.ts'
 import { homeClosingIssue, homeClosingIssueFields } from './toolkit/evidence-url.ts'
 
@@ -392,6 +393,27 @@ export async function githubWatchFacts(repo: string, numbers: number[], signal: 
   const response = await cli('gh',['api','--hostname','github.com','graphql','-f','query=' + query,'-f','o=' + owner,'-f','r=' + name],'/',signal)
   return Object.values(response.data?.repository ?? {}) as Record<string,any>[]
 }
+export type GithubListFilter = {
+  state?: 'open' | 'closed' | 'merged' | 'all'
+  base?: string
+  head?: string
+  search?: string
+  /** Other repositories to search beside this one. The caller checks that the agent may read each. */
+  repositories?: string[]
+}
+// These would widen a search past the repositories the caller chose.
+const repositoryQualifier = /(?:^|[^\w])(?:repo|org|user|owner|enterprise)\s*:/i
+// Like gh, closed includes merged. Each row says which it is.
+const listStates = { open: ['OPEN'], closed: ['CLOSED', 'MERGED'], merged: ['MERGED'], all: ['OPEN', 'CLOSED', 'MERGED'] }
+// The words go inside one pair of brackets, so they must not close it early and search on outside it.
+function balanced(words: string) {
+  const bare = words.replace(/"[^"]*"/g, '')
+  let depth = 0
+  for (const one of bare) if ((depth += one === '(' ? 1 : one === ')' ? -1 : 0) < 0) return false
+  return !depth && !bare.includes('"')
+}
+const searchStates = { open: ['is:open'], closed: ['is:closed'], merged: ['is:merged'], all: [] as string[] }
+
 export async function liveGithubIssues(
   repo: string,
   cursor: string | undefined,
@@ -404,13 +426,26 @@ export async function liveGithubIssues(
   author?: string,
   run = cli,
   closingPulls = false,
+  filter?: GithubListFilter,
 ) {
   // The caller resolves repo from a live, validated checkout. The worker cannot supply an API route.
   const [owner, name] = repo.split('/')
+  const pulls = kind === 'pull_request'
+  if (filter && (number || triage)) throw new KitError('failed', 'List filters do not apply to a number or to triage.')
+  if (filter && !pulls && (filter.base || filter.head || filter.state === 'merged'))
+    throw new KitError('failed', 'Merged state, base and head apply to pull requests. Add kind=pull_request.')
+  if (filter?.search && repositoryQualifier.test(filter.search))
+    throw new KitError('failed', 'Leave repository, organization and user qualifiers out of search. Use directory for another project, or allProjects to search every project.')
+  if (filter?.search && !balanced(filter.search))
+    throw new KitError('failed', 'Close every bracket and quote in search.')
+  const state = filter?.state ?? 'open'
   const queue = triage && kind === 'issue' && !number
   const dependencies = queue && closingPulls
   const fields = 'id number title updatedAt author{login __typename} ' + (queue
     ? 'labels(first:40){nodes{name}}'+(evidence||closingPulls?' body':'')
+    : filter
+    ? 'createdAt labels(first:5){nodes{name}}' + (pulls ? ' isDraft headRefName headRefOid mergedAt reviewDecision' : ' closedAt') +
+      (pulls && state === 'open' ? ' mergeable commits(last:1){nodes{commit{statusCheckRollup{state}}}}' : '')
     : 'body labels(first:5){nodes{name}}')
   const queueFields = queue ? 'assignees(first:1){totalCount} closedByPullRequestsReferences(first:' +
     (evidence
@@ -428,12 +463,19 @@ export async function liveGithubIssues(
   const discussion = 'comments(last:1){totalCount nodes{'+noteFields+'}} assignees(first:20){nodes{login}}'
   const issueDiscussion = evidence ? 'recentIssueComments:comments(last:5){nodes{'+noteFields+' bodyText}}' : ''
   if (number && author) throw Error('The author filter applies to lists.')
-  const authorLogin = author && githubAuthorFilter(author)
-  const qualifiers = authorLogin && [
-    kind === 'pull_request' ? 'is:pr' : 'is:issue', 'is:open', 'author:' + authorLogin,
-    ...(label ? ['label:' + JSON.stringify(label)] : []), 'sort:updated-desc',
+  // GitHub knows @me as the signed-in account.
+  const mine = author?.trim().toLowerCase() === '@me'
+  const authorLogin = author && (mine ? '@me' : githubAuthorFilter(author))
+  const elsewhere = filter?.repositories ?? []
+  // A plain listing is exact and complete. GitHub's search lags behind it and stops at 1,000 results.
+  const qualifiers = (authorLogin || filter?.search || elsewhere.length) && [
+    pulls ? 'is:pr' : 'is:issue', ...searchStates[state],
+    ...(authorLogin ? ['author:' + authorLogin] : []),
+    ...(filter?.base ? ['base:' + filter.base] : []), ...(filter?.head ? ['head:' + filter.head] : []),
+    ...(label ? ['label:' + JSON.stringify(label)] : []), ...(filter?.search ? ['(' + filter.search + ')'] : []), 'sort:updated-desc',
   ].join(' ')
-  const pageSize = queue ? 50 : 12
+  const pageSize = queue || filter ? 50 : 12
+  const states = listStates[state].filter(one => pulls || one !== 'MERGED').join(',')
   const query = number
     ? `query($o:String!,$r:String!,$n:Int!) {
         repository(owner:$o,name:$r) {
@@ -458,11 +500,21 @@ export async function liveGithubIssues(
     : qualifiers
     ? `query($o:String!,$r:String!,$c:String,$q:String!){
         repository(owner:$o,name:$r){id nameWithOwner homepageUrl}
-        matches:search(type:ISSUE,query:$q,first:${pageSize},after:$c){
+        matches:search(type:${filter ? 'ISSUE_ADVANCED' : 'ISSUE'},query:$q,first:${pageSize},after:$c){
           totalCount:issueCount pageInfo{hasNextPage endCursor}
-          nodes{__typename ... on ${kind === 'pull_request' ? 'PullRequest' : 'Issue'}{repository{id} state ${fields} ${kind === 'pull_request' ? prFacts : ''} ${queueFields}}}
+          nodes{__typename ... on ${kind === 'pull_request' ? 'PullRequest' : 'Issue'}{repository{id nameWithOwner} state ${fields} ${kind === 'pull_request' ? prFacts : ''} ${queueFields}}}
         }}`
-    : `query($o:String!,$r:String!,$c:String${label ? ',$l:String!' : ''}){repository(owner:$o,name:$r){nameWithOwner homepageUrl issues:${listing}(states:OPEN,first:${pageSize},after:$c,${label ? 'labels:[$l],' : ''}orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} nodes{__typename state ${fields} ${kind === 'pull_request' ? prFacts : ''} ${queueFields}}}}}`
+    : `query($o:String!,$r:String!,$c:String${label ? ',$l:String!' : ''}${filter?.base ? ',$b:String!' : ''}${filter?.head ? ',$h:String!' : ''}){repository(owner:$o,name:$r){nameWithOwner homepageUrl issues:${listing}(states:[${states}],first:${pageSize},after:$c,${label ? 'labels:[$l],' : ''}${filter?.base ? 'baseRefName:$b,' : ''}${filter?.head ? 'headRefName:$h,' : ''}orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} nodes{__typename state ${fields} ${kind === 'pull_request' ? prFacts : ''} ${queueFields}}}}}`
+  // A project this GitHub account cannot see is reported instead of failing the search of the others.
+  const others = (await Promise.all(elsewhere.map(async slug => {
+    const [o, r] = slug.split('/')
+    const found = await run('gh', ['api', '--hostname', 'github.com', 'graphql', '-f',
+      'query=query($o:String!,$r:String!){repository(owner:$o,name:$r){id nameWithOwner}}', '-f', 'o=' + o, '-f', 'r=' + r], '/', signal)
+      .then(answer => answer.data?.repository, () => undefined)
+    signal.throwIfAborted()
+    return { slug, id: found?.id as string | undefined, name: found?.nameWithOwner as string | undefined }
+  })))
+  const readable = others.filter(other => other.id && other.name)
   const fetchPage = (searchRepo: string) => run(
     'gh',
     [
@@ -480,7 +532,11 @@ export async function liveGithubIssues(
         ? ['-F', 'n=' + number]
         : [
             ...(cursor ? ['-f', 'c=' + cursor] : []),
-            ...(qualifiers ? ['-f', 'q=repo:' + searchRepo + ' ' + qualifiers] : label ? ['-f', 'l=' + label] : []),
+            ...(qualifiers ? ['-f', 'q=' + (readable.length ? '(' + [searchRepo, ...readable.map(other => other.name)].map(one => 'repo:' + one).join(' OR ') + ')' : 'repo:' + searchRepo) + ' ' + qualifiers] : [
+              ...(label ? ['-f', 'l=' + label] : []),
+              ...(filter?.base ? ['-f', 'b=' + filter.base] : []),
+              ...(filter?.head ? ['-f', 'h=' + filter.head] : []),
+            ]),
           ]),
     ],
     '/',
@@ -498,9 +554,11 @@ export async function liveGithubIssues(
     throw Error('Issue tracker unavailable')
   if (qualifiers && page.nodes.some((i: any) => {
     const actor = githubAuthor(i?.author)
-    return !actor || !r.id || i.repository?.id !== r.id || i.state !== 'OPEN' ||
-      (actor.type === 'Bot' ? 'app/' : '') + actor.login.toLowerCase() !== authorLogin
-  })) throw new KitError('stale', 'GitHub search and the current item metadata disagree. Retry the author search.')
+    return !r.id || ![r.id, ...readable.map(other => other.id)].includes(i?.repository?.id) || !listStates[state].includes(i.state) ||
+      // A coding agent's pull request also matches the person who asked for it. Its row names the agent.
+      !!authorLogin && !mine && (!actor || (actor.type !== 'Bot' || authorLogin.startsWith('app/')) &&
+        (actor.type === 'Bot' ? 'app/' : '') + actor.login.toLowerCase() !== authorLogin)
+  })) throw new KitError('stale', 'GitHub search and the current item metadata disagree. Retry the ' + (authorLogin ? 'author ' : '') + 'search.')
   const canonical =
     typeof r.nameWithOwner === 'string' &&
     /^[a-z\d][a-z\d-]{0,38}\/[\w.-]{1,100}$/i.test(r.nameWithOwner)
@@ -529,10 +587,21 @@ export async function liveGithubIssues(
     prEvidence={...ci,...review,coverage:ci.coverage+' · '+review.threadCoverage}
   }
   const items = number ? (r.item ? [r.item] : []) : page.nodes
+  const searchUrl = qualifiers && !elsewhere.length
+    ? 'https://github.com/' + canonical + (pulls ? '/pulls?' : '/issues?') + new URLSearchParams({q:qualifiers}) : undefined
   return {
     canonical,
     homepage: r.homepageUrl as string | null,
-    ...(qualifiers ? { searchUrl: 'https://github.com/' + canonical + (kind === 'pull_request' ? '/pulls?' : '/issues?') + new URLSearchParams({q:qualifiers}) } : {}),
+    ...(searchUrl && externalEvidenceUrl(searchUrl) && { searchUrl }),
+    ...(filter && {
+      leftOut: 'Rows do not include ' + (pulls ? 'files, line counts, commits, ' + (state === 'open' ? 'whether GitHub is ready to merge, ' : 'checks, ') + 'who merged it, ' : '') +
+        'comments, reviews or text.' + (pulls && page?.nodes.some((i: any) => i.headRefName && !wholeName(i.headRefName))
+          ? ' A headBranch of null means the branch name looks like a credential.' : '') + ' If you need one of these, read that item with number and evidence=true, and say so if it is still missing.',
+    }),
+    ...(elsewhere.length && {
+      searched: [canonical, ...readable.map(other => other.name!)],
+      unread: others.filter(other => !readable.includes(other)).map(other => other.slug),
+    }),
     total: number ? null : (page.totalCount as number),
     next:
       number || !page.pageInfo.hasNextPage
@@ -559,10 +628,15 @@ export async function liveGithubIssues(
       state: clean(i.prState ?? i.state),
       url:
         'https://github.com/' +
-        canonical +
+        (elsewhere.length ? i.repository.nameWithOwner : canonical) +
         (i.__typename === 'PullRequest' ? '/pull/' : '/issues/') +
         i.number,
       updated: clean(i.updatedAt),
+      ...(filter && { created: clean(i.createdAt) }),
+      ...(filter && pulls && { draft: i.isDraft === true, headBranch: wholeName(i.headRefName) ?? null, head: clean(i.headRefOid),
+        ...(i.mergedAt && { merged: clean(i.mergedAt) }), ...(i.reviewDecision && { review: clean(i.reviewDecision) }),
+        ...(state === 'open' && { mergeable: clean(i.mergeable), checks: clean(i.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? 'NONE') }) }),
+      ...(filter && !pulls && i.closedAt && { closed: clean(i.closedAt) }),
       ...(dependencies && { dependencies: {
         total: Number.isSafeInteger(i.blockedBy?.totalCount) ? i.blockedBy.totalCount : null,
         ...(i.issueDependenciesSummary && {open:i.issueDependenciesSummary.blockedBy,totalReported:i.issueDependenciesSummary.totalBlockedBy}),
@@ -612,7 +686,7 @@ export async function liveGithubIssues(
         ci: '',failed:[],...prEvidence,
         linked: nodes(i.closedByPullRequestsReferences?.nodes).map((pr:any) => '#' + pr.number + ' ' + clean(pr.state).toLowerCase()).sort(),
       }}),
-      ...(kind === 'pull_request' || evidence ? { references: pullIssueReferences(String(i.body ?? '')) } : {}),
+      ...(!filter && (kind === 'pull_request' || evidence) ? { references: pullIssueReferences(String(i.body ?? '')) } : {}),
       ...(queue && evidence && !number ? {assessment: issueEvidence(scrub(String(i.body || '')))} : {}),
       labels: nodes(i.labels?.nodes).map((l: any) => clean(l.name)),
       excerpt: scrub(String(i.body || ''))

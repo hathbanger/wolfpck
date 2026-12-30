@@ -53,7 +53,11 @@ const issue = (over: Row = {}): Row => ({
   },
 })
 
-function setup(t: TestContext, replies: Partial<Record<string, (input: Row) => Row>> = {}) {
+function setup(
+  t: TestContext,
+  replies: Partial<Record<string, (input: Row) => Row>> = {},
+  { receipt = randomUUID as () => string } = {},
+) {
   const base = mkdtempSync(join(tmpdir(), 'wp-pr-tool-'))
   const p = new Pack(join(base, 'packs'), randomUUID(), 'North')
   t.after(() => (p.db.close(), rmSync(base, { recursive: true, force: true })))
@@ -93,7 +97,7 @@ function setup(t: TestContext, replies: Partial<Record<string, (input: Row) => R
     const reply = (replies[tool] ?? defaults[tool])?.(input) ?? {}
     const outcome = (reply.outcome ?? 'ok') as 'ok'
     return {
-      id: randomUUID(),
+      id: outcome === 'ok' ? randomUUID() : receipt(),
       outcome,
       summary: reply.summary ?? '',
       data: outcome === 'ok' ? reply : null,
@@ -238,13 +242,142 @@ test('log opens the failing check, continues where it ended and names checks it 
   assert.match(((await pr({ action: 'log' })).data as Row).text, /line/)
   await pr({ action: 'log', more: true })
   assert.deepEqual(sent('github.repository').at(-1), { action: 'job_log', job: 51, offset: 200 })
-  assert.match((await pr({ action: 'log', more: true })).summary, /no further page/)
+  assert.match((await pr({ action: 'log', more: true })).summary, /That was the end of the log/)
   const outside = await pr({ action: 'log', check: '2' })
   assert.equal(outside.outcome, 'ok')
   assert.match(outside.summary, /preview: failure/)
   assert.match((outside.data as Row).text, /https:\/\/preview\.example\.com\/1/)
-  assert.match((await pr({ action: 'log', check: 'nope' })).summary, /1\. test/)
+  const unknown = await pr({ action: 'log', check: 'nope' })
+  assert.equal(unknown.outcome, 'ok')
+  assert.match(unknown.summary, /No check is called “nope”/)
+  assert.match((unknown.data as Row).text, /1\. test: failure\n2\. preview: failure\n3\. lint: success/)
   assert.equal((await pr({ action: 'log', check: 1 })).outcome, 'ok')
+})
+
+test('a name nobody has opens the closest check and says so, but never restarts one', async (t) => {
+  const job = (id: number) => 'https://github.com/example/demo/actions/runs/5/job/' + id
+  const { pr, sent } = setup(t, {
+    'github.issues': () => ({
+      issues: [
+        issue({
+          checks: [
+            { name: 'Unit tests (web)', state: 'FAILURE', url: job(61) },
+            { name: 'Unit tests (api)', state: 'SUCCESS', url: job(62) },
+            { name: 'Lint', state: 'SUCCESS', url: job(63) },
+          ],
+        }),
+      ],
+    }),
+    'github.repository': () => ({ text: '1: line', next: null, items: [] }),
+  })
+  await pr({ action: 'status', pr: url })
+  const near = await pr({ action: 'log', check: 'CI / Unit tests web' })
+  assert.match((near.data as Row).text, /closest: Unit tests \(web\)\n1: line/)
+  assert.equal(sent('github.repository').at(-1)!.job, 61)
+  const tie = await pr({ action: 'log', check: 'tests unit all' })
+  assert.match((tie.data as Row).text, /1\. Unit tests \(web\): failure/)
+  assert.equal(sent('github.repository').length, 1)
+  const restart = await pr({ action: 'rerun', check: 'CI / Unit tests web', body: 'Not ours' }, { care: { url } })
+  assert.equal(restart.outcome, 'failed')
+  assert.match(restart.summary, /No such check/)
+  assert.equal(sent('github.watch').length, 0)
+})
+
+test('more on another file or check starts that one instead of continuing the last', async (t) => {
+  const { pr, sent } = setup(t, {
+    'github.pr_inspect': (input) => ({
+      text: 'x',
+      checks: [],
+      revision: head,
+      nextOffset: input.path === 'long.ts' && !input.offset ? 100 : undefined,
+    }),
+  })
+  await pr({ action: 'status', pr: url })
+  await pr({ action: 'read', path: 'long.ts' })
+  await pr({ action: 'read', path: 'other.ts', more: true })
+  assert.deepEqual(sent('github.pr_inspect').at(-1), { target: url, path: 'other.ts' })
+  assert.match((await pr({ action: 'read', more: true })).summary, /end of other\.ts/)
+  assert.equal(sent('github.pr_inspect').length, 2)
+})
+
+test('a missing path and a running job are answers, a failed test is counted apart, and a real failure stays one', async (t) => {
+  let id = ''
+  const replies: Record<string, Row> = {
+    'github.pr_inspect': { outcome: 'failed', summary: 'File src/b.ts is absent. Close to it: src/a.ts' },
+    'github.repository': { outcome: 'failed', summary: 'This job is still in progress, at step 2 of 3: Test.' },
+    'github.pr_check': { outcome: 'failed', summary: 'Isolated test failed: a.test.ts.' },
+  }
+  const { p, c, pr } = setup(t, Object.fromEntries(Object.keys(replies).map((tool) => [tool, () => replies[tool]])), {
+    receipt: () => id,
+  })
+  const failed = (reason?: string) => {
+    id = randomUUID()
+    p.run(
+      `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+        values(?,'agent',?,?,?,?,?,'github.pull_request','fixture',1,1,'failed')`,
+      id,
+      c.member,
+      p.id,
+      c.session,
+      c.run,
+      c.root,
+    )
+    if (reason) p.run('insert into toolkit_failure_reasons values(?,?)', id, reason)
+  }
+  await pr({ action: 'status', pr: url })
+  failed('path-absent')
+  const missing = await pr({ action: 'read', path: 'src/b.ts' })
+  assert.equal(missing.outcome, 'ok')
+  assert.match((missing.data as Row).text, /Close to it: src\/a\.ts/)
+  failed()
+  assert.equal((await pr({ action: 'read', path: 'src/b.ts' })).outcome, 'failed')
+  failed('job-running')
+  const running = await pr({ action: 'log', check: 'test' })
+  assert.equal(running.outcome, 'ok')
+  assert.match((running.data as Row).text, /step 2 of 3: Test/)
+  for (const reason of ['test-failed', 'test-denied', 'test-port-blocked', undefined]) {
+    failed(reason)
+    assert.equal((await pr({ action: 'try', edits: [edit('two')], tests: ['a.test.ts'] })).outcome, 'failed')
+  }
+  assert.deepEqual(
+    p.rows("select outcome from pr_tool_calls where action='try' order by id").map((row) => row.outcome),
+    ['tests_failed', 'tests_blocked', 'tests_blocked', 'failed'],
+  )
+})
+
+test('a number works on the first call, in the repository of this Pack', async (t) => {
+  const { pr, sent } = setup(t)
+  assert.equal((await pr({ action: 'status', pr: '#7' })).outcome, 'ok')
+  assert.deepEqual(sent('github.issues')[0], { number: 7, evidence: true })
+  assert.equal((sent('github.issues')[1] as Row).expectedRepository, 'example/demo')
+  const other = setup(t, {
+    'github.issues': () => ({ issues: [{ ...issue(), kind: 'issue' }], configuredRepository: 'example/demo' }),
+  })
+  assert.match((await other.pr({ action: 'status', pr: '#7' })).summary, /not a pull request in example\/demo/)
+})
+
+test('a push records what its tests showed, and what CI then said', async (t) => {
+  let checks: Row[] = [{ name: 'test', state: 'IN_PROGRESS' }]
+  let at = head
+  const tests = { passed: 0, left: 1 }
+  const { p, pr, save } = setup(t, {
+    'github.issues': () => ({ issues: [issue({ head: at, checks })] }),
+    'github.pr_check': () => ({ checks: [], text: '', tests }),
+  })
+  const rows = () => p.rows('select passed,left_to_ci,ci from pr_push_tests').map((row) => ({ ...row }))
+  await pr({ action: 'status', pr: url })
+  await pr({ action: 'try', edits: [edit('two')], tests: ['db.test.ts'] })
+  save([edit('two')])
+  await pr({ action: 'push', title: 'Fix it' })
+  assert.deepEqual(rows(), [{ passed: 0, left_to_ci: 1, ci: null }])
+  at = pushed
+  await pr({ action: 'status' })
+  assert.equal(rows()[0].ci, null, 'still running')
+  checks = [{ name: 'test', state: 'FAILURE' }]
+  await pr({ action: 'status' })
+  checks = [{ name: 'test', state: 'SUCCESS' }]
+  await pr({ action: 'status' })
+  assert.equal(rows()[0].ci, 'failed', 'a rerun does not change the first result')
 })
 
 test('a check from another app gives its own report, and every call is counted once', async (t) => {
@@ -297,7 +430,8 @@ test('the diff continues from its own page and commit', async (t) => {
   await pr({ action: 'diff', pr: url })
   await pr({ action: 'diff', more: true })
   assert.deepEqual(sent('github.issue_update')[1], { action: 'diff', target: url, revision: head, page: 2, offset: 0 })
-  assert.match((await pr({ action: 'diff', more: true })).summary, /whole diff/)
+  assert.match((await pr({ action: 'diff', more: true })).summary, /That was the end of the diff/)
+  assert.equal(sent('github.issue_update').length, 2)
 })
 
 test('reading . or / lists the files instead of failing', async (t) => {

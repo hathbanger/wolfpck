@@ -8,6 +8,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export type Server = {
   call: (action: string, args: unknown) => Promise<any>
   root: string
+  url: () => string
   child: ChildProcess
   restart: () => Promise<void>
 }
@@ -58,6 +59,7 @@ export async function startServer(checkout: string): Promise<Server> {
   const token = () => readFileSync(join(root, 'server/control.token'), 'utf8').trim()
   const server: Server = {
     root,
+    url: () => `http://127.0.0.1:${current.port}`,
     child: current.child,
     call: async (action, args) => {
       const res = await fetch(`http://127.0.0.1:${current.port}/v1/command`, {

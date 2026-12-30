@@ -15,8 +15,11 @@ import { packQuery,packQueryRepair,packSchema,QueryError } from '../../pack-quer
 import { access,discover,workspaceToolAccess,type InvokeState } from '../host.ts'
 
 function crewPack({ p, c, a, tool }: InvokeState) {
+  const own = a.pack === p.id || a.pack.toLowerCase() === p.one('select name from pack').name.toLowerCase()
+  // The Workshop's Oracle belongs to the Workshop alone. It has none of its agents' reach.
+  if (c.oracle && !own) throw new KitError('denied', 'An Oracle reads only its own Pack. Leave pack out.', 'context')
   const target = workshopOf(p) === p && c.workshopCrew && !outsideReaders(p, c.root) ? everyPack(p, a.pack) : undefined
-  if (!target && (a.pack === p.id || a.pack.toLowerCase() === p.one('select name from pack').name.toLowerCase())) return p
+  if (!target && own) return p
   if (!target) throw new KitError('denied', 'Leave pack out to read your own Pack. Only Workshop agents can read another one.', 'context')
   if (target.rows('select 1 from kit_disabled where tool=?', tool).length)
     throw new KitError('denied', 'Data access is turned off in that Pack.')

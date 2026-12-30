@@ -10,10 +10,12 @@ export type ChatCommand = {
   description: string
   members: { id: string; name: string }[]
   everyone: boolean
+  /** Another word that finds it while typing. */
+  also?: string
 }
 
 // The apps answer /skills and /plugins themselves.
-const reserved = ['goal', 'note', 'plugins', 'side', 'skills']
+const reserved = ['goal', 'note', 'plugins', 'quest', 'side', 'skills']
 // The command may follow the "@Name" that addresses a group member.
 const leading = /^(?:@[^\s]+\s+)?\/([a-z0-9][a-z0-9._-]*)(?=\s|$)/i
 
@@ -54,7 +56,16 @@ export function chatCommands(p: Pack, thread: string): ChatCommand[] {
   }
   const side: ChatCommand[] =
     !group && members.length && p.id !== commandCenterPack && sideSessionsOn(p)
-      ? [{ id: 'side', kind: 'extension', description: 'Start a side session on a goal', members, everyone: true }]
+      ? [
+          {
+            id: 'quest',
+            also: 'side',
+            kind: 'extension',
+            description: 'Start a side quest with a goal',
+            members,
+            everyone: true,
+          },
+        ]
       : []
   return [...found.values()]
     .map((command) => ({ ...command, everyone: command.members.length === members.length }))

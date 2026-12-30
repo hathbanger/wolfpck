@@ -1,6 +1,6 @@
 import { endTurn } from '../side-turns.ts'
 import { isIdeaJob, sideRole } from '../side-sessions.ts'
-import { limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, signedMessages } from '../side-origin.ts'
+import { helpedBy, limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, signedMessages, typedSide } from '../side-origin.ts'
 import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
@@ -122,6 +122,10 @@ previewOrigin,
 closeBrowsers,
 } from './browser.ts'
 import { railwayId } from '../railway-broker.ts'
+import { oracleAllowsAction } from '../oracle/policy.ts'
+import { noteOpened } from '../oracle/opened.ts'
+import { oracleRole } from '../oracle/role.ts'
+import { onPack } from './invocation.ts'
 import { connections,disconnect } from '../mcp-connections.ts'
 
 type DiagnosticsBroker = (op: string, args: Row,signal?:AbortSignal) => Promise<any>
@@ -497,7 +501,8 @@ export function agentPrincipal(
   const teammateChoiceReview = !!p.rows(`select 1 from work_handoffs w join events e on e.id=w.request
     where w.child=? and json_type(e.body,'$.teammateChoiceReview')='text'
     union all select 1 from events where task=? and author='system' and json_extract(body,'$.chiefChoiceReview')=1 limit 1`,c.id,c.id).length
-  const root = p.one('select objective,read_only_scope from roots where id=?',c.root)
+  // A side session reads and changes what the job that started it may. Its goal may be written by an agent.
+  const root = p.one('select objective,read_only_scope from roots where id=?',openedBy(p,c).root)
   const chiefReadOnly = p.rows(`select json_extract(e.body,'$.chiefReadOnlyScope') scope from events e
     join tasks t on t.id=e.task where t.root=? and e.author='system' and e.kind='text'
       and json_extract(e.body,'$.chiefAssignment')=? and json_extract(e.body,'$.chiefReadOnly')=1 limit 1`,c.root,c.root)[0]
@@ -510,7 +515,7 @@ export function agentPrincipal(
     workshopModelReview ? 'task' : undefined,
     ...(execution?.updates.map(update=>requestedReadOnlyScope(update.text)) ?? []),
     ...(execution?.answers.map(answer=>requestedReadOnlyScope(answer)) ?? []),
-    root.read_only_scope ?? requestedReadOnlyScope(root.objective),
+    root.read_only_scope ?? requestedReadOnlyScope(typedSide.exec(root.objective)?.[1] ?? root.objective),
     chiefReadOnly && (chiefReadOnly.scope === 'workspace' ? 'workspace' : 'task'),
     schedule && (schedule.read_only_scope ?? requestedReadOnlyScope(schedule.objective)),
   )
@@ -522,6 +527,7 @@ export function agentPrincipal(
     !!p.rows(`with recursive up(id) as (select ? union select t.parent from up join tasks t on t.id=up.id where t.parent is not null)
       select 1 from up join consultation_steps s on s.child=up.id and s.read_only=1 limit 1`,c.id).length
   return {
+    oracle: oracleRole(p,c.thread),
     planReportTask: planRow?.plan === 'object' && planRow.task === c.id && planRow.member === c.owner ? c.id : undefined,
     planWork, xBrowserHandoff, explicitNativeX, nativeXLead, nativeXHandoff,
     windowPilot: !chiefFromConnector,
@@ -741,6 +747,7 @@ export function access(p: Pack, c: Principal, t: ToolId, input?: Row) {
 // Executing a tool always uses access(), including its live run guard.
 export function prInterfaceAllowed(c: Principal, id: ToolId) {
   const action = prAction(id)
+  if (c.oracle && (action || id === prTool)) return !!action && oracleAllowsAction(c.oracle, executionTool(id), action)
   if (!action || action === 'inspect') return true
   if (c.batchReview && !reviewActions.includes(action) || (c.batchRepair || c.care) && !repairActions.includes(action)) return false
   if (c.readOnlyScope === 'task' && action !== 'check') return false
@@ -887,12 +894,27 @@ export type DesktopImageReceipt = { tool: 'computer.window' | 'computer.chrome';
 // A command needs an owner message in this chat, or a directive that reached this
 // task through Chief or a teammate. The guard rebuilds that chain at the time of use.
 export function ownerCommand(p: Pack, c: Principal, denied: string) {
-  const here = p.rows(`select 1 from segments s join events e on e.task=s.task and e.thread=s.thread
-    where s.id=? and s.thread=? and e.author='owner' and e.kind='text' limit 1`, c.run, c.session).length
-  if (here || !c.ownerExecution) return ownerRequest(p,c,denied)
+  const own = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and s.thread=?', c.run, c.session)[0]
+  const helped = own && helpedBy(p, own)
+  if (helped?.length) {
+    c.guard()
+    for (const origin of helped) requireCommandRight(p, c, origin, denied)
+    return
+  }
+  // A side session may run what the job that started it may.
+  const task = own && openedBy(p, own)
+  if (own && ownerWrote(p, own) || task && ownerWrote(p, task) || !c.ownerExecution) return ownerRequest(p,c,denied)
   c.guard()
   // Read the directive again: the owner may have added a limit since this turn started.
-  const task = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and s.thread=?', c.run, c.session)[0]
+  requireCommandRight(p, c, task, denied)
+}
+
+const ownerWrote = (p: Pack, task: Row) => p.rows(
+  `select 1 from events e where task=? and thread=? and author='owner' and kind='text'
+    and not exists(select 1 from hidden_messages where event=e.id) limit 1`, task.id, task.thread).length > 0
+
+function requireCommandRight(p: Pack, c: Principal, task: Row | undefined, denied: string) {
+  if (task && ownerWrote(p, task)) return
   const execution = task && ownerExecution(p, task, !!c.scheduled)
   if (!execution) throw new KitError('denied', denied, 'context')
   if (restrainsChanges(execution))
@@ -1070,6 +1092,8 @@ export function consultInputHint(c: Principal, error: z.ZodError) {
 // These are local assignment decisions. Preflight and execution evaluate the same
 // arguments, including the host-owned destination normalization, without provider calls.
 export function checkHostAction(c: Principal, t: ToolId, a: Row) {
+  if (c.oracle && !oracleAllowsAction(c.oracle, t, a.action))
+    throw new KitError('denied', `${t}${a.action ? ' ' + a.action : ''} is not something this chat can do. It reads the Pack and changes the idea map, nothing else.`, 'context')
   checkReadOnlyAction(c,t,a)
   if (t === 'team.consult') checkHandoffHomebase(c, a)
   if (t==='github.issue_update' && c.workHandoff && c.ownerExecution && !c.prReview && !['inspect','diff'].includes(a.action ?? 'inspect'))
@@ -1146,7 +1170,7 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
     const action = a.action ?? 'inspect'
     const read = t === 'github.issue_update' && ['inspect','diff'].includes(action) || t === 'github.pull_request' && action === 'inspect'
     if (t === 'github.issues') {
-      if (!a.author && !a.kind && !a.label && !a.triage && !a.cursor) a.number ??= pr.number
+      if (!a.author && !a.kind && !a.label && !a.triage && !a.cursor && !a.state && !a.base && !a.head && !a.search && !a.allProjects) a.number ??= pr.number
       a.expectedRepository = pr.repo
     }
     // Delegated work on another item would write to it through a teammate.
@@ -1509,7 +1533,7 @@ export async function invoke(
   const waiting = AbortSignal.any([abort.signal, ...(parent ? [parent] : [])])
   const allowance = jobToolAllowance(p,c.root)
   const interfaceTool = toolId(id)
-  if (interfaceTool === prTool) return callPrTool(p,c,input,parent,repositoryProvider)
+  if (interfaceTool === prTool && !c.oracle) return callPrTool(p,c,input,parent,repositoryProvider)
   const inv = beginInvocation({ p, c, tool: executionTool(interfaceTool), interfaceTool, input, signal: waiting, token, originalVaultFormat, librarianPreparation, repositoryProvider }, allowance)
   const { key, tool: t, result } = inv
   try {
@@ -1521,8 +1545,9 @@ export async function invoke(
     refuseCommandWhileHeld(p,c.root,t)
     noteInspection(p,key,c.root,t,inv.a)
     const held = holdForSide(inv)
-    if ((held instanceof Promise ? await held : held) || await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
+    if ((held instanceof Promise ? await held : held) || await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(onPack(inv))) === 'settled') return result
     await recordUse(inv)
+    if (c.oracle) noteOpened(p, c.session, t, result)
   } catch (e) {
     explainFailure(inv, e)
   } finally {

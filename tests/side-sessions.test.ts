@@ -83,7 +83,7 @@ test('side sessions of several agents leave a place for an owner message', (t) =
   f.done(f.p.claim()!.id)
   let running = 0
   while (f.p.claim()) running++
-  assert.equal(running, limits.pack - 1)
+  assert.equal(running, limits.pack - limits.ownerPlaces)
   const owner = f.message('Are you there?')
   assert.equal(f.p.claim()!.id, owner.id)
 })
@@ -95,6 +95,30 @@ test('an owner message goes before side sessions that were queued earlier', (t) 
   f.side(origin, 'Watch it')
   const owner = f.message('Quick question', 'Tally')
   assert.equal(f.p.claim()!.id, owner.id)
+})
+
+test('the time from an owner message to the step that reads it is recorded once, with what ran beside it', (t) => {
+  const f = fixture(t)
+  const origin = f.message()
+  f.p.claim()
+  const starts = () => f.p.rows('select * from message_starts order by rowid')
+  const [first] = starts()
+  assert.equal(first!.task, origin.id)
+  assert.ok(first!.started >= first!.sent)
+  assert.deepEqual([first!.aside, first!.running], [0, 1])
+  f.done(origin.id)
+  f.side(origin, 'Watch it')
+  f.p.claim()
+  const next = f.message('Are you there?')
+  f.p.run('update events set at=at-90000 where task=?', next.id)
+  f.p.claim()
+  const second = starts()[1]!
+  assert.ok(second.started - second.sent >= 90_000)
+  assert.deepEqual([second.task, second.aside, second.running], [next.id, 1, 2])
+  f.p.run("update tasks set state='queued' where id=?", next.id)
+  f.p.claim()
+  assert.deepEqual(starts().length, 2, 'a later step does not count it again, and a goal is not an owner message')
+  assert.equal(starts()[1]!.started, second.started)
 })
 
 test('no side session starts when the caller has only one place left overall', (t) => {

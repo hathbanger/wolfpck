@@ -418,8 +418,9 @@ test('an existing PR replaces expired backlog consent and needs a fresh exact-he
         invocation,job.owner,p.id,thread,segment,job.root,Date.now(),Date.now())
       const reason = failedCheck === 'selection'
         ? 'Supply the exact source edits to check.'
-        : 'Isolated test failed: tests/socket.test.ts. The test requested an operation outside its sandbox. Compare with the same test on the unmodified revision.'
+        : 'Any wording: the stored reason decides.'
       p.run('insert into toolkit_failures values(?,?,?)',invocation,'tool',reason)
+      if (failedCheck === 'sandbox') p.run('insert into toolkit_failure_reasons values(?,?)',invocation,'test-denied')
     }
     reportBuildReview(p,agentPrincipal(p,job,segment),{target,head,verdict:'waiting',detail:'Waiting for native proof.'})
     p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)

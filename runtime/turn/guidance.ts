@@ -159,7 +159,13 @@ export async function addGuidance(
     if (origin) sys += ownerConversationReplyStyle(p, t.owner, ch.id, origin.slackOwnerDM === 1 || !!telegramContext)
   }
   const ownerPageEligible =
-    personal && !t.parent && !principal.externalConversation && !sender && !assignment && !scheduled
+    personal &&
+    path.longRepliesOnPages &&
+    !t.parent &&
+    !principal.externalConversation &&
+    !sender &&
+    !assignment &&
+    !scheduled
   const reportTask = { id: t.id, root: t.root, thread: t.thread, owner: t.owner }
   const reportDirective = ownerPageEligible ? ownerReportDelivery(p, reportTask) : undefined
   const wolfpage =

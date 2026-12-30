@@ -156,10 +156,10 @@ try {
 
   await box.focus()
   await page.keyboard.type('/si')
-  await expect(dock.getByRole('option', { name: /\/side/ })).toBeVisible()
+  await expect(dock.getByRole('option', { name: /\/quest/ })).toBeVisible()
   await shot('side-picker')
   await page.keyboard.press('Enter')
-  await expect(box).toHaveValue('/side ')
+  await expect(box).toHaveValue('/quest ')
   assert.equal(sent().length, 6)
 
   await box.fill('A draft for Bolt')

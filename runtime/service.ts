@@ -113,6 +113,7 @@ import type { PackHistoryPage, PackSnapshot, PackSyncDelta, SnapshotCard, Snapsh
 import { volatileGeneration } from './volatile-state.ts'
 import { RuntimeChildren } from './runtime-children.ts'
 import { extensionWorkers, loadExtensions, refreshExtensions } from './extensions/registry.ts'
+import { openOracles, strayOracles } from './oracle/store.ts'
 import { sweepProcesses, trackProcessGroups } from './process-hygiene.ts'
 import { allTasks, buildPackSnapshot as buildSnapshot, referencedTasks, snapshotEventRows, snapshotMain, snapshotWindow, visibleEvent, workshopNews } from './snapshot-build.ts'
 // Keep the existing command implementation at its original indentation so this
@@ -355,6 +356,10 @@ bindAppLayout(async (views, signal) => {
   if (result.problem) throw Error(result.problem)
 })
 const engine = makeEngine(packs, broker)
+for (const [p, store] of openOracles(packs, (p, error) =>
+  console.error('Oracle did not open:', JSON.stringify({ pack: p.id, error: error instanceof Error ? error.message : 'unexpected error' }))))
+  engine.oracles.set(p, store)
+for (const stray of strayOracles(join(base, '..'))) console.error('Oracle without its Pack:', JSON.stringify(stray))
 const packCreations = new Map<string, { fingerprint: string; result: Promise<string> }>()
 let drainExpires = 0
 let pauseWorkAt = Infinity
@@ -611,7 +616,7 @@ const command = async (action: string, args: Record<string, any>, attachmentSess
     const active = engine.inFlight + conversation.inFlight + foreground + extensionWork.inFlight
     const tasks = expires === null ? [] : [...engine.active.values()].map(({ p, t, abort }) => ({
       pack: p.id, thread: t.thread, task: t.id, attempt: t.epoch,
-      steerable: !abort.signal.aborted && !!engine.deploymentSteering.current(p, t.id, t.epoch),
+      steerable: packs.has(p) && !abort.signal.aborted && !!engine.deploymentSteering.current(p, t.id, t.epoch),
     }))
     return { expires, active, ready: expires !== null && active === 0, tasks,
       otherActive: { engine: engine.inFlight - engine.active.size, conversation: conversation.inFlight,
@@ -698,7 +703,7 @@ host.onResume(() => {
 const managementServer=startManagement(base,packs,command)
 if ([...packs].some(p=>p.rows("select 1 from active_agents where json_extract(binding,'$.provider')='codex-account' limit 1").length))
   warmConversationModels()
-for (const p of packs) {
+for (const p of [...packs, ...engine.oracles.values()]) {
   try {
     const reconnected = refreshMounts(p)
     const { resumed, held } = resumeAfterRestart(p)
@@ -845,7 +850,7 @@ async function shutdown() {
   clearInterval(summaryTimer)
   extensionWork.close()
   conversation.stop()
-  for (const p of packs) {
+  for (const p of [...packs, ...engine.oracles.values()]) {
     noteRestart(p)
     engine.stop(p)
   }

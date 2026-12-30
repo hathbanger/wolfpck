@@ -21,6 +21,7 @@ import {
   ScrollText,
   LibraryBig,
   GitPullRequest,
+  Orbit,
 } from 'lucide-react'
 import type { Row } from './cards'
 import { CommandCenterIcon, PackIcon } from './PackIcon'
@@ -29,6 +30,7 @@ const destinations = [
   ['Command Center', 'Chief and routine outcomes across Packs', CommandCenterIcon],
   ['Dashboard', 'Pack activity and analytics', LayoutDashboard],
   ['Chats', 'Conversations in this Pack', MessagesSquare],
+  ['Mind Room', 'Think with this Pack’s Oracle about where it goes', Orbit],
   ['Network', 'Peers, traffic and receipts', Radio],
   ['Toolkit', 'Tools and integrations', Boxes],
   ['Apps', 'Agent-built apps and chat panels', AppWindow],
@@ -48,10 +50,12 @@ type Props = {
   page: string
   pack: string
   current?: Row
+  /** This device can administer the server. Only such a device can open an Oracle. */
+  admin: boolean
   select: (page: string, section?: string) => void
   close: () => void
 }
-export function WorkspaceDrawer({ mode, page, pack, current, select, close }: Props) {
+export function WorkspaceDrawer({ mode, page, pack, current, admin, select, close }: Props) {
   const drawer = useRef<HTMLElement>(null),
     opener = mode === 'pack' ? 'pack-toggle' : 'workspace-toggle'
   useLayoutEffect(() => {
@@ -152,7 +156,7 @@ export function WorkspaceDrawer({ mode, page, pack, current, select, close }: Pr
         </>
       )}
       {pack &&
-        destinations.map(([name, detail, Icon]) => (
+        destinations.filter(([name]) => admin || name !== 'Mind Room').map(([name, detail, Icon]) => (
           <button
             key={name}
             className="workspace-link"

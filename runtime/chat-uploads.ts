@@ -127,7 +127,7 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
 export function sendStoredAttachment(p: Pack, a: Record<string, unknown>) {
   const thread = uid(a.thread as string), event = uid(a.event as string)
   const caption = z.string().trim().max(16000).optional().parse(a.caption) ?? ''
-  if (isSideCommand(caption)) throw new SideRefused('Attach the file to a new /side message to start a side session with it.')
+  if (isSideCommand(caption)) throw new SideRefused('Attach the file to a new /quest message to start a side quest with it.')
   return p.tx(() => {
     const row = p.one("select e.task,e.body from events e join active_threads h on h.id=e.thread where e.id=? and e.thread=? and e.kind='upload' and e.author='owner'", event, thread)
     if (row.task) return row.task

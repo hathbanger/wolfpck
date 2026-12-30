@@ -388,7 +388,7 @@ async function visualTaskReply(input: Reply, stillShared: CheckImageShare, unava
 
 type Task = Pick<Parameters<typeof accountTurn>[0],
   'signal' | 'model' | 'system' | 'prompt' | 'images' | 'toolkit' |
-  'packDir' | 'owner' | 'thread' | 'deadline' | 'remainingRequests' | 'reserve' | 'opened' | 'effort'>
+  'packDir' | 'owner' | 'thread' | 'deadline' | 'remainingRequests' | 'reserve' | 'opened' | 'effort' | 'wordless'>
   // The host's description of the budget that ran out.
   & { exhausted?: () => Error }
 export async function claudeCodeTask(input: Task) {
@@ -499,7 +499,7 @@ export async function claudeCodeNativeTask(input: Task) {
     bridge.signal.throwIfAborted()
     if (!await admission.promise) throw claudeSubscriptionQuota(stdout) ?? Error('Claude Code could not confirm the scoped Wolfpack tool connection.')
     if (!ok || result?.type !== 'result' || result.is_error !== false || result.subtype !== 'success' ||
-      typeof result.result !== 'string' || !result.result.trim()) {
+      typeof result.result !== 'string' || (!result.result.trim() && !input.wordless)) {
       if (/authenticat|oauth|api key|sign in|not logged in/i.test(String(result?.result ?? ''))) throw new AccountSignedOut('claude-code', signIn)
       throw claudeSubscriptionQuota(stdout) ?? new IncompleteAccountTurn(turnFailed)
     }

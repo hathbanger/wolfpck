@@ -18,6 +18,7 @@ import { integrationsTools } from './tools/integrations.ts'
 import { knowledgeTools } from './tools/knowledge.ts'
 import { toolkitTools } from './tools/toolkit.ts'
 import { councilTools } from './tools/council.ts'
+import { oracleTools } from './tools/oracle.ts'
 import { memoryTools } from './tools/memory.ts'
 import { desktopTools } from './tools/desktop.ts'
 import { browserTools } from './tools/browser.ts'
@@ -54,6 +55,7 @@ export const catalog = {
   ...knowledgeTools,
   ...toolkitTools,
   ...councilTools,
+  ...oracleTools,
   ...memoryTools,
   ...desktopTools,
   ...browserTools,
@@ -133,11 +135,22 @@ export const envelope = z.strictObject({
   artifacts: z.array(z.string()),
   next: z.number().nullable(),
 })
+/** Why a call failed, for code that acts on it. The message can then change freely. */
+export type FailureReason =
+  | 'path-absent'
+  | 'job-running'
+  | 'test-failed'
+  | 'test-denied'
+  | 'test-port-blocked'
+  | 'test-blocked'
+  | 'test-file-absent'
+  | 'test-not-selected'
 export class KitError extends Error {
   outcome: z.infer<typeof envelope>['outcome']
   readonly reason?: 'grant'|'context'
   readonly handoffReason?: HandoffReason
   readonly refusal?: Refusal
+  code?: FailureReason
 
   constructor(outcome: KitError['outcome'], message: string, reason?: 'grant'|'context', handoffReason?: HandoffReason, refusal?: Refusal) {
     super(message)
@@ -146,6 +159,9 @@ export class KitError extends Error {
     this.handoffReason = handoffReason
     this.refusal = refusal
   }
+}
+export function failure(code: FailureReason, message: string) {
+  return Object.assign(new KitError('failed', message), { code })
 }
 export function deny(): never {
   throw new KitError('denied', 'Access is unavailable for this membership.')

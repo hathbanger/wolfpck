@@ -2,6 +2,7 @@ import type { runSlackChannelTask } from '../slack-channel-run.ts'
 import type { Pack } from '../store.ts'
 import type { finishIncompleteSwarmWorker } from '../swarm-board.ts'
 import type { finishInterruptedSwarmWait, finishSwarmWorker, swarmRole } from '../swarm-state.ts'
+import { oraclePath } from '../oracle/guidance.ts'
 import { hostCheckPath } from './host-check.ts'
 import { hostStartPath } from './host-start.ts'
 import { isolatedWorkPath } from './isolated-work.ts'
@@ -45,6 +46,8 @@ export type JobPath = {
   homebase: boolean
   // Can continue an earlier provider session.
   resumes: boolean
+  // The provider keeps no copy of the conversation on disk. Wolfpack's own record is the only one.
+  keepsNoSession: boolean
   // Reads earlier messages, operations and deliveries.
   history: boolean
   // The prompt is the assignment, without linked context, saved memory or guidance about the chat.
@@ -65,6 +68,8 @@ export type JobPath = {
   keepsTools: boolean
   // Is offered the review-execution skill first.
   reviewSkill: boolean
+  // A long reply is saved as a Wolfpack Page and the chat gets a link to it.
+  longRepliesOnPages: boolean
   // Its reply is kept out of the briefs written for other teammates.
   privateReply: boolean
   // Runs at the light tier whatever tier was asked for.
@@ -134,6 +139,8 @@ export type JobPath = {
   ) => ReturnType<typeof finishSwarmWorker> | ReturnType<typeof finishIncompleteSwarmWorker>
   // Records a finished turn itself. False leaves it to the ordinary reply.
   settle?: (text: string, finish: (state: 'completed' | 'blocked') => void) => boolean
+  // Its turn can finish without writing anything, and "ended" settles that. Otherwise that is an incomplete reply.
+  wordless: boolean
   // Decides what the job does after its reply is posted, instead of completing.
   ended?: (text: string) => void
   // Records a stopped turn itself. False leaves it to the ordinary error.
@@ -164,11 +171,13 @@ const ordinaryPath: Omit<JobPath, 'channel' | 'batch' | 'routine'> = {
   attachments: true,
   workGuidance: true,
   chatTools: true,
+  keepsNoSession: false,
   alone: false,
   answerOnly: false,
   readsToolLimits: true,
   keepsTools: false,
   reviewSkill: false,
+  longRepliesOnPages: true,
   privateReply: false,
   light: false,
   changesModel: true,
@@ -179,6 +188,7 @@ const ordinaryPath: Omit<JobPath, 'channel' | 'batch' | 'routine'> = {
   briefOnly: false,
   routineModel: true,
   startedByFinding: false,
+  wordless: false,
 }
 
 export function readJobPath(p: Pack, t: Record<string, any>): JobPath {
@@ -195,6 +205,7 @@ export function readJobPath(p: Pack, t: Record<string, any>): JobPath {
     ...isolatedWorkPath(p, t),
     ...modelReviewPath(p, t),
     ...publicIssuePath(p, t),
+    ...oraclePath(p, t as { thread: string }),
     ...sideSessionPath(p, t),
   }
 }

@@ -130,7 +130,7 @@ function App() {
   const presentation = packPresentation({ shell, feed, setup })
   const { connecting, packChat, packColor, openingFailure, desktopNotifications } = presentation
   const { onboard, setOnboardCheck } = setup
-  const { page, agent, ch, group, details, drawer, pack, data, packs, closeTools, active, centerAccess, E, Page, agents } = shell
+  const { page, agent, ch, group, details, drawer, pack, data, packs, closeTools, active, centerAccess, canAdminister, E, Page, agents } = shell
   const { apps, appView } = agentApps
   const { leftMenus } = menus
   const { councilPanelOpen } = sittings
@@ -156,7 +156,7 @@ function App() {
       <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} />
     <div className={page === 'Command Center' ? 'app command-center-home' : details || shell.sidePanel || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
       {page !== 'Command Center' && <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />}
-      {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack}
+      {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack} admin={canAdminister}
         current={data?.pack ?? packs.find(p => p.id === pack)}
         close={closeTools} select={goWorkspace}/>}
       {pickerPack && pickerPack===pack && data && <LoadGuard what="The icon picker" close={()=>setPickerPack('')}><PackIconPicker current={data.pack.icon}

@@ -8,11 +8,11 @@ import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
-import { KitError, scrub } from './contracts.ts'
+import { failure, KitError, scrub } from './contracts.ts'
 import { withNpmDiskReserve, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { confinedBytes, safeJson } from './sources.ts'
 import { packageOf } from './pr-test-command.ts'
-import { changedLock, LeftToCi } from './pr-test-output.ts'
+import { changedLock, LeftToCi, suiteFailure } from './pr-test-output.ts'
 import type { BuildOutput } from '../issue-builder-view.ts'
 
 const unavailable = (detail: string) => new KitError('setup_required', detail)
@@ -440,8 +440,8 @@ export async function runPackageSuites(
           ) ||
           result.success !== true
         )
-          throw new KitError(
-            'failed',
+          throw failure(
+            'test-failed',
             'The package runner did not confirm a passing test in the selected file.',
           )
         for (const r of selected.assertionResults)
@@ -464,13 +464,8 @@ export async function runPackageSuites(
           throw unavailable(
             'A dependency imported by the selected test is missing in the isolated checkout.',
           )
-        const failedSuite = report?.testResults?.find((suite: { status?: string }) => suite.status === 'failed')
-        const failedCase = failedSuite?.assertionResults?.find((item: { status?: string }) => item.status === 'failed')
-        const reason = failedCase?.failureMessages?.[0] || failedSuite?.message
-        if (typeof reason === 'string' && reason.trim()) {
-          const detail = scrub(reason.replace(/\x1b\[[0-9;]*m/g, '').replaceAll(root,'.').trim().slice(0,700))
-          throw new KitError('failed', c.path + ': ' + detail)
-        }
+        const said = suiteFailure(report, c.path, root)
+        if (said) throw said
         throw err
       }
     }

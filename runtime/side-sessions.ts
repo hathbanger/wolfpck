@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { stopWatch } from './github-watches.ts'
 import { inheritOutside } from './outside-content.ts'
+import { mainChat } from './side-origin.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 import { limits, type Pack } from './store.ts'
@@ -66,9 +67,6 @@ alter table side_sessions add column kind text not null default 'work' check(kin
 const settingKey = 'side-sessions'
 export const sideSessionsOn = (p: Pack) =>
   p.rows("select 1 from owner_inputs where key=? and value='on'", settingKey).length > 0
-/** How many sessions lost the command line to a later owner message, of how many. */
-export const commandLineLosses = (p: Pack) =>
-  p.one('select count(*) sessions,count(command_line_off) commandLineOff from side_sessions')
 export function setSideSessions(p: Pack, on: boolean) {
   if (on) p.run('insert or replace into owner_inputs(key,value) values(?,?)', settingKey, 'on')
   else p.run('delete from owner_inputs where key=?', settingKey)
@@ -105,6 +103,9 @@ export type SideSession = {
 }
 export type SideState =
   'working' | 'sleeping' | 'stuck' | 'needs you' | 'returning' | 'stopping' | 'returned' | 'stopped' | 'resting'
+
+/** Work that takes longer than this should not hold up a chat. Two of three jobs that reach it run 5 minutes more. */
+export const longJobMs = 5 * 60_000
 
 export const sideOfThread = (p: Pack, thread: string) =>
   p.rows('select * from side_sessions where thread=?', thread)[0] as SideSession | undefined
@@ -159,7 +160,6 @@ export const sideSubject = (text?: string) => {
   return subject ? (githubItemLink(subject)?.url ?? subject).toLowerCase() : null
 }
 
-const mainChat = `select 1 from app_threads where id=? and owner=? and peer is null and id not in (select id from groups)`
 /** An agent's own chat with the owner, shared with nobody else. */
 export const ownerChat = (p: Pack, thread: string, owner: string) => p.rows(mainChat, thread, owner).length > 0
 const openSides = (p: Pack, member: string) =>
@@ -225,7 +225,10 @@ export function startSide(
     now,
   )
   p.event(thread, task, 'system', 'text', { text: wanted.goal, sideGoal: 1 })
-  p.event(origin.thread, origin.id, 'system', 'outcome', { text: 'Started a side session: ' + wanted.goal, side: id })
+  p.event(origin.thread, origin.id, 'system', 'outcome', {
+    text: (kind === 'idea' ? 'Started an idea: ' : 'Started a side quest: ') + wanted.goal,
+    side: id,
+  })
   return { side: sideById(p, id)!, existing: false }
 }
 
