@@ -31,6 +31,7 @@ export function useNavigation({
 }) {
   const {
     pack,
+    packs,
     currentCenterAccess,
     thread,
     page,
@@ -224,7 +225,26 @@ export function useNavigation({
       setInspected(a.id)
     }
   }
-  return { nav, selectPack, openCenterHome, goWorkspace, M, inspect }
+  function openSettings() {
+    if (!pack) {
+      const last = lastOrdinaryPack.current || localStorage.getItem('pack')
+      const id = (packs.find((p) => p.id === last) ?? packs[0])?.id
+      if (id) selectPack(id, undefined, { pack: id, page: 'Settings', thread: '', maintenance: false })
+      return
+    }
+    closeTools()
+    setInspected('')
+    goWorkspace('Settings')
+  }
+  return {
+    nav,
+    selectPack,
+    openCenterHome,
+    goWorkspace,
+    M,
+    inspect,
+    openSettings: pack || packs.length ? openSettings : undefined,
+  }
 }
 
 export type NavigationState = ReturnType<typeof useNavigation>

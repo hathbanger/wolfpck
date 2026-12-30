@@ -36,6 +36,26 @@ export function recordRunnerResult(
   else db.prepare('insert or replace into watch_runner_checks values(?,?,?,?,?)').run(task, head, path, outcome, at)
 }
 
+/** Apart from the results above: the Workshop hands those on as test files and advice learns from them, and a suite is no file. */
+export function recordSuiteResult(
+  db: DatabaseSync,
+  task: string,
+  head: string,
+  script: string,
+  outcome: string,
+  baseline: boolean,
+  at: number,
+) {
+  db.prepare('insert into watch_suite_results(task,head,script,baseline,outcome,at) values(?,?,?,?,?,?)').run(
+    task,
+    head,
+    script,
+    Number(baseline),
+    outcome,
+    at,
+  )
+}
+
 export function runnerEvidence(db: DatabaseSync, from: number, to: number) {
   // A test on a different revision cannot establish a result for the one assigned to the repair.
   const trials = hasTrialSchema(db)

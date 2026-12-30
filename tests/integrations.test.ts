@@ -214,6 +214,33 @@ test('a behavior review sends selected package tests to the locked pnpm runner a
   assert.deepEqual(seen, ['Running review', 'Passed review', 'lock pnpm-lock.yaml', note])
 })
 
+test('a behavior suite reports how it ended once, and its name never as a test file', { skip: process.platform !== 'darwin' }, async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'pr-suite-result-')))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const ended = async (suite: string, script = 'node --test suite.test.mjs', paths: string[] = [], signal = AbortSignal.timeout(20000)) => {
+    const root = await mkdtemp(join(parent, 'checkout-'))
+    await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { review: script } }))
+    await writeFile(join(root, 'ci.json'), JSON.stringify({ gates: [{ run: ['npm run review'] }] }))
+    await writeFile(join(root, 'suite.test.mjs'), "import test from 'node:test'; import assert from 'node:assert/strict'\n" + suite)
+    await writeFile(join(root, 'own.test.mjs'), "import test from 'node:test'; test('own', () => { throw Error('no') })")
+    const files: string[] = [], suites: string[] = []
+    const passed = await runSelectedTests(root, paths, signal, {
+      kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
+      supportedTest: 'supported', restrictedTest: 'restricted',
+    }, undefined, (path, outcome) => files.push(path + ' ' + outcome), undefined, undefined, undefined,
+    (name, outcome) => suites.push(name + ' ' + outcome)).then(() => true, () => false)
+    return { passed, files, suites }
+  }
+  const both = "test('supported', () => {}); test('restricted', () => {})"
+  assert.deepEqual(await ended(both), { passed: true, files: [], suites: ['review passed'] })
+  assert.deepEqual(await ended(both, undefined, ['own.test.mjs']), { passed: false, files: ['own.test.mjs failed'], suites: ['review passed'] })
+  assert.deepEqual(await ended("test('supported', () => assert.equal(1, 2)); test('restricted', () => {})"), { passed: false, files: [], suites: ['review test-failed'] })
+  assert.deepEqual(await ended("test('supported', () => {})"), { passed: false, files: [], suites: ['review not-confirmed'] })
+  assert.deepEqual(await ended("import 'missing-fixture-package'"), { passed: false, files: [], suites: ['review test-blocked'] })
+  assert.deepEqual(await ended(both, 'mocha suite.test.mjs'), { passed: false, files: [], suites: ['review not-supported'] })
+  assert.deepEqual((await ended(both, undefined, [], AbortSignal.abort())).suites, [], 'a stopped job is no result')
+})
+
 test('Sentry dashboard and scoped MCP links retain authority, project and time window', () => {
   const s = sentryScope(
     'https://demo.sentry.io/issues/?project=-1&statsPeriod=24h',

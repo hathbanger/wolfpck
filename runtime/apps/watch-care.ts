@@ -1,11 +1,12 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
 import { repairAdvice, trialVersion } from './repair-learning.ts'
-import { heldRepairNeed, repairRestart, restartReason, sortingBrief } from './repair-restarts.ts'
+import { heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, type GivenFeedback } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { mainChatOf, repairActions, sideHolding } from '../side-holds.ts'
 import { feedbackLeft, nameMergeWait, returnHold } from './merge-queue.ts'
 import { managedPRScope, recordManagedPRWait } from './managed-pr-wait.ts'
-import { missingActionsCheck, pendingCheck, pendingSentinelApproval, requiredEntries, requirementMet, workflowGuidance } from './required-checks.ts'
+import { failedCheck } from './pr-observation.ts'
+import { missingActionsCheck, pendingCheck, pendingSentinelApproval, requiredEntries, requirementMet, workflowGuidance, type RequiredEntry } from './required-checks.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { changesToRepair, noteChangeRequests, returnChangeRequests } from '../review-verdicts.ts'
 import type { Pack } from '../store.ts'
@@ -15,7 +16,7 @@ import { issueReviewsRequired, repositoryReviewBots, reviewBots } from '../issue
 
 const ended = new Set(['completed','interrupted','failed','blocked','cancelled'])
 export function careRecord(p: Pack, watch: string) {
-  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,r.missing,r.ability,r.target,r.head repair_head,(select count(*) from watch_repair_rounds again join watch_care_jobs job on job.task=again.task where job.watch=c.watch and again.head=r.head and again.restart!=\'sort\') restarts,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
+  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,r.missing,r.ability,r.target,r.given,r.head repair_head,(select count(*) from watch_repair_rounds again join watch_care_jobs job on job.task=again.task where job.watch=c.watch and again.head=r.head and again.restart!=\'sort\') restarts,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
 }
 
 // A decision is something only the owner can choose. Commands to run, failed reads
@@ -151,6 +152,34 @@ function conflictRepairBuilder(p: Pack, w: Row, s: Row) {
     order by chat.id limit 1`,w.id,s.baseBranch,w.member,w.resources ?? '[]')[0]
 }
 
+/**
+ * The checks that failed on this commit when a repair got its work, by app and name: a rerun has another link. One that
+ * failed for an earlier repair of the commit stays known while it runs again. Pending is not failed.
+ */
+function failedChecks(care: Row, s: Row, required: RequiredEntry[]): string[] {
+  const reported: Row[] = s.checks ?? []
+  const wanted = new Set(required.map((check) => check.name))
+  const failed = [
+    // With automatic merging on, a repair works only on the checks that block the merge.
+    ...reported.filter((check) => !care.merge_enabled || wanted.has(check.name)),
+    ...required.filter((check) => !reported.some((row) => row.name === check.name)),
+  ].filter((check) => failedCheck(check.state))
+  const earlier: string[] =
+    care.given && care.repair_head === s.head ? (JSON.parse(care.given) as GivenFeedback).items : []
+  return [
+    ...new Set([
+      ...earlier.filter((item) => item.startsWith('failed:')),
+      ...failed.map((check) => 'failed:' + (check.appId ?? '') + ':' + check.name),
+    ]),
+  ]
+}
+
+// A repair someone asked for in the app, waiting or running.
+const ownerRepair = (p: Pack, w: Row, s: Row) =>
+  p.rows(`select t.id,t.root,t.owner,t.thread,t.state from tasks t join app_requests r on r.task=t.id
+    where json_extract(r.operation,'$.id') in (?,?) and json_extract(r.operation,'$.action') in (select value from json_each(?))
+    and t.state in ('queued','running') order by (t.state='running') desc,t.rowid limit 1`, 'watch:'+w.id,'github:'+s.providerId,JSON.stringify(repairActions))[0]
+
 export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, resolvedFeedback?: ReadonlySet<string>) {
   const w: Row = {...watch, thread: mainChatOf(p, watch.thread)}
   const bots = issueReviewsRequired(p,w.repository) ? repositoryReviewBots(p,w.repository) : []
@@ -266,14 +295,18 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
     const review = threadsOrDecision || requests.length > 0
     return createHash('sha256').update(JSON.stringify([s.head,s.baseBranch,outstanding.map(c => [c.name,c.appId,c.state,c.url]),review?s.threads:null,review?s.review:null,ci?[...(s.failed??[])].sort():null,conflict,activeFeedback,...actionable.map(t=>[t.id,t.activity]),...requests.map(r=>['verdict',r.review]),...openReviewers.map(name=>[name,s.reviewers[name]]),...recurring])).digest('hex')
   }
+  const given: GivenFeedback = { threads: s.threads ?? 0, items: ['base:'+s.baseBranch, ...(conflict || s.conflicted ? ['conflict'] : []), ...failedChecks(care,s,required),
+    ...(s.review==='CHANGES_REQUESTED' ? ['review:'+s.review] : []), ...(activeFeedback ? ['comment:'+activeFeedback] : []),
+    ...actionable.map(t => 'thread:'+t.id+':'+t.activity), ...asked.map(r => 'verdict:'+r.review),
+    ...openReviewers.map(name => name+':'+JSON.stringify(s.reviewers[name])), ...recurring.map((f:unknown) => 'recurring:'+JSON.stringify(f))] }
   const formatFailure = outstanding.some(check => check.state === 'FAILURE' && check.failedSteps?.some(step => /format|prettier/i.test(step)))
   // UNKNOWN between two conflict readings is not evidence that the dependency cleared.
   // Match every other input, including head, base and new findings. Keep the actual GitHub
   // status untouched for merge decisions and never assert a conflict to a new worker.
   const recalculating = s.mergeable==='UNKNOWN' && s.conflicted && care.signature===signatureFor(true)
   // The last job already had these requests. Without them, the rest would look like a new problem.
-  const given = asked.length || !care.task ? [] : p.rows('select review from watch_change_requests where watch=? and task=? order by review',w.id,care.task) as {review:number}[]
-  const unchanged = given.length > 0 && care.signature===signatureFor(conflict,given)
+  const handed = asked.length || !care.task ? [] : p.rows('select review from watch_change_requests where watch=? and task=? order by review',w.id,care.task) as {review:number}[]
+  const unchanged = handed.length > 0 && care.signature===signatureFor(conflict,handed)
   const signature = recalculating || unchanged ? care.signature : signatureFor(conflict)
   const same = signature === care.signature
   const recordHold = (): undefined => {
@@ -311,7 +344,8 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   // A completed repair already identified its blocker. An expired timer isn't new
   // evidence; keep polling, but allow newly available specialist routes through.
   const recurs = !!s.recurringReviewFiles?.length
-  const held = reported && (sorted || care.dependency && !selectors.length && !scope &&
+  const stands = !selectors.length && !scope && !recurs && !formatFailure && !ownerRepair(p,w,s) && obstacleStands(care,s,given)
+  const held = stands || reported && (sorted || care.dependency && !selectors.length && !scope &&
     (recurs ? care.strategy==='behavior_review' : care.strategy==='repair' && !formatFailure))
   const restart = held ? repairRestart(p,w.id,care,s,conflict,!recurs && builder ? builder.member : w.member) : undefined
   if (held && !restart) return recordHold()
@@ -323,9 +357,7 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   // A newly available recovery route runs on the next poll, even during the old strategy's backoff.
   const newRoute = ['formatter','compare','behavior_review','scope_review'].includes(strategy) && strategy !== care.strategy
   if (same && (care.disposition === 'critical' || (!newRoute && Date.now() < care.next_work))) return
-  const manual = p.rows(`select t.id,t.root,t.owner,t.thread,t.state from tasks t join app_requests r on r.task=t.id
-    where json_extract(r.operation,'$.id') in (?,?) and json_extract(r.operation,'$.action') in (select value from json_each(?))
-    and t.state in ('queued','running') order by (t.state='running') desc,t.rowid limit 1`, 'watch:'+w.id,'github:'+s.providerId,JSON.stringify(repairActions))[0]
+  const manual = ownerRepair(p,w,s)
   if (manual && restart==='sort') return
   if (manual && (manual.state === 'running' || manual.owner !== w.member || manual.thread !== w.thread)) {
     p.run("update watch_care set topic=? where watch=?",topic,w.id)
@@ -398,7 +430,7 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   // One that is made again because it was withdrawn before it ran keeps its age.
   const since = p.rows(`select coalesce(r.queued_at,r.started) at from watch_repair_rounds r join tasks t on t.id=r.task
     where r.task=? and t.epoch=0 and t.state='cancelled'`,care.task)[0]?.at
-  p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency,queued_at,must_run) values(?,?,?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null,since ?? Date.now(),Number(selectors.length>0))
+  p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency,queued_at,must_run,given) values(?,?,?,?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null,since ?? Date.now(),Number(selectors.length>0),JSON.stringify(given))
   p.run('insert into watch_repair_evidence(task,assigned,signature) values(?,?,?)',task,Date.now(),signature)
   // Only an eligible prediction enrolls a PR. Count all later work, including
   // escalations, owner requests and Workshop retests that receive no advice.

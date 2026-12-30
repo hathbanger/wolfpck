@@ -1,11 +1,13 @@
 import { ArrowLeft, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Button } from './Button'
+import { displayTime } from './display-time'
 import { api, type Row } from './cards'
 import { RightSidebar } from './RightSidebar'
 import { SideRecord } from './SideRecord'
 import type { SideHost } from './app/useSideComposer'
 import { StateMark, useReading, useSideLabel } from './side-reading'
-import { needsAttention, openSides, sideWait, stripLines } from './side-lines'
+import { needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from './side-lines'
 import './side-sessions.css'
 
 function useSides(pack: string, thread: string, version: unknown) {
@@ -79,6 +81,29 @@ export function SideStrip({
   )
 }
 
+function SidePanelRow({ side, open, now }: { side: Row; open: (id: string) => void; now: number }) {
+  const wait = sideWait(side)
+  const elapsed = sideElapsed(side, now)
+  return (
+    <button type="button" className="side-line side-panel-row" onClick={() => open(side.id)}>
+      <StateMark state={side.failed ? 'stuck' : side.state} />
+      <span className="side-row-body">
+        <strong className="side-goal">{side.goal}</strong>
+        <span className="side-row-state">{side.failed ? 'Failed' : sideLabel(side, now)}</span>
+        {wait && <span>{wait}</span>}
+        <span className="side-row-meta">
+          <span>
+            Last activity: <time dateTime={side.lastActivity}>{displayTime(side.lastActivity, new Date(now))}</time>
+          </span>
+          <span>
+            Elapsed: {elapsed ? <time dateTime={`PT${elapsed.minutes}M`}>{elapsed.label}</time> : 'Unavailable'}
+          </span>
+        </span>
+      </span>
+    </button>
+  )
+}
+
 function SideList({
   pack,
   thread,
@@ -91,6 +116,14 @@ function SideList({
   open: (id: string) => void
 }) {
   const { value, error } = useSides(pack, thread, version)
+  const [, setTick] = useState(0)
+  const now = Date.now()
+  const hasOpen = value?.sides.some((side) => !side.ended)
+  useEffect(() => {
+    if (!hasOpen) return
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 15_000)
+    return () => window.clearInterval(timer)
+  }, [hasOpen])
   if (!value)
     return (
       <p className="side-empty" role="status">
@@ -111,7 +144,7 @@ function SideList({
       <ul>
         {active.map((side) => (
           <li key={side.id}>
-            <SideLine side={side} open={open} />
+            <SidePanelRow side={side} open={open} now={now} />
           </li>
         ))}
       </ul>
@@ -121,7 +154,7 @@ function SideList({
           <ul>
             {ended.map((side) => (
               <li key={side.id}>
-                <SideLine side={side} open={open} />
+                <SidePanelRow side={side} open={open} now={now} />
               </li>
             ))}
           </ul>
@@ -160,14 +193,20 @@ export function SidePanel({
     <RightSidebar label={id ? 'Side quest' : 'Side quests'} className="side-panel" close={close} defaultWidth={360}>
       <header>
         {id ? (
-          <button type="button" aria-label="All side quests" title="All side quests" onClick={() => open()}>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label="All side quests"
+            title="All side quests"
+            onClick={() => open()}
+          >
             <ArrowLeft size={16} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
         <h2>{id ? 'Side quest' : 'Side quests'}</h2>
-        <button type="button" ref={closeButton} aria-label="Close" onClick={close}>
+        <Button type="button" variant="ghost" ref={closeButton} aria-label="Close" onClick={close}>
           <X size={16} aria-hidden="true" />
-        </button>
+        </Button>
       </header>
       {id ? (
         <SideRecord

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openSides, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
+import { openSides, sideElapsed, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
 
 const sides = ['sleeping', 'working', 'stuck', 'needs you', 'working'].map((state, id) => ({ id, state }))
 
@@ -61,6 +61,16 @@ test('an ended session says whether its goal was met, and only a proven one', ()
   assert.equal(label('stopped', false), 'Ended before it was done')
   assert.equal(label('returned'), 'Ended')
   assert.equal(label('sleeping'), 'Asleep')
+})
+
+test('panel elapsed time advances only while the quest is open', () => {
+  const started = '2026-01-01T10:00:00.000Z'
+  const ended = '2026-01-01T11:05:00.000Z'
+  const now = Date.parse('2026-01-02T12:06:00.000Z')
+  assert.deepEqual(sideElapsed({ started }, now), { minutes: 1566, label: '1d 2h 6m' })
+  assert.deepEqual(sideElapsed({ started, ended }, now), { minutes: 65, label: '1h 5m' })
+  assert.deepEqual(sideElapsed({ started }, Date.parse(started) + 10_000), { minutes: 0, label: '<1m' })
+  assert.equal(sideElapsed({ started: 'invalid' }, now), null)
 })
 
 test('waiting on a teammate shows who, how long and what is happening', () => {

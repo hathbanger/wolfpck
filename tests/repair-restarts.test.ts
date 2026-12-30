@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { liveGithubIssues } from '../runtime/ceremony-services.ts'
 import { Pack } from '../runtime/store.ts'
+import { toolOutput } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../runtime/toolkit/host.ts'
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
 import { restartLimits } from '../runtime/apps/repair-restarts.ts'
@@ -28,7 +30,7 @@ function pack(t: { after: (fn: () => void) => void }, agents = 1) {
   return { p, members }
 }
 
-async function pull(p: Pack, member: string, number: number) {
+async function pull(p: Pack, member: string, number: number, change: Record<string, unknown> = {}) {
   const url = 'https://github.com/org/repo/pull/' + number
   const tracking = {
     ci: 'SUCCESS',
@@ -44,7 +46,8 @@ async function pull(p: Pack, member: string, number: number) {
     assignees: [],
     threads: 0,
     latestInline: null,
-    checks: [],
+    checks: [] as object[],
+    ...change,
   }
   const lookup = async () => ({
     configuredRepository: 'org/repo',
@@ -96,7 +99,7 @@ async function pull(p: Pack, member: string, number: number) {
     )
     p.run("update tasks set state='completed' where id=?", id)
   }
-  const poll = async (change: Partial<typeof tracking> = {}, expire = true) => {
+  const poll = async (change: Partial<typeof tracking> & Record<string, unknown> = {}, expire = true) => {
     Object.assign(tracking, change)
     if (expire) p.run('update watch_care set next_work=0 where watch=?', watch)
     const task = dispatchWatch(p, Date.now(), watch)
@@ -211,6 +214,196 @@ test('a new ability can restart failing checks while the conflict is uncertain',
   assert.equal(f.job().id, round.id)
 })
 
+const check = (name: string, state: string, run: number, appId = 1) => ({
+  name,
+  appId,
+  state,
+  url: 'https://github.com/org/repo/actions/runs/' + run + '/job/1',
+})
+const observed = (...checks: ReturnType<typeof check>[]) => {
+  const failed = checks.filter(({ state }) => state === 'FAILURE').map(({ name }) => name)
+  const ci = failed.length ? 'FAILURE' : checks.some(({ state }) => state === 'IN_PROGRESS') ? 'PENDING' : 'SUCCESS'
+  return { ci, failed, checks, requiredChecks: { complete: true, checks } }
+}
+const failing = (name: string, run: number) => observed(check(name, 'FAILURE', run))
+const held = async (t: Parameters<typeof pack>[0], missing: string, change = {}) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1, { ...failing('unit', 1), ...change })
+  await f.report(missing)
+  await f.poll()
+  assert.equal(f.jobs(), 1)
+  return { p, f }
+}
+
+for (const missing of ['checkout', 'edit', 'tests'])
+  test(`a check that ran again or changed does not release a repair that lacks: ${missing}`, async (t) => {
+    const { f } = await held(t, missing)
+    await f.poll(failing('unit', 2))
+    await f.poll(observed(check('unit', 'IN_PROGRESS', 3)))
+    await f.poll(observed(check('unit', 'SUCCESS', 3)))
+    await f.poll(failing('unit', 4))
+    await f.poll({ mergeable: 'UNKNOWN' })
+    await f.poll({ mergeable: 'CONFLICTING' })
+    assert.equal(f.jobs(), 1)
+  })
+
+for (const missing of ['checks', 'access'])
+  test(`a changed check still starts a repair again that lacks: ${missing}`, async (t) => {
+    const { f } = await held(t, missing)
+    await f.poll(failing('unit', 2))
+    assert.equal(f.jobs(), 2)
+  })
+
+test('a check that fails for the first time releases an obstacle, once', async (t) => {
+  const { f } = await held(t, 'tests', observed(check('unit', 'FAILURE', 1), check('types', 'IN_PROGRESS', 1)))
+  await f.poll(observed(check('unit', 'FAILURE', 2), check('types', 'SUCCESS', 1)))
+  assert.equal(f.jobs(), 1, 'pending checks that pass bring nothing to fix')
+  await f.poll(observed(check('unit', 'FAILURE', 2), check('types', 'FAILURE', 2)))
+  assert.equal(f.jobs(), 2)
+  await f.report('tests')
+  await f.poll(observed(check('unit', 'FAILURE', 3), check('types', 'FAILURE', 3)))
+  assert.equal(f.jobs(), 2, 'the second repair was given both')
+  await f.poll(observed(check('unit', 'FAILURE', 3), check('types', 'FAILURE', 3), check('types', 'FAILURE', 3, 2)))
+  assert.equal(f.jobs(), 3, 'another app’s check with that name is another check')
+})
+
+test('a check that was running again when a repair started is still known from the one before', async (t) => {
+  const { f } = await held(t, 'tests')
+  await f.poll(observed(check('unit', 'IN_PROGRESS', 2), check('types', 'FAILURE', 1)))
+  assert.equal(f.jobs(), 2)
+  await f.report('tests')
+  await f.poll(observed(check('unit', 'FAILURE', 2), check('types', 'FAILURE', 1)))
+  assert.equal(f.jobs(), 2)
+})
+
+test('a new commit releases an obstacle', async (t) => {
+  const { f } = await held(t, 'tests')
+  await f.poll({ head: 'b'.repeat(40) })
+  assert.equal(f.jobs(), 2)
+})
+
+test('new feedback releases an obstacle, and feedback that was settled does not', async (t) => {
+  const thread = (id: string, activity: string) => ({
+    id,
+    activity,
+    path: 'a.ts',
+    url: 'https://github.com/org/repo/pull/1#discussion_r' + id,
+    reviewer: false,
+  })
+  const both = [thread('1', 'a'), thread('2', 'a')]
+  const { f } = await held(t, 'tests', { threads: 2, openThreads: both })
+  await f.poll({ ...failing('unit', 2), threads: 1, openThreads: both.slice(1) })
+  assert.equal(f.jobs(), 1, 'one thread was resolved')
+  await f.poll({ openThreads: [thread('2', 'b')] })
+  assert.equal(f.jobs(), 2, 'someone wrote in the other')
+  await f.report('tests')
+  await f.poll({ threads: 2, openThreads: [thread('2', 'b'), thread('3', 'a')] })
+  assert.equal(f.jobs(), 3, 'a new thread')
+  await f.report('tests')
+  await f.poll({ ...failing('unit', 4), review: 'CHANGES_REQUESTED' })
+  assert.equal(f.jobs(), 4, 'a reviewer asked for changes')
+})
+
+test('a raised ability releases an obstacle after its checks changed', async (t) => {
+  const { p, f } = await held(t, 'tests')
+  await f.poll(failing('unit', 2))
+  p.run('update watch_repair_rounds set ability=0')
+  await f.poll(failing('unit', 3))
+  assert.equal(f.jobs(), 2)
+  assert.match(p.one('select restart from watch_repair_rounds where task=?', f.job().id).restart, /^ability:tests:/)
+})
+
+test('a new conflict releases an obstacle', async (t) => {
+  const { f } = await held(t, 'tests', { mergeable: 'MERGEABLE' })
+  await f.poll(failing('unit', 2))
+  assert.equal(f.jobs(), 1)
+  await f.poll({ mergeable: 'CONFLICTING', baseTip: tip(2) })
+  assert.equal(f.jobs(), 2)
+  assert.match(f.job().input, /merge conflicts/)
+})
+
+test('a conflict that went away releases the checkout that could not merge it', async (t) => {
+  const { f } = await held(t, 'checkout')
+  await f.poll({ mergeable: 'MERGEABLE' })
+  assert.equal(f.jobs(), 2)
+  assert.doesNotMatch(f.job().input, /merge conflicts/)
+})
+
+test('a moved target releases a checkout that could not merge, not a missing place to run tests', async (t) => {
+  const checkout = await held(t, 'checkout')
+  await checkout.f.poll({ ...failing('unit', 2), baseTip: tip(2) })
+  assert.equal(checkout.f.jobs(), 2)
+  const tests = await held(t, 'tests')
+  await tests.f.poll({ ...failing('unit', 2), baseTip: tip(2) })
+  assert.equal(tests.f.jobs(), 1)
+  assert.match(tests.f.summary(), /^Needs a place to run its tests/)
+})
+
+test('the owner can start a repair past its obstacle', async (t) => {
+  const { p, f } = await held(t, 'tests')
+  await f.poll(failing('unit', 2))
+  assert.equal(f.jobs(), 1)
+  const { controlRevision } = packPullRequestWatches(p).watches.find((row) => row.id === f.watch)!
+  assert.equal(retryPullRequestCare(p, f.watch, controlRevision!), true)
+  assert.equal(f.jobs(), 2)
+})
+
+test('a repair from before feedback was saved with it still starts again when a check changes', async (t) => {
+  const { p, f } = await held(t, 'tests')
+  p.run('update watch_repair_rounds set given=null')
+  await f.poll(failing('unit', 2))
+  assert.equal(f.jobs(), 2)
+})
+
+test('a GitHub read tells a watch where the target branch is', async () => {
+  const item = {
+    __typename: 'PullRequest',
+    id: 'PR_1',
+    number: 1,
+    title: 'PR 1',
+    prState: 'OPEN',
+    updatedAt: '2026-12-30T00:00:00Z',
+    url: 'https://github.com/org/repo/pull/1',
+    author: { login: 'ada', __typename: 'User' },
+    baseRefName: 'main',
+    headRefOid: 'a'.repeat(40),
+    baseRef: { target: { oid: tip(2) } },
+    mergeable: 'CONFLICTING',
+    isDraft: false,
+    body: '',
+    labels: { nodes: [] },
+    assignees: { nodes: [] },
+    comments: { totalCount: 0, nodes: [] },
+    reviews: { totalCount: 0, nodes: [] },
+    reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
+    commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: null } }] },
+  }
+  const read = await liveGithubIssues(
+    'org/repo',
+    undefined,
+    1,
+    AbortSignal.timeout(5000),
+    undefined,
+    'issue',
+    false,
+    false,
+    undefined,
+    async () => ({ data: { repository: { id: 'R_1', nameWithOwner: 'org/repo', homepageUrl: null, item } } }),
+  )
+  // Tools only pass on what their output names.
+  const seen = toolOutput('github.issues').parse({
+    ...read,
+    repository: read.canonical,
+    configuredRepository: read.canonical,
+    tracker: read.canonical,
+    homepage: '',
+    checkedAt: Date.now(),
+  }) as {
+    issues: { tracking: { baseTip: string } }[]
+  }
+  assert.equal(seen.issues[0].tracking.baseTip, tip(2))
+})
+
 test('a waiting report has to say what is missing', async (t) => {
   const { p, members } = pack(t)
   const f = await pull(p, members[0], 1)
@@ -266,7 +459,7 @@ const followed = (url: string, head: string) => ({
     review: '',
     mergeable: 'CONFLICTING',
     failed: [],
-    checks: [],
+    checks: [] as object[],
     threads: 1,
     threadExamples: [
       {

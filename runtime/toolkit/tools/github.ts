@@ -562,6 +562,8 @@ export const githubTools = {
               linked: z.array(str),
               failed: z.array(str),
               head: str,
+              // Without it a repair held by a conflict never learns that the target branch moved.
+              baseTip: str.optional(),
             })
             .optional(),
           excerpt: str,

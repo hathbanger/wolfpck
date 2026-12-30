@@ -35,11 +35,24 @@
 @keyframes side-breathe { 50% { opacity: .65; } }
 @keyframes side-ripple { from { opacity: .6; transform: scale(1); } 80%, to { opacity: 0; transform: scale(3); } }
 .side-more { flex: none; height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; color: var(--quiet); }
-.side-panel > header { display: flex; align-items: center; gap: 6px; height: 65px; flex: none; padding: 0 14px 0 20px; -webkit-app-region: drag; }
-.side-panel > header h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
-.side-panel > header button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--quiet); -webkit-app-region: no-drag; }
-.side-panel > header button:first-child { margin-inline-start: -8px; }
-.side-panel > header button:hover { background: var(--hover); }
+.side-panel > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding: 18px 16px 14px;
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+}
+.side-panel > header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+}
+.side-panel > header button {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
 .side-chat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .side-head { flex: none; padding: 0 20px 12px; border-bottom: 1px solid var(--line); }
 .side-head h3 { margin: 0; max-height: 7.5em; overflow: auto; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
@@ -74,14 +87,52 @@
 .side-ends button:hover:not(:disabled) { background: var(--hover); }
 .side-ends button:disabled { color: inherit; }
 .side-failed { flex: none; margin: 0; padding: 8px 20px; font-size: 12.5px; }
-.side-list { overflow: auto; padding: 0 12px 20px; }
-.side-list summary { padding: 14px 8px 6px; font-size: 12px; color: var(--quiet); }
-.side-empty { margin: 0; padding: 0 8px 12px; font-size: 13px; color: var(--quiet); }
-.side-panel > .side-empty { padding-inline: 20px; }
+.side-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 16px;
+}
+.side-list summary {
+  padding-block: 16px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.side-empty {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.side-panel > .side-empty { padding-inline: 16px; }
 .side-record-link { margin-inline-start: 8px; color: var(--blue); font-weight: 600; }
-.side-list .side-line { flex-wrap: wrap; width: 100%; height: auto; padding-block: 6px; row-gap: 1px; }
-.side-list .side-goal { flex: 1 1 calc(100% - 30px); white-space: normal; overflow-wrap: anywhere; }
-.side-list .side-state { margin-inline-start: 23px; }
+.side-list li { border-bottom: 1px solid var(--line); }
+.side-list .side-panel-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 12px 8px;
+  font-size: 13px;
+}
+.side-panel-row > .side-row-body {
+  display: grid;
+  gap: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.side-row-state { color: var(--ink); }
+.side-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
 .side-now > .side-wait { flex: 1; font-weight: 400; color: var(--quiet); overflow-wrap: anywhere; }
 
 /* It is the same chat, so it wears the same Pack color. */

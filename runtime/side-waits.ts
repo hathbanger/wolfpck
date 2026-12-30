@@ -97,7 +97,8 @@ function pullFacts(p: Pack, scope: WaitScope, url: string, s: Row): PullFacts {
     review: JSON.stringify([s.review ?? '', others(s.latestReview), ...(verdict ? [verdict.review] : [])]),
     comment: JSON.stringify([others(s.latestComment), others(s.latestInline)]),
     head: String(s.head ?? ''),
-    target: JSON.stringify([s.baseBranch ?? '', s.baseTip ?? '', s.mergeable === 'CONFLICTING']),
+    // Not the target's own commit: a busy branch would wake the session at every merge. Saved waits have '' there.
+    target: JSON.stringify([s.baseBranch ?? '', '', s.mergeable === 'CONFLICTING']),
     merged: String(s.state === 'MERGED'),
     closed: String(s.state === 'CLOSED'),
   }

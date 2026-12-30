@@ -71,6 +71,7 @@ export function Launchers({
             goWorkspace(value, section)
           }}
           modal={M}
+          openSettings={navigation.openSettings}
           selectPack={selectPack}
           upload={() => filePicker.current?.click()}
           ask={() => askTeammate()}

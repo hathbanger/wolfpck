@@ -1,5 +1,5 @@
 import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
-import { recordRunnerResult } from '../apps/repair-learning.ts'
+import { recordRunnerResult, recordSuiteResult } from '../apps/repair-learning.ts'
 import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
@@ -149,6 +149,12 @@ const missingModules = (error: unknown) =>
   [...failureOutput(error).matchAll(/Cannot find (?:module|package) '([^']+)'/g)].map(([,name]) => name)
 const suitePassed = (fix: BehaviorFix) => 'Passed '+fix.ciScript+' · '+fix.supportedTest+' · '+fix.restrictedTest
 
+// What kept a suite from passing: the runner's own code when it ran and failed, else why there is no answer.
+const suiteOutcome = (error: unknown) =>
+  error instanceof LeftToCi ? 'left-to-ci' :
+  !(error instanceof KitError) ? 'error' :
+  error.code ?? (error.outcome === 'setup_required' ? 'not-supported' : 'not-confirmed')
+
 // Run selected tests against a disposable copy of the staged tree. The test process
 // cannot read user accounts, access the network, or alter the commit being published.
 const isolatedTestLimit = 90_000
@@ -163,6 +169,7 @@ export async function runSelectedTests(
   trustedLock?: TrustedPackageLock,
   output?: BuildOutput,
   fixturePath?: string,
+  recordSuite?: (script: string, outcome: string) => void,
 ) {
   if (!paths.length && !behavior) return []
   if (process.platform !== 'darwin')
@@ -190,6 +197,11 @@ export async function runSelectedTests(
   const tools = await fs.mkdtemp(join(dirname(scratch),'test-tools-'))
   const writable = behavior ? await fs.mkdtemp(join(dirname(scratch),'test-output-')) : scratch
   const results: string[] = []
+  let suiteEnded = false
+  const suiteEnd = (outcome: string) => {
+    if (behavior && !suiteEnded) recordSuite?.(behavior.ciScript,outcome)
+    suiteEnded = true
+  }
   const left = (path: string, why: string) => {
     results.push(leftToCi(path,why))
     output?.('status',leftToCi(path,why))
@@ -305,6 +317,7 @@ export async function runSelectedTests(
       }
       if (!runs.length) {
         verifyReviewCases(titles,behavior)
+        suiteEnd('passed')
         results.push(suitePassed(behavior))
       }
       if (suite.unconfirmed)
@@ -369,7 +382,8 @@ export async function runSelectedTests(
               said ? ' It reported: '+said : ''),
         )
       }
-      if (!run.suite) record?.(run.label, 'passed')
+      if (run.suite) suiteEnd('passed')
+      else record?.(run.label, 'passed')
       results.push(run.suite && behavior ? suitePassed(behavior) : 'Passed ' + run.label)
       output?.('status','Passed '+run.label)
     }
@@ -379,6 +393,9 @@ export async function runSelectedTests(
       await packageTests()
     }
     return results
+  } catch (error) {
+    if (!signal.aborted) suiteEnd(suiteOutcome(error))
+    throw error
   } finally {
     await workspace?.close()
     await fs.rm(tools,{recursive:true,force:true})
@@ -1078,7 +1095,11 @@ export async function pullRequest(
           if (!c.care) return
           guard()
           recordRunnerResult(p.db,c.care.task,sha,path,outcome,!!baseline,Date.now())
-        }, trustedLock,output,fixturePath)
+        }, trustedLock,output,fixturePath, (script, outcome) => {
+          if (!c.care) return
+          guard()
+          recordSuiteResult(p.db,c.care.task,sha,script,outcome,!!baseline,Date.now())
+        })
       try {
         const ran = await execute(scratch)
         if (syncBase && action==='update' && !ran.some(line => line.startsWith('Passed ')))

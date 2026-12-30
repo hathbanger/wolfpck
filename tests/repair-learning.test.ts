@@ -10,6 +10,7 @@ import { compareTrial, repairRounds, score, type Round } from '../runtime/apps/r
 import {
   RepairHistory,
   recordRunnerResult,
+  recordSuiteResult,
   runnerEvidence,
   repairAdvice,
   trialVersion,
@@ -322,6 +323,32 @@ test('a Pack records both trial arms, isolates manual work, retains failures and
   assert.match(html, /Recurring session issues/)
   assert.match(html, /Missing workflow file/)
   assert.doesNotMatch(html, /<bad & name>|calculator\.test|org\/demo|Run unit tests/)
+})
+
+test('suite results are kept beside the test files, where neither advice nor the Workshop reads them', (t) => {
+  const { p } = tempPack(t)
+  const thread = p.agent('Watcher', 'Watches PRs', 'W', { provider: 'ollama', model: 'fixture' })
+  const task = p.message(thread, 'Repair')
+  p.run(
+    `insert into github_watches(id,thread,member,repository,number,url,resources,snapshot,status,checked,next_at)
+    values('w',?,(select owner from threads where id=?),'org/repo',1,'https://github.com/org/repo/pull/1','[]','{}','watching',0,0)`,
+    thread,
+    thread,
+  )
+  p.run("insert into watch_care(watch) values('w')")
+  p.run("insert into watch_care_jobs values(?,'w','')", task)
+  p.run("insert into watch_repair_rounds(task,head,strategy) values(?,?,'repair')", task, 'a'.repeat(40))
+  recordSuiteResult(p.db, task, 'a'.repeat(40), 'ci:gates:test', 'test-denied', false, 1)
+  recordSuiteResult(p.db, task, 'a'.repeat(40), 'ci:gates:test', 'passed', true, 2)
+  assert.deepEqual(
+    p.rows('select script,outcome,baseline from watch_suite_results order by at').map((row) => ({ ...row })),
+    [
+      { script: 'ci:gates:test', outcome: 'test-denied', baseline: 0 },
+      { script: 'ci:gates:test', outcome: 'passed', baseline: 1 },
+    ],
+  )
+  assert.equal(p.one('select count(*) n from watch_runner_checks').n, 0)
+  assert.equal(p.one('select count(*) n from watch_runner_setup').n, 0)
 })
 
 test('session report counts repeats within a Pack and period and omits text and paths', (t) => {

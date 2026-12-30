@@ -90,7 +90,29 @@ export function listSides(p: Pack, thread: string) {
     on: sideSessionsOn(p),
     sides: sideSummaries(p, thread, 40).map((summary) => {
       const side = sideById(p, summary.id)!
-      return { ...summary, thread: side.thread, ...sideStatus(p, side) }
+      // Use timestamps from the same record as the detail panel, not the time the list was fetched.
+      const { at } = p.one(
+        `select max(at) at from (
+          select max(e.at) at from events e where e.thread=?
+            and not exists(select 1 from hidden_messages h where h.event=e.id)
+          union all select max(at) from side_calls where side=?
+          union all select max(at) from side_returns where side=?
+          union all select max(max(at,coalesce(slept,at),coalesce(ended,at))) from side_waits where side=?
+        )`,
+        side.thread,
+        side.id,
+        side.id,
+        side.id,
+      )
+      const { state: taskState } = sideTask(p, side)
+      return {
+        ...summary,
+        thread: side.thread,
+        ...sideStatus(p, side),
+        lastActivity: new Date(Math.max(side.created, side.closed ?? 0, side.woken ?? 0, at ?? 0)).toISOString(),
+        failed:
+          taskState === 'failed' || (summary.state === 'resting' && ['blocked', 'interrupted'].includes(taskState)),
+      }
     }),
   }
 }

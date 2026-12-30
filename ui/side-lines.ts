@@ -25,6 +25,18 @@ export function sideLabel({ state, met, waitingOn }: Row, now = Date.now()): str
   return 'Waiting on ' + who + (minutes > 0 ? ' · ' + elapsed : '')
 }
 
+/** Time since creation, frozen at closure even when the list is reopened later. */
+export function sideElapsed({ started, ended }: Row, now = Date.now()) {
+  const from = Date.parse(started)
+  const to = ended == null ? now : Date.parse(ended)
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null
+  const minutes = Math.max(0, Math.floor((to - from) / 60_000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor(minutes / 60) % 24
+  const label = [days && `${days}d`, hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`].filter(Boolean).join(' ')
+  return { minutes, label: label || '<1m' }
+}
+
 const order = ['needs you', 'stuck', 'waiting', 'working', 'returning', 'stopping', 'sleeping']
 export const needsAttention = (side: Row) => side.state === 'needs you' || side.state === 'stuck'
 

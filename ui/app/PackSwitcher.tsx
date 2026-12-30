@@ -25,23 +25,12 @@ export function PackSwitcher({
   links: ConversationLinksState
   packList: PackDirectoryState
 }) {
-  const { packs, pack, loading, canCreatePack, page, closeTools, setInspected, E, data, Page, lastOrdinaryPack } = shell
+  const { packs, pack, loading, canCreatePack, page, closeTools, setInspected, E, data, Page } = shell
   const { enterCenter } = gate
   const { leftMenus } = menus
-  const { M, goWorkspace, openCenterHome, selectPack } = navigation
+  const { M, openCenterHome, selectPack, openSettings } = navigation
   const { openWorkshop } = links
   const { refreshPackRail } = packList
-  function openSettings() {
-    if (!pack) {
-      const last = lastOrdinaryPack.current || localStorage.getItem('pack')
-      const id = (packs.find((p) => p.id === last) ?? packs[0]).id
-      selectPack(id, undefined, { pack: id, page: 'Settings', thread: '', maintenance: false })
-      return
-    }
-    closeTools()
-    setInspected('')
-    goWorkspace('Settings')
-  }
   return (
     <PacksColumn
       packs={packs}
@@ -55,7 +44,7 @@ export function PackSwitcher({
       settingsOpen={page === 'Settings'}
       workshop={() => void openWorkshop().catch((e) => E(e.message))}
       workshopOpen={!!data?.workshop}
-      openSettings={pack || packs.length ? openSettings : undefined}
+      openSettings={openSettings}
       select={(id, notifications) => {
         if (id !== pack) {
           let resume: DesktopNavigation | undefined

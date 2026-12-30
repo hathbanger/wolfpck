@@ -195,6 +195,12 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(refusalSchema)
     },
   },
+  // The feedback and failed checks a repair was given, so a held one can tell new ones from a check that merely ran again.
+  'repair-feedback': {
+    up(p) {
+      p.db.exec('alter table watch_repair_rounds add column given text')
+    },
+  },
   'repair-restarts': {
     up(p) {
       p.db.exec(`alter table watch_repair_rounds add column missing text;
@@ -355,6 +361,14 @@ export const migrations: Record<string, Migration> = {
         a.root,w.next_at+3600000 from github_watches w left join watch_agent_stops a on a.watch=w.id and a.generation=w.generation
         where w.status in ('stopped','paused')`)
       // The version before this one still reads and writes watch_agent_stops, so going back to it keeps working.
+    },
+  },
+  'watch-suite-results': {
+    up(p) {
+      p.db.exec(`create table watch_suite_results(
+        task text not null references watch_repair_rounds(task) on delete cascade, head text not null, script text not null,
+        baseline integer not null, outcome text not null, at integer not null);
+        create index watch_suite_results_task on watch_suite_results(task)`)
     },
   },
   'watering-followups': {

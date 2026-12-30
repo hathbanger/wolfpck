@@ -101,7 +101,7 @@ function App() {
   const links = useConversationLinks({ shell, gate, overlays, view, project, navigation })
   const pointing = usePointSelection({ shell, navigation })
   const attachments = useFileDrafts({ shell, overlays, view, compose, navigation })
-  const commands = useCommandShortcut({ shell, overlays })
+  const commands = useCommandShortcut({ shell, overlays, openSettings: navigation.openSettings })
   const packList = usePackDirectory({ shell, feed, navigation })
   useBuildArrival({ setup, navigation, packList })
   const actions = useActions({ shell, overlays, compose, feed, navigation })

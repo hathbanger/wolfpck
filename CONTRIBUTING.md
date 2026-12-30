@@ -93,7 +93,7 @@ Run `node --test tests/x-browser.test.ts` to exercise the browser actions in Chr
 
 TypeScript and JavaScript under `runtime/`, `server/`, `ui/`, `tests/`, `scripts/`, `desktop/` and `console/` use Prettier with `.prettierrc.json` (no semicolons, single quotes, 120 columns).
 
-- `npm run format` formats every file that is in scope. `npm run format:check` checks all of them. CI runs `npm run format:check:changed` right after typechecking: it checks only the files the pull request adds or changes, so one unformatted file on `main` cannot fail everyone else.
+- `npm run format` formats every file that is in scope. `npm run format:check` checks all of them. CI runs `npm run format:check:changed` right after typechecking: it checks only the files the pull request adds or changes, so one unformatted file on `main` cannot fail everyone else. On your machine it covers every commit since your branch left `origin/main` and prints the base it used. To compare with another commit, run `npm run format:check:changed -- <commit>`.
 - A new file is in scope from its first commit. When an agent in a Pack opens or updates a pull request, the PR tools format the in-scope files it edited (`format:check:changed` in `package.json` turns that on).
 - `.prettierignore` ends with the list of older files that are not formatted yet. Leave a listed file's layout alone when you edit it; do not reformat it inside a feature change.
 - `npm run format:cold` formats the listed files that nobody is working on (no open pull request, unchanged in the last 200 commits on `main`, not named in a test that reads files) and removes them from the list. Run it on its own branch and open a pull request that contains nothing else. `--dry-run` reports the count.

@@ -9,6 +9,27 @@ export const repairAbilities: Partial<Record<MissingReason, number>> = { checkou
 
 export const restartLimits = { perHead: 3, perPack: 3, perAgent: 1, spacing: [0, 6 * 3600000, 24 * 3600000] }
 
+// What these stand for does not change when a check runs again. Missing access can be a rate limit that passes, so it still
+// starts again with the checks, like a repair that waits for one.
+const obstacles = new Set<unknown>(['checkout', 'edit', 'tests'])
+
+// Moving the target branch changes what conflicts, but does not bring a place to run tests.
+const targetMatters = (care: Row) => care.missing !== 'tests'
+
+export type GivenFeedback = { threads: number; items: string[] }
+
+/**
+ * Whether the last repair of this commit stopped at something that still stands. A check that runs again, waits or passes
+ * changes nothing. Feedback or a failed check it was not given releases it, and so does a conflict that appears or goes away. repairRestart decides about a raised ability or a moved target.
+ */
+export function obstacleStands(care: Row, s: Row, now: GivenFeedback) {
+  if (care.state !== 'completed' || care.disposition !== 'waiting' || care.strategy !== 'repair') return false
+  if (!care.dependency || !obstacles.has(care.missing) || care.repair_head !== s.head || !care.given) return false
+  const before: GivenFeedback = JSON.parse(care.given)
+  if (s.mergeable === 'MERGEABLE' && before.items.includes('conflict')) return false
+  return now.threads <= before.threads && now.items.every((item) => before.items.includes(item))
+}
+
 const needs: Record<Exclude<MissingReason, 'person'>, string> = {
   checkout: 'a merge that the repair checkout cannot do',
   edit: 'a change to a file the agent may not edit',
@@ -36,7 +57,7 @@ export function heldRepairNeed(care: Row, s: Row): { text: string; held: boolean
   // Without a named dependency the ordinary backoff still tries again, and a check that finishes is seen on the next poll.
   if (!care.dependency || care.missing === 'checks' || care.strategy !== 'repair') return
   const newer = (repairAbilities[care.missing as MissingReason] ?? 0) > (care.ability ?? 0)
-  if (care.restarts < restartLimits.perHead && (s.mergeable === 'CONFLICTING' || newer)) return
+  if (care.restarts < restartLimits.perHead && ((s.mergeable === 'CONFLICTING' && targetMatters(care)) || newer)) return
   return { text: 'Needs ' + needs[care.missing as keyof typeof needs], held: false }
 }
 
@@ -79,7 +100,7 @@ export function repairRestart(
       ? 'sorted'
       : version > (care.ability ?? 0)
         ? 'ability:' + care.missing + ':' + version
-        : target && care.target && target !== care.target && 'target:' + target
+        : targetMatters(care) && target && care.target && target !== care.target && 'target:' + target
   if (!change) return
   const past = rounds.filter((row) => row.head === s.head && row.strategy !== 'sort')
   if (past.length >= restartLimits.perHead || past.some((row) => row.restart === change)) return

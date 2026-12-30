@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { setSideSessions, sideById, startSide, stopOrphanedSides, stopSide } from '../runtime/side-sessions.ts'
+import { listSides } from '../runtime/side-owner.ts'
 import { limits } from '../runtime/store.ts'
 import { tempPack } from './fixtures/pack.ts'
 
@@ -36,6 +37,30 @@ test('a side session needs the setting, a main chat and a parent that is not a s
   const job = f.p.one('select * from tasks where thread=?', side.thread)
   assert.throws(() => f.side(job, 'Watch more'), /cannot start another/)
   assert.equal(f.p.rows('select 1 from app_threads where id=?', side.thread).length, 0)
+})
+
+test('the owner list exposes recorded activity and failure for the requested chat', (t) => {
+  const f = fixture(t)
+  const origin = f.message()
+  const side = f.side(origin, 'Watch it')
+  const other = f.side(f.message('Other chat', 'Tally'), 'Not in this list')
+  const started = new Date(side.created).toISOString()
+  const activity = side.created + 60_000
+  const event = f.p.event(side.thread, null, side.member, 'text', { text: 'Still checking' })
+  f.p.run('update events set at=? where id=?', activity, event)
+  f.p.run("update tasks set state='failed' where root=?", side.root)
+
+  const { sides } = listSides(f.p, side.parent)
+  assert.deepEqual(
+    sides.map(({ id }) => id),
+    [side.id],
+  )
+  assert.equal(sides[0]?.goal, side.goal)
+  assert.equal(sides[0]?.started, started)
+  assert.equal(sides[0]?.lastActivity, new Date(activity).toISOString())
+  assert.equal(sides[0]?.state, 'stuck')
+  assert.equal(sides[0]?.failed, true)
+  assert.equal(listSides(f.p, other.parent).sides[0]?.failed, false)
 })
 
 test('a second start on the same subject returns the open one, and a closed one frees it', (t) => {

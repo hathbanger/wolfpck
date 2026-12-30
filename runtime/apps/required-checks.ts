@@ -69,7 +69,7 @@ export function workflowGuidance(entries: {location?: RequiredWorkflow['location
   ].filter(Boolean).join(' ')
 }
 
-type RequiredEntry = RequiredCheck & {workflow?: boolean; definedIn?: string; location?: RequiredWorkflow['location']; source?: number; ref?: string}
+export type RequiredEntry = RequiredCheck & {workflow?: boolean; definedIn?: string; location?: RequiredWorkflow['location']; source?: number; ref?: string}
 export function requiredEntries(policy?: RequiredChecks): RequiredEntry[] {
   return [...(policy?.checks ?? []), ...(policy?.workflows ?? []).map(w => ({
     ...workflowSource(w), state: w.state, workflow: true, ...(w.url && { url: w.url }),

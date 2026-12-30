@@ -254,6 +254,25 @@ try {
   const all = page.getByRole('complementary', { name: 'Side quests' })
   await expect(all.locator('.side-line:visible')).toHaveCount(5)
   await expect(all.locator('details .side-line')).toHaveCount(1)
+  const parserRow = all.locator('.side-line').filter({ hasText: parser.goal })
+  const lastEvent = p.one('select max(at) at from events where thread=?', parser.thread).at
+  const lastWait = p.one('select max(max(at,coalesce(slept,at))) at from side_waits where side=?', parser.id).at
+  await expect(parserRow.locator('time').first()).toHaveAttribute(
+    'datetime',
+    new Date(Math.max(lastEvent, lastWait)).toISOString(),
+  )
+  await expect(parserRow.getByText('Elapsed:', { exact: false })).toBeVisible()
+  const stuckRow = all.locator('.side-line').filter({ hasText: stuck.goal })
+  await expect(stuckRow.getByText('Stuck', { exact: true })).toBeVisible()
+  await all.getByText('Ended', { exact: true }).click()
+  await expect(all.locator('details').getByText('Ended before it was done')).toBeVisible()
+  await page.setViewportSize({ width: 620, height: 430 })
+  const overflow = await all.locator('.side-list').evaluate((list) => {
+    list.scrollTop = list.scrollHeight
+    return { vertical: list.scrollTop > 0, horizontal: list.scrollWidth > list.clientWidth }
+  })
+  assert.deepEqual(overflow, { vertical: true, horizontal: false })
+  await page.setViewportSize({ width: 1200, height: 800 })
   await shot('list')
   await all.locator('.side-line').filter({ hasText: parser.goal }).click()
   await panel.getByRole('button', { name: 'Bring back' }).click()

@@ -70,6 +70,7 @@ type Props = {
   upload: () => void
   ask: () => void
   invite?: () => void
+  openSettings?: () => void
 }
 function normalized(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -101,6 +102,7 @@ export function CommandPalette({
   upload,
   ask,
   invite,
+  openSettings,
 }: Props) {
   const [query, Q] = useState(''),
     [index, I] = useState(0)
@@ -172,7 +174,6 @@ export function CommandPalette({
       ['Tasks', ListChecks, 'jobs budget status'],
       ['Secrets', KeyRound, 'vault credentials keys'],
       ['Edit Pack', Settings2, 'manage pack name icon homebase instructions team connections'],
-      ['Settings', Settings2, 'preferences models'],
     ] as const)
       add(
         'page/' + title,
@@ -270,6 +271,16 @@ export function CommandPalette({
         )
     }
   }
+  if (openSettings)
+    add(
+      'page/Settings',
+      'App Settings',
+      window.wolfpack?.macWindowControls ? 'Workspace · ⌘,' : 'Workspace',
+      'Go to',
+      <Settings2 />,
+      openSettings,
+      'preferences models',
+    )
   for (const p of packs)
     if (p.id !== pack)
       add('pack/' + p.id, p.name, 'Switch Pack', 'Packs', <Layers />, () =>
