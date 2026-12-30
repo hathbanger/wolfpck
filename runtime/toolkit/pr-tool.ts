@@ -2,7 +2,13 @@ import { sideRepair } from '../side-repair.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { failedCheck } from '../apps/pr-observation.ts'
-import { pendingCheck, requiredAtObservation, type RequiredChecks } from '../apps/required-checks.ts'
+import {
+  pendingCheck,
+  requiredAtObservation,
+  workflowGuidance,
+  workflowSource,
+  type RequiredChecks,
+} from '../apps/required-checks.ts'
 import { prNext, prProblems, type PrFacts } from '../pr-next.ts'
 import type { Pack } from '../store.ts'
 import { KitError, toolSpec, type envelope, type Principal, type Row, type ToolId } from './contracts.ts'
@@ -311,6 +317,14 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     const policy: RequiredChecks | undefined = watch && JSON.parse(watch.snapshot).requiredChecks
     // Required workflows and code scanning keep the state of the last poll, so a policy with either cannot say it is clear now.
     const status = describeStatus(issue, policy?.workflows?.length || policy?.protections?.length ? undefined : policy)
+    if (policy?.workflows?.length && policy.head === status.seen.head && policy.base === status.seen.base) {
+      const sources = policy.workflows.map(workflowSource)
+      status.text +=
+        '\nRequired workflow sources at the last watch check (locations only): ' +
+        JSON.stringify(sources) +
+        '. ' +
+        workflowGuidance(sources)
+    }
     const before = recall(p, c, url)
     if (before?.head === status.seen.head) status.seen.mergeTests = before.mergeTests
     status.seen.dropped = before?.dropped

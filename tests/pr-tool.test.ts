@@ -510,6 +510,53 @@ test('a green pull request is not reported as still being read', async (t) => {
   assert.match((await pr({ action: 'status', pr: url })).summary, /^Every check that reported has passed, but/)
 })
 
+test('PR status shares workflow locations for the observed PR head and base without replaying old results', async (t) => {
+  let live = issue(green())
+  const { p, pr } = setup(t, { 'github.issues': () => ({ issues: [live] }) })
+  const { owner, thread } = p.one('select owner,thread from tasks')
+  const workflow = {
+    path: '.github/workflows/policy.yml',
+    source: 7,
+    ref: 'refs/heads/main',
+    state: 'SUCCESS',
+    url: 'https://github.com/example/demo/actions/runs/99',
+  }
+  const requiredChecks = {
+    head,
+    base: 'main',
+    checkedAt: 0,
+    complete: true,
+    checks: [],
+    workflows: [
+      { ...workflow, location: 'external' },
+      { ...workflow, source: 8, repository: 'example/policies' },
+      { ...workflow, source: 9, location: 'local' },
+      { ...workflow, source: 10 },
+    ],
+  }
+  p.run(
+    `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+    values(?,?,?,'example/demo',7,?,'[]',?,'watching',0,0)`,
+    randomUUID(),
+    owner,
+    thread,
+    url,
+    JSON.stringify({ requiredChecks }),
+  )
+  const status = await pr({ action: 'status', pr: url })
+  const text = (status.data as Row).text
+  assert.match(status.summary, /branch rules were not read/)
+  assert.match(text, /"location":"external","source":7/)
+  assert.match(text, /example\/policies/)
+  assert.match(text, /refs\/heads\/main/)
+  assert.match(text, /listing \.github\/workflows/)
+  assert.match(text, /verify the source repository/)
+  assert.doesNotMatch(text, /runs\/99|"SUCCESS"/)
+  for (live of [issue(green({ head: pushed })), { ...issue(green()), baseBranch: 'release' }]) {
+    assert.doesNotMatch(((await pr({ action: 'status' })).data as Row).text, /policy\.yml|example\/policies/)
+  }
+})
+
 test('an incomplete check list never reads as all clear', async (t) => {
   const { pr } = setup(t, {
     'github.issues': () => ({ issues: [issue(green({ ci: 'FAILURE', coverage: 'Check details incomplete' }))] }),

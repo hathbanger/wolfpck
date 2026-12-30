@@ -381,6 +381,27 @@ test('a care job is told which repository holds a required workflow that is not 
   const task = observeCare(p,row,{...JSON.parse(row.snapshot),state:'OPEN',baseBranch:'main',threads:0,checks:[],
     requiredChecks:{head,base:'main',checkedAt:0,complete:true,checks:[],workflows:[{path,source:7,repository:'example/policies',ref:'main',state:'FAILURE'}]}})
   const {input} = p.one('select input from tasks where id=?',task!)
-  assert.ok(input.includes(JSON.stringify({name:path,state:'FAILURE',workflow:true,definedIn:'example/policies'})))
-  assert.match(input,/workflow file is in that repository/)
+  assert.match(input,/"definedIn":"example\/policies"/)
+  assert.match(input,/External workflows live in another repository/)
+})
+
+test('an unreadable external workflow stays outstanding with run guidance before the first file read', t => {
+  const {p,watch} = fixture(t)
+  p.run("update tasks set state='completed'")
+  p.run('update watch_care set task=null')
+  const row = p.one('select * from github_watches where id=?',watch)
+  const workflow = {path:'.github/workflows/policy.yml',source:7,ref:'refs/heads/main',location:'external',state:'EXPECTED'}
+  const requiredChecks = {head,base:'staging',checkedAt:0,complete:true,checks:[],workflows:[workflow]}
+  const task = observeCare(p,row,{...JSON.parse(row.snapshot),state:'OPEN',baseBranch:'staging',threads:0,checks:[],requiredChecks})
+  const {input} = p.one('select input from tasks where id=?',task!)
+  assert.match(input,/required workflow in another repository/)
+  assert.match(input,/"state":"EXPECTED"/)
+  assert.match(input,/"source":7/)
+  assert.match(input,/Do not look for their files on the PR, base or default branch/)
+  assert.match(input,/run and job evidence for this head/)
+  const reply = catalog['github.watch'].output.parse({truncated:false,watches:[{
+    url:target,status:'watching',title:'PR',summary:'',checked:0,next:null,error:null,
+    requiredChecks:{...requiredChecks,workflows:[workflow,{...workflow,source:8,repository:'example/policies'}]},
+  }]})
+  assert.deepEqual(reply.watches[0].requiredChecks?.workflows,[workflow,{...workflow,source:8,repository:'example/policies'}])
 })

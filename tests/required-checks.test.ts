@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyWorkflowRuns, assessRequiredChecks, requiredAtObservation, workflowActions } from '../runtime/apps/required-checks.ts'
+import { applyWorkflowRuns, assessRequiredChecks, locateWorkflows, repositoryNameLookup, requiredAtObservation, requiredEntries, requirementMet, workflowActions } from '../runtime/apps/required-checks.ts'
 import { summarizeChecks } from '../runtime/apps/pr-observation.ts'
 import { approveSentinelRun } from '../runtime/apps/workflow-approval.ts'
 
@@ -109,6 +109,54 @@ test('a worker read keeps requirements scoped to the same head and branch and in
   assert.equal(requiredAtObservation({...observation,checks:[]},previous)?.checks[0].state,'EXPECTED')
   for(const changed of [{head:'b'.repeat(40)},{baseBranch:'staging'}])
     assert.equal(requiredAtObservation({...observation,...changed,checks:[]},previous),undefined)
+})
+
+test('watches share a hidden workflow source lookup briefly and retry transient failures', async () => {
+  let time = 0
+  const reads: number[] = []
+  const lookup = repositoryNameLookup(async id => {
+    reads.push(id)
+    if (!time) throw Object.assign(new Error(),{stderr:id === 12 ? 'gh: Not Found (HTTP 404)' : 'gh: HTTP 503'})
+    return {full_name:'example/policies'}
+  }, () => time)
+  const signal = new AbortController().signal
+  await Promise.all([lookup(12,signal),lookup(12,signal),lookup(13,signal)])
+  time++
+  assert.equal(await lookup(12,signal),undefined)
+  assert.equal(await lookup(13,signal),'example/policies')
+  assert.deepEqual(reads,[12,13,13])
+  time += 5*60000
+  assert.equal(await lookup(12,signal),'example/policies')
+  assert.deepEqual(reads,[12,13,13,12])
+})
+
+test('required workflows belong to their ruleset repositories even if the source name is unavailable', async () => {
+  const slug = 'example/project'
+  const path = '.github/workflows/policy.yml'
+  const rules = [{type:'workflows', parameters:{workflows:[11,12,13].map(repository_id => ({
+    path, repository_id, ref:'refs/heads/main',
+  }))}}]
+  const reads: number[] = []
+  const lookup = async (id:number) => {
+    reads.push(id)
+    return id === 11 ? 'Example/Project' : id === 12 ? 'example/policies' : undefined
+  }
+  const current = assessRequiredChecks(pr,[],rules)
+  await locateWorkflows(current.workflows,slug,11,lookup)
+  assert.deepEqual(reads,[12,13])
+  assert.deepEqual(requiredEntries(current).map(w => [w.location,w.definedIn,w.source,w.ref]),[
+    ['local',undefined,11,'refs/heads/main'],
+    ['external','example/policies',12,'refs/heads/main'],
+    ['external',undefined,13,'refs/heads/main'],
+  ])
+  assert.equal(current.complete,true)
+  assert.equal(requiredEntries(current).some(requirementMet),false)
+  const unknown = assessRequiredChecks(pr,[],rules)
+  await locateWorkflows(unknown.workflows,slug,undefined,lookup)
+  assert.deepEqual(unknown.workflows.map(w => w.location),['local','external','unknown'])
+  const invalid = assessRequiredChecks(pr,[],[{type:'workflows',parameters:{workflows:[{path,repository_id:'R_opaque'}]}}])
+  assert.equal(invalid.complete,false)
+  assert.deepEqual(invalid.workflows,[])
 })
 
 test('a required workflow uses the applicable PR, head and branch and GitHub’s required-workflow run', () => {

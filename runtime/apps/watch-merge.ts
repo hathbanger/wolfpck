@@ -86,7 +86,7 @@ export async function readMergeEvidence(
     const query =
       'query($o:String!,$r:String!,$n:Int!' +
       (declarations.length ? ',' + declarations.join(',') : '') +
-      '){repository(owner:$o,name:$r){id nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pr:pullRequest(number:$n){id number state isDraft updatedAt headRefOid baseRefOid baseRefName mergeable mergeStateStatus reviewDecision body ' +
+      '){repository(owner:$o,name:$r){id databaseId nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pr:pullRequest(number:$n){id number state isDraft updatedAt headRefOid baseRefOid baseRefName mergeable mergeStateStatus reviewDecision body ' +
       homeClosingIssueFields + ' ' + fields.join(' ') +
       '}}}'
     const payload = await cli(
@@ -155,7 +155,7 @@ export async function readMergeEvidence(
   }
   if (cursors.size) throw Error('GitHub review evidence is incomplete.')
   result.contexts = latestCheckContexts(result.contexts)
-  result.requiredChecks = await readRequiredChecks(slug, result.pr, result.contexts, signal)
+  result.requiredChecks = await readRequiredChecks(slug, result.pr, result.contexts, signal, result.repo.databaseId)
   return result
 }
 

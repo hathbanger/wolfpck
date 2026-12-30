@@ -3,13 +3,22 @@ import { externalEvidenceUrl } from '../toolkit/evidence-url.ts'
 import { scrub, type Row } from '../toolkit/contracts.ts'
 
 export type RequiredCheck = { name: string; appId?: number; state: string; url?: string; failedSteps?: string[] }
+type RequiredWorkflow = {
+  path: string
+  source: number
+  repository?: string
+  location?: 'local' | 'external' | 'unknown'
+  ref: string
+  state: string
+  url?: string
+}
 export type RequiredChecks = {
   head: string
   base: string
   checkedAt: number
   complete: boolean
   checks: RequiredCheck[]
-  workflows: { path: string; source: number; repository?: string; ref: string; state: string; url?: string }[]
+  workflows: RequiredWorkflow[]
   // Branch protections are enforced by GitHub independently of required CI.
   protections?: { name: string; report?: string }[]
   // Actions can hold a workflow before it creates any check runs.
@@ -25,9 +34,45 @@ export function pendingSentinelApproval(policy: RequiredChecks | undefined, head
   return policy.workflowApprovals?.runs.find(run => run.sentinelReview && run.approval)
 }
 
-export function requiredEntries(policy?: RequiredChecks): (RequiredCheck & {workflow?: boolean; definedIn?: string})[] {
+// A ruleset's repository_id identifies the definition even when the caller
+// cannot read that repository. GraphQL's opaque node id is a different ID.
+export async function locateWorkflows(workflows: RequiredWorkflow[], slug: string, databaseId: number | undefined,
+  lookup: (id: number) => Promise<string | undefined>) {
+  const known = typeof databaseId === 'number' && Number.isSafeInteger(databaseId) && databaseId > 0
+  await Promise.all(workflows.map(async workflow => {
+    if (known && workflow.source === databaseId) {
+      workflow.location = 'local'
+      return
+    }
+    const repository = await lookup(workflow.source)
+    if (repository && repository.toLowerCase() !== slug.toLowerCase()) {
+      workflow.repository = repository
+      workflow.location = 'external'
+    } else {
+      workflow.location = known ? 'external' : repository ? 'local' : 'unknown'
+    }
+  }))
+}
+
+// Older snapshots only stored names for resolved external repositories.
+export function workflowSource(w: RequiredWorkflow) {
+  return { name: w.path, location: w.location ?? (w.repository ? 'external' : 'unknown'),
+    source: w.source, ...(w.repository && { definedIn: w.repository }), ref: w.ref }
+}
+
+export function workflowGuidance(entries: {location?: RequiredWorkflow['location']}[]) {
+  const locations = new Set(entries.map(entry => entry.location))
+  return [
+    locations.has('external') && 'External workflows live in another repository. Do not look for their files on the PR, base or default branch. Use the run and job evidence for this head. If a required run has not reported, keep it outstanding.',
+    locations.has('unknown') && 'For unknown workflow sources, verify the source repository before reading a file. Avoid guessing branches or filenames.',
+    locations.has('local') && 'For local workflows, confirm the filename by listing .github/workflows at the rule ref. Use base without refs/heads/ for a branch or revision for a commit.',
+  ].filter(Boolean).join(' ')
+}
+
+type RequiredEntry = RequiredCheck & {workflow?: boolean; definedIn?: string; location?: RequiredWorkflow['location']; source?: number; ref?: string}
+export function requiredEntries(policy?: RequiredChecks): RequiredEntry[] {
   return [...(policy?.checks ?? []), ...(policy?.workflows ?? []).map(w => ({
-    name: w.path, state: w.state, workflow: true, ...(w.repository && { definedIn: w.repository }), ...(w.url && { url: w.url }),
+    ...workflowSource(w), state: w.state, workflow: true, ...(w.url && { url: w.url }),
   }))]
 }
 
@@ -91,8 +136,9 @@ export function assessRequiredChecks(pr: Row, contexts: Row[], rules: Row[] | nu
     } else if (rule?.type === 'workflows') {
       if (!Array.isArray(params?.workflows)) result.complete = false
       else for (const w of params.workflows) {
-        if (!w?.path || !w.repository_id) { result.complete = false; continue }
-        const workflow = { path: String(w.path), source: Number(w.repository_id), ref: String(w.sha || w.ref || ''), state: 'UNKNOWN' }
+        const source = w?.repository_id
+        if (!w?.path || !Number.isSafeInteger(source) || source <= 0) { result.complete = false; continue }
+        const workflow = { path: String(w.path), source, ref: String(w.sha || w.ref || ''), state: 'UNKNOWN' }
         if (!result.workflows.some(v => v.path === workflow.path && v.source === workflow.source && v.ref === workflow.ref))
           result.workflows.push(workflow)
       }
@@ -217,16 +263,37 @@ function currentActionsIncident() {
   return statusLookup.result
 }
 
-const repositoryNames = new Map<number, Promise<string | undefined>>()
-function repositoryName(id: number, signal: AbortSignal) {
-  const known = repositoryNames.get(id) ?? cli('gh', ['api', '--hostname', 'github.com', 'repositories/' + id], '/', signal)
-    .then(repo => /^[\w.-]+\/[\w.-]+$/.test(repo?.full_name ?? '') ? String(repo.full_name) : undefined)
-    .catch(() => { repositoryNames.delete(id); return undefined })
-  repositoryNames.set(id, known)
-  return known
+// Many watches can share one inaccessible policy repository. Only cache
+// display names and brief 404s, never the rule, its result or read authority.
+export function repositoryNameLookup(read: (id: number, signal: AbortSignal) => Promise<Row>, now = Date.now) {
+  const names = new Map<number, {until:number; value:Promise<string | undefined>}>()
+  return (id: number, signal: AbortSignal) => {
+    const time = now()
+    const known = names.get(id)
+    if (known && known.until > time) return known.value
+    for (const [key, entry] of names) if (entry.until <= time) names.delete(key)
+    const value: Promise<string | undefined> = read(id, signal)
+      .then(repo => {
+        if (/^[\w.-]+\/[\w.-]+$/.test(repo?.full_name ?? '')) return String(repo.full_name)
+        if (names.get(id)?.value === value) names.delete(id)
+        return undefined
+      })
+      .catch(error => {
+        const entry = names.get(id)
+        if (entry?.value !== value) return undefined
+        if (!signal.aborted && /\bHTTP 404\b/.test(error?.stderr ?? '')) entry.until = now() + 5*60000
+        else names.delete(id)
+        return undefined
+      })
+    names.set(id, {until:time + 60*60000, value})
+    return value
+  }
 }
 
-export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[], signal: AbortSignal) {
+const repositoryName = repositoryNameLookup((id, signal) =>
+  cli('gh', ['api', '--hostname', 'github.com', 'repositories/' + id], '/', signal))
+
+export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[], signal: AbortSignal, databaseId?: number) {
   // Classic branch protection may be unreadable even when the PR, its checks,
   // and applied rulesets are available to this user.
   const [owner, repo] = slug.split('/')
@@ -243,10 +310,7 @@ export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[],
   const baseRef = classicPR?.headRefOid === pr.headRefOid ? classicPR?.baseRef : undefined
   const result = assessRequiredChecks({ ...pr, baseRef }, contexts,
     Array.isArray(pages) && pages.length && pages.every(Array.isArray) ? pages.flat() : null)
-  await Promise.all(result.workflows.map(async workflow => {
-    const repository = await repositoryName(workflow.source, signal)
-    if (repository && repository.toLowerCase() !== slug.toLowerCase()) workflow.repository = repository
-  }))
+  await locateWorkflows(result.workflows, slug, databaseId, id => repositoryName(id, signal))
   signal.throwIfAborted()
   result.workflowApprovals = {complete:false,runs:[]}
   if (/^[a-f0-9]{40}$/.test(result.head)) {
