@@ -1076,7 +1076,6 @@ ui/council-results.ts
 ui/council-watch.tsx
 ui/display-time.ts
 ui/dossier-facts.ts
-ui/extension-links.ts
 ui/face-traits.ts
 ui/left-menu-layout.ts
 ui/live-message-slot.ts

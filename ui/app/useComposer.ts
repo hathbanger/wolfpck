@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { atTranscriptEnd } from '../transcript-scroll'
 import type { FileDraftsState } from './useFileDrafts'
 import type { ComposerDraftState } from './useComposerDraft'
 import type { TranscriptViewState } from './useTranscriptView'
@@ -39,6 +40,12 @@ export function useComposer({
     field.style.height = '33px'
     field.style.height = Math.max(33, Math.min(138, field.scrollHeight)) + 'px'
   }, [composerValue, page, thread, showCouncilResults])
+  useLayoutEffect(() => {
+    // Removing a draft card can clamp scrollTop before a resize fires its scroll event.
+    // Record that clamp now so following the latest message survives the next reflow.
+    const viewport = scroll.current
+    if (viewport && follow.current && atTranscriptEnd(viewport)) previousTop.current = viewport.scrollTop
+  }, [compose.draftLink, compose.suppressLinkPreview])
   const previousFileDraft = useRef({ draftScope, fileBatch })
   useLayoutEffect(() => {
     const previous = previousFileDraft.current

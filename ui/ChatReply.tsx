@@ -9,18 +9,9 @@ import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
 import { api, type Row } from './cards'
 import { linkMemoryReferences, replyPreview } from './reply-preview'
 import { useCouncilReadOnly } from './council-read-only'
-import { useExtensionLink } from './extension-links'
+import { ChatWebLink } from './ChatWebLink'
 import { markMentions } from './mention-markdown'
 import type { AgentMention } from '../runtime/mention-text'
-
-function ExtensionLink({ url, onError, children }: { url: string; onError: () => void; children: ReactNode }) {
-  const allowed = useExtensionLink(url, false)
-  if (!allowed) return <>{children}</>
-  return <a href={url} rel="noopener noreferrer nofollow" onClick={(event) => {
-    event.preventDefault()
-    void api.command('openEvidenceLink', { url }).catch(onError)
-  }}>{children}</a>
-}
 
 type OwnerPage = { id: string; result: string; lead?: string; messages?: {question:string;answer:string;author:string}[] }
 
@@ -187,8 +178,8 @@ export function ChatReply({
               {children}
             </EvidenceLink>
           )
-        if (href && /^https:\/\//.test(href))
-          return <ExtensionLink url={href} onError={() => actions.current.onError('Could not open this link.')}>{children}</ExtensionLink>
+        if (href)
+          return <ChatWebLink url={href} onError={(message) => actions.current.onError(message)}>{children}</ChatWebLink>
         return <>{children}</>
       },
     }),
@@ -265,7 +256,7 @@ export function ChatReply({
         </section>
       )}
       {linkPreviews && !readOnly && (
-        <LinkPreview text={visibleText} pack={pack} mode={agentReply ? 'reply' : 'message'} onError={onError} />
+        <LinkPreview text={visibleText} pack={pack} onError={onError} />
       )}
       {children}
     </div>

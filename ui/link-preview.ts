@@ -1,5 +1,14 @@
 import type { Nodes } from 'mdast'
+import { scrub } from '../runtime/credential-redaction.ts'
 import { connectorMarkdown } from '../runtime/connector-markdown.ts'
+
+// Navigation is opt-in. The runtime applies stricter public HTTPS checks for metadata requests.
+export function chatWebUrl(value: string) {
+  if (!/^https?:\/\//i.test(value) || /[\\\p{Cc}]/u.test(value)) return
+  const url = URL.parse(value)
+  if (!url || url.username || url.password) return
+  return url.href
+}
 
 /** Use the same Markdown rules as chat, including tables, reference links and balanced parentheses. */
 export function previewLinks(text: string, limit = 3) {
@@ -16,6 +25,15 @@ export function previewLinks(text: string, limit = 3) {
         if (url.protocol !== 'https:' || url.port || !url.hostname.includes('.') || /^[\d.]+$/.test(url.hostname))
           continue
         url.hash = ''
+        // A sign-in link may consume a code just by fetching it. Leave those links clickable in the text.
+        if (
+          scrub(url.href) !== url.href ||
+          /\/(?:unsubscribe|reset(?:-password)?|magic-link)(?:\/|$)/i.test(url.pathname) ||
+          [...url.searchParams.keys()].some((key) =>
+            /(?:token|signature)$|^(?:code|oobcode|otp|ticket|key|sig|unsubscribe)$/i.test(key),
+          )
+        )
+          continue
         if (!links.has(url.href)) links.set(url.href, href)
       } else if ('children' in node) visit(node.children)
     }

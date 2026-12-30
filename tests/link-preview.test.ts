@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import test from 'node:test'
-import { firstLink, previewLinks } from '../ui/link-preview.ts'
+import { chatWebUrl, firstLink, previewLinks } from '../ui/link-preview.ts'
 import {
   linkPreview,
   loadPreview,
@@ -196,4 +196,62 @@ test('broken, oversized, mislabeled and non-public images leave the page card in
     assert.deepEqual(calls, [page.href, 'https://example.org/cover.png'])
     assert.deepEqual(card, { url: page.href, site: 'example.org', title: 'Hello' })
   }
+})
+
+test('chat clicks preserve web destinations, including links that do not get a card', () => {
+  for (const url of [
+    'https://example.net/post?x=1&y=two#section',
+    'http://example.org/help',
+    'https://example.com:8443/path',
+  ])
+    assert.equal(chatWebUrl(url), url)
+  assert.equal(chatWebUrl('HTTPS://Example.COM'), 'https://example.com/')
+  for (const url of [
+    'javascript:alert(1)',
+    'data:text/plain,foo',
+    'file:///tmp/foo',
+    'mailto:me@example.com',
+    '//example.org',
+    'https://me:pw@example.com/',
+    'https://example.org\\path',
+    '#owner-page/123',
+    'https://',
+  ])
+    assert.equal(chatWebUrl(url), undefined, url)
+})
+
+test('links carrying sign-in codes and credentials stay clickable without an automatic request', () => {
+  for (const query of [
+    'code=example',
+    'access_token=example',
+    'api_key=example',
+    'signature=example',
+    'ToKeN=example',
+    'refresh_token=example',
+    'id_token=example',
+    'confirmation_token=example',
+    'resetToken=example',
+    'sig=example',
+    'X-Goog-Signature=example',
+    'oobCode=example',
+    'otp=example',
+    'ticket=example',
+    'key=example',
+  ]) {
+    const url = `https://example.org/login?${query}`
+    assert.equal(chatWebUrl(url), url)
+    assert.deepEqual(previewLinks(url), [])
+  }
+  for (const path of [
+    'unsubscribe/example',
+    'unsubscribe?id=123',
+    'reset/example',
+    'reset-password/example',
+    'magic-link/example',
+  ]) {
+    const url = `https://example.org/${path}`
+    assert.equal(chatWebUrl(url), url)
+    assert.deepEqual(previewLinks(url), [])
+  }
+  assert.deepEqual(previewLinks('https://example.org/search?q=docs#intro'), ['https://example.org/search?q=docs#intro'])
 })

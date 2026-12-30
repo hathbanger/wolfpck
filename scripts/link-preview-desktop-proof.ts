@@ -12,13 +12,17 @@ const pack = randomUUID()
 let app: ElectronApplication | undefined
 mkdirSync(proof, { recursive: true })
 try {
+  const homepage = 'https://wolfpck.app/#features'
+  const repository = 'https://github.com/nodejs/node'
+  // Use the documentation page itself. The example domains can reject preview requests.
+  const example = 'https://www.iana.org/help/example-domains?source=chat#more'
   const p = new Pack(join(profile, 'packs'), pack, 'Link fixture')
   p.run('update pack set paused=1')
   const thread = p.agent('Ada', 'Desktop fixture', 'A', { provider: 'codex-account', model: 'gpt-6.1-sol' })
   const member = p.one('select owner from threads where id=?', thread).owner
-  p.event(thread, null, 'owner', 'text', { text: 'What do you think of [the new homepage](https://wolfpck.app/)?' })
+  p.event(thread, null, 'owner', 'text', { text: `What do you think of [the new homepage](${homepage})?` })
   p.event(thread, null, member, 'text', {
-    text: 'I’ll compare it with [the Node.js project](https://github.com/nodejs/node).',
+    text: `I’ll compare it with [the Node.js project](${repository}) and ${example}.`,
   })
   const reviewer = p.agent('Quinn', 'Review', 'Q', { provider: 'ollama', model: 'fixture' })
   createCouncil(p, {
@@ -41,6 +45,15 @@ try {
     },
     timeout: 60000,
   })
+  // Capture the last hop after Electron has validated the URL. No external browser opens in this proof.
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = []
+    Object.assign(globalThis, { opened })
+    shell.openExternal = async (url: string) => {
+      opened.push(url)
+    }
+  })
+  const opened = () => app!.evaluate(() => (globalThis as typeof globalThis & { opened: string[] }).opened)
   const page = await app.firstWindow()
   page.setDefaultTimeout(30000)
   await page.locator('[data-pack-choice][aria-label="Link fixture"]').click()
@@ -66,22 +79,52 @@ try {
     await expect(image).toHaveAttribute('src', /^data:image\//)
     await image.evaluate((img: HTMLImageElement) => img.decode())
   }
+  const owner = page.locator('.mine .link-preview')
+  const reply = page.locator('.entry:not(.mine) .link-preview')
   await imageLoaded('.mine .link-preview img')
-  await expect(cards).toHaveCount(1)
-  await expect(cards).toContainText('wolfpck.app')
-  await expect(cards.locator('.link-description')).toBeVisible()
-  const request = page.getByRole('button', { name: 'Preview github.com', exact: true })
-  await expect(request).toBeVisible()
+  await imageLoaded('.entry:not(.mine) .link-preview img')
+  await expect(cards).toHaveCount(3, { timeout: 30000 })
+  await expect(owner).toContainText('wolfpck.app')
+  await expect(owner.locator('.link-description')).toBeVisible()
+  await expect(reply.first()).toHaveAttribute('href', repository)
+  await expect(reply.last()).toHaveAttribute('href', example)
+  await expect(reply.last()).toHaveCSS('flex-direction', 'row')
+  await expect(page.getByRole('button', { name: /^Preview / })).toHaveCount(0)
+  await atBottom()
+  expect(await opened()).toEqual([])
+  const expected: string[] = []
+  const click = async (link: ReturnType<typeof page.locator>, href: string) => {
+    await link.click()
+    expected.push(href)
+    await expect.poll(opened).toEqual(expected)
+  }
+  await click(page.getByRole('link', { name: 'the new homepage', exact: true }), homepage)
+  await click(owner.locator('img'), homepage)
   await capture('sent.png')
+  await click(page.getByRole('link', { name: 'the Node.js project', exact: true }), repository)
+  await click(reply.first().locator('strong'), repository)
+  await click(page.getByRole('link', { name: example, exact: true }), example)
+  await click(reply.last(), example)
+  await capture('reply.png')
 
   const draft = page.locator('.composer textarea').last()
   const compact = page.locator('.composer .link-preview')
-  await draft.fill('Read https://example.com/ first.')
-  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  // A reader who scrolled up must stay there when the composer gains a card.
+  await transcript.evaluate((el) => {
+    el.scrollTop = 0
+  })
+  const latest = page.getByRole('button', { name: 'Jump to latest' })
+  await expect(latest).toBeVisible()
+  await draft.fill(`Read ${example} first.`)
+  await expect(compact).toContainText('Example Domains', { timeout: 30000 })
   await expect(compact.locator('img')).toHaveCount(0)
+  expect(await transcript.evaluate((el) => el.scrollTop)).toBe(0)
+  await latest.click()
+  await atBottom()
   await draft.fill('Try https://github.com/nodejs/node today')
   await expect(page.locator('.composer a.link-preview')).toContainText('nodejs/node', { timeout: 30000 })
   await imageLoaded('.composer .link-preview img')
+  await click(compact, repository)
   const typed = await draft.boundingBox()
   const card = await compact.boundingBox()
   expect(typed!.y).toBeGreaterThanOrEqual(card!.y + card!.height)
@@ -91,14 +134,8 @@ try {
   await capture('composer.png')
   await draft.fill('')
   await expect(compact).toHaveCount(0)
-  await expect(cards).toHaveCount(1)
-  await request.click()
-  await imageLoaded('a.link-preview img')
-  await expect(cards).toHaveCount(2)
-  await expect(page.locator('a.link-preview')).toHaveAttribute('href', 'https://github.com/nodejs/node')
+  await expect(cards).toHaveCount(3)
   await atBottom()
-  await expect(page.locator('a.link-preview')).toBeInViewport({ ratio: 0.99 })
-  await capture('reply.png')
   await window.evaluate((win) => win.setContentSize(840, 700))
   await draft.fill('https://wolfpck.app/')
   await imageLoaded('.composer .link-preview img')
@@ -115,10 +152,10 @@ try {
   await undo.click()
   await imageLoaded('.composer .link-preview img')
   await remove.click()
-  await draft.fill('https://example.com/')
-  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  await draft.fill(example)
+  await expect(compact).toContainText('Example Domains', { timeout: 30000 })
   await remove.click()
-  const text = 'Share https://example.com/ as a plain link.'
+  const text = `Share ${example} as a plain link.`
   await draft.fill(text)
   await expect(undo).toBeVisible()
   await page.reload()
@@ -134,13 +171,16 @@ try {
   await page.reload()
   await expect(plain).toBeVisible({ timeout: 20000 })
   await expect(plain.locator('.link-previews')).toHaveCount(0)
+  await expect(cards).toHaveCount(3, { timeout: 30000 })
+  await atBottom()
+  await click(plain.getByRole('link', { name: example }), example)
   await draft.fill(text)
-  await expect(compact).toContainText('Example Domain', { timeout: 30000 })
+  await expect(compact).toContainText('Example Domains', { timeout: 30000 })
   await atBottom()
   await capture('plain-sent.png')
   await draft.fill('')
   await page.getByRole('button', { name: 'Council: Link review', exact: true }).click()
-  const objective = 'Assess https://example.com/ for us.'
+  const objective = `Assess ${example} for us.`
   await draft.fill(objective)
   await remove.click()
   await page.getByRole('button', { name: 'Assess proposal', exact: true }).click()
@@ -152,8 +192,9 @@ try {
   await proposal.scrollIntoViewIfNeeded()
   await expect(proposal).toBeInViewport()
   await capture('council.png')
+  expect(await opened()).toEqual(expected)
   console.log(
-    'Rich previews, opt-in wolf links, draft changes, remove, undo, send, reload and Council assessment passed.',
+    'Automatic previews, outbound card and text clicks, draft changes, remove, undo, send, reload and Council assessment passed.',
   )
 } catch (error) {
   await app
