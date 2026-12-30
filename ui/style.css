@@ -953,6 +953,28 @@ button.identity,
 .entry:hover .by time {
   opacity: 1;
 }
+.reply-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--quiet);
+  font: inherit;
+  white-space: nowrap;
+}
+.reply-feedback:is(:hover, :focus-visible, [aria-expanded=true]), .reply-verdicts [aria-checked=true] {
+  color: var(--ink);
+  background: var(--hover);
+}
+.reply-feedback[data-rated=true] { color: var(--blue); }
+@media (hover: hover) {
+  .entry:not(:hover, :focus-within) .reply-feedback[data-rated=false][aria-expanded=false] { opacity: 0; }
+}
+.action-menu:has(.reply-verdicts) { width: min(226px, calc(100vw - 12px)); }
+.reply-verdicts small { display: block; padding: 5px 9px; color: var(--quiet); font-size: 11px; }
+.reply-verdicts button svg { flex: none; }
+.reply-verdicts button[role=menuitem] { border-top: 1px solid var(--line); margin-top: 4px; }
 .entry > .markdown {
   background: var(--bubble);
   border-radius: 16px 16px 16px 5px;

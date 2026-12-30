@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AgentMessageLink } from '../QuickAgent'
 import { commandCenterPack } from '../../runtime/command-center-id'
 import { useMessageActions } from '../useMessageActions'
+import { useReplyFeedback } from '../ReplyFeedback'
 import type { ShellState } from './useShell'
 import type { ChatEventsState } from './chatEvents'
 import type { ComposerDraftState } from './useComposerDraft'
@@ -30,6 +31,12 @@ export function useForwarding({
   const { setReplyDraft } = compose
   const { act } = actions
   const { events } = talk
+  const replyFeedback = useReplyFeedback(
+    pack,
+    thread,
+    centerAccess.chief && page === 'Chats' && !!shell.ch && !shell.ch.peer,
+    E,
+  )
   const [intakeLink, setIntakeLink] = useState<AgentMessageLink & { pack: string }>()
   const [chiefForward, setChiefForward] = useState<AgentMessageLink>()
   const chiefForwardHere =
@@ -69,7 +76,7 @@ export function useForwarding({
     act,
     fail: E,
   })
-  return { messageActions, setIntakeLink, chiefForwardHere, chiefForward, setChiefForward, intakeLink }
+  return { replyFeedback, messageActions, setIntakeLink, chiefForwardHere, chiefForward, setChiefForward, intakeLink }
 }
 
 export type ForwardingState = ReturnType<typeof useForwarding>

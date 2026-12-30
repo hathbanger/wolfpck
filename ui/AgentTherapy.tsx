@@ -6,23 +6,25 @@ import { Dialog, Face } from './Chrome'
 import './agent-interview.css'
 import './agent-therapy.css'
 import { rehearsalCallout } from './therapy-rehearsal'
+import { ReviewReplyCase, type ReplyCase } from './ReplyCase'
 
 type Rehearsal = { case: string; pass: boolean; failures: string[]; tools: string[]; reply?: string }
-type Baseline = Rehearsal & { suggestion?: { prompt: string; failures: string[] } }
+type Baseline = Rehearsal & { suggestion?: { prompt: string; failures: string[] }; repeat?: { before: Rehearsal; after: Rehearsal } }
 type Proposal = { id: string; cause: string | null; reason: string | null; diff: string; memoryDiff: string | null; passed: boolean; rehearsal: Rehearsal[]; before: Baseline | null }
 type Session = {
   id: string; state: string; trigger: string; openedBy: string; summary: string | null
   incident: { note: string; runs: { request: string }[] }
   transcript: { speaker: string; text: string }[]
   proposal: Proposal | null
-  cases: { id: string; prompt: string; expect: Record<string, string[]> }[]
+  cases: { id: string; prompt: string; expect: Record<string, unknown> }[]
   watch: { state: string; runs: { pass: boolean; failures: string[] }[] } | null
 }
 type Flag = { id: string; trigger: string; evidence: { quote?: string; tool?: string; denials?: number } }
 type Version = { id: number; approved_by: string; reason: string; at: number }
-type Board = { flags: Flag[]; sessions: Session[]; versions: Version[]; autoApply: boolean }
+type Board = { flags: Flag[]; sessions: Session[]; versions: Version[]; autoApply: boolean; feedback?: ReplyCase[] }
 
 const triggerLabel: Record<string, string> = {
+  reply_feedback: 'Repeat feedback',
   owner_correction: 'You corrected this agent', repeated_denials: 'Repeated tool denials', slipped: 'An earlier fix slipped', owner_handoff: 'You handed its stuck work to Workshop',
   owner: 'Opened by you', alpha: 'Opened by the Pack Alpha', chief_of_staff: 'Opened by the Chief of Staff',
 }
@@ -102,6 +104,11 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
               {busy === 'loading' && !board && <p role="status">Loading therapy…</p>}
               {board && (
                 <>
+                  {!current && !!board.feedback?.length && <section className="therapy-section">
+                    <h3>Repeat feedback</h3>
+                    {board.feedback.map(item=><ReviewReplyCase key={item.key} item={item} busy={!!busy}
+                      open={args=>void act('open','therapyOpen',{member:agent.id,...args})}/>)}
+                  </section>}
                   {board.flags.length > 0 && (
                     <section className="therapy-section">
                       <h3>Flags</h3>
@@ -119,6 +126,7 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                     <section className="therapy-section">
                       <h3>{stateLabel[current.state]} · {triggerLabel[current.trigger] ?? current.trigger}</h3>
                       <p className="therapy-note">{current.incident.note}</p>
+                      {current.trigger==='reply_feedback' && <p>Ask for a fix below. The current settings must miss the check twice and the fix must pass twice. Only you can apply it.</p>}
                       {current.summary && <p><strong>Summary:</strong> {current.summary}</p>}
                       {current.proposal && (
                         <>
@@ -130,6 +138,10 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                           <ul className="therapy-rehearsal">
                             {current.proposal.before && <RehearsalResult label="Current instructions on the incident:" result={current.proposal.before} />}
                             {current.proposal.rehearsal.map((r, i) => <RehearsalResult key={r.case} label={`Fix on case ${i + 1}:`} result={r} />)}
+                            {current.proposal.before?.repeat && <>
+                              <RehearsalResult label="Current settings, second run" result={current.proposal.before.repeat.before} />
+                              <RehearsalResult label="Fix, second run" result={current.proposal.before.repeat.after} />
+                            </>}
                           </ul>
                           {callout && <p role="status">{callout.message}</p>}
                           {current.proposal.before?.pass && (callout?.suggestion ? (
@@ -208,7 +220,7 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                   <label className="therapy-auto">
                     <input type="checkbox" checked={board.autoApply} disabled={!!busy}
                       onChange={e => void act('settings', 'therapySettings', { autoApply: e.target.checked })} />
-                    Auto-apply fixes in this Pack once they pass every rehearsal
+                    Auto-apply eligible fixes after rehearsal. Repeat feedback always needs your approval.
                   </label>
                 </>
               )}

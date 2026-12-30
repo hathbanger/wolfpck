@@ -3,6 +3,11 @@
 .agent-therapy .therapy-section h3 { margin: 0; font-size: 13px; }
 .agent-therapy .therapy-section p { margin: 0; }
 .agent-therapy .therapy-section textarea { width: 100%; font: inherit; }
+.agent-therapy .reply-case { display: grid; gap: 8px; }
+.agent-therapy .reply-case summary { cursor: pointer; font-weight: 600; }
+.agent-therapy .reply-case label { display: grid; gap: 4px; }
+.agent-therapy .reply-case > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-therapy .reply-case :is(input, select) { min-width: 0; flex: 1; padding: 6px; color: inherit; background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .agent-therapy .therapy-note { opacity: 0.85; }
 .agent-therapy .therapy-diff { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127, 127, 127, 0.08)); white-space: pre-wrap; font-size: 12px; line-height: 1.5; }
 .agent-therapy .therapy-diff .add { color: var(--success, #1f8a4c); }

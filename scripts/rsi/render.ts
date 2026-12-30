@@ -1,6 +1,7 @@
 import type { Evaluation } from './evaluate.ts'
 import type { Journal } from './ledger.ts'
 import { signals } from './session-signals.ts'
+import { replyVerdicts, verdictLabels } from '../../runtime/reply-verdicts.ts'
 
 function escape(s: string) {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -20,6 +21,24 @@ function change(a: number | null, b: number | null) {
   if (a === null || b === null) return 'No comparison yet'
   const d = (a - b) * 100
   return (d > 0 ? '+' : '') + d.toFixed(1) + ' pp vs prior period'
+}
+
+function feedbackPanel([now, prior]: Evaluation['periods'][number]['feedback'], packs: number) {
+  const header = `<h3>Reply feedback</h3><small>${now.sources} / ${packs} Packs recording feedback</small>`
+  if (!now.sources) return `<article>${header}<p>Waiting for Packs with feedback support.</p></article>`
+  if (!now.ratings && !prior.ratings && !now.reviewed)
+    return `<article>${header}<p>Hover over a reply in desktop chat and choose Feedback. Rate good replies too. Repeat misses appear in the agent’s Library under Therapy.</p></article>`
+  return `<div class="grid pair"><article>${header}
+    <table><thead><tr><th>Rating</th><th>Now</th><th>Prior</th></tr></thead><tbody>
+      ${replyVerdicts.map((v) => `<tr><td>${verdictLabels[v]}</td><td>${n(now.verdicts[v])}</td><td>${n(prior.verdicts[v])}</td></tr>`).join('')}
+    </tbody></table>
+    <p>${n(now.ratings)} replies rated. ${n(now.completed)} linked to completed jobs or turns, ${n(now.goalsMet)} to verified goals. ${n(now.unlinked)} unlinked. ${n(now.priced)} with reported spend.</p>
+    <small>Ratings are voluntary. A completed job can still miss the mark.</small></article>
+    <article><h3>Checks after a fix</h3><strong>${pct(now.passing, now.checked)}</strong>
+    <p>${n(now.passing)} of ${n(now.checked)} later matching jobs passed the owner’s check for cases opened this period. ${n(prior.passing)} of ${n(prior.checked)} for the prior period.</p>
+    <p>${n(now.reviewed)} feedback sessions opened · ${n(now.applied)} fixes applied</p>
+    <hr><h3>Repeat feedback</h3><p>${n(now.repeats)} recurring issues, previously ${n(prior.repeats)}. Each needs the same rating on two distinct jobs or turns for one agent in one Pack. Review them in Library → Therapy.</p>
+    <small>Simulated rehearsals never count as later jobs. Cost comparisons need metered runs.</small></article></div>`
 }
 
 function period(p: Evaluation['periods'][number], sources: number) {
@@ -58,6 +77,7 @@ function period(p: Evaluation['periods'][number], sources: number) {
         <hr><h3>Restart interruptions</h3><p>${n(s.pauses)} stopped calls near a recorded pause used ${n(s.pausedInput)} uncached input tokens. Some work may have been reused.</p>
       </article>
     </div>
+    ${feedbackPanel(p.feedback, sources)}
     <article>
       <h3>Recurring session issues</h3>
       <p>Each row counts tasks for chat notices or jobs for tool failures. A repeat means the same issue happened at least twice in that task or job during the period.</p>

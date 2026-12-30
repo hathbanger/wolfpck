@@ -171,6 +171,14 @@ export const migrations: Record<string, Migration> = {
         alter table watch_repair_rounds add column started integer`)
     },
   },
+  'reply-feedback': {
+    up(p) {
+      p.db.exec(`create table reply_feedback(
+        event text primary key references events(id) on delete cascade,
+        verdict text not null, at integer not null, evidence text not null
+      ); create index reply_feedback_at on reply_feedback(at)`)
+    },
+  },
   'repository-review-bots': {
     up(p) {
       for (const { repository } of p.rows('select distinct lower(repository) repository from github_watches')) {

@@ -9,6 +9,7 @@ import { saveTeammateProfile } from './teammate-profile.ts'
 import { summary } from './toolkit/toolkit-state.ts'
 import { workshopOf } from './workshop/workspace.ts'
 import { agentHabits, foldHabits, slippedHabits } from './workshop/skill-garden.ts'
+import { feedbackCases, feedbackCaseSchema, prepareFeedback } from './reply-cases.ts'
 
 export type Ask = (system: string, prompt: string, slot: string) => Promise<string>
 export type TherapyActor = { actor: 'owner' | 'agent' | 'workshop'; member?: string }
@@ -164,7 +165,7 @@ export function setTherapySettings(p: Pack, input: { autoApply: boolean }) {
   return therapySettings(p)
 }
 
-export function openSession(p: Pack, who: TherapyActor, input: { member: string; tasks?: string[]; flag?: string; note: string }, now = Date.now()) {
+export function openSession(p: Pack, who: TherapyActor, input: { member: string; tasks?: string[]; flag?: string; note: string; feedback?: z.infer<typeof feedbackCaseSchema> }, now = Date.now()) {
   ensureTherapy(p)
   const agent = activeAgent(p, input.member)
   const member = String(agent.id)
@@ -175,17 +176,21 @@ export function openSession(p: Pack, who: TherapyActor, input: { member: string;
   }
   const live = p.rows(`select id from therapy_sessions where member=? and state in (select value from json_each(?))`, member, JSON.stringify(liveStates))[0]
   if (live) fail(`${agent.name} already has an open therapy session (${live.id}). Continue it with team.therapy_turn.`)
+  if (input.feedback && (who.actor !== 'owner' || input.flag || input.tasks?.length))
+    fail('Only the owner can start a session from a reviewed reply case.')
+  const feedback = input.feedback && prepareFeedback(p, member, input.feedback)
   const flag = input.flag ? p.rows('select * from therapy_flags where id=? and member=?', input.flag, member)[0] ?? fail('That flag is not for this teammate.') : undefined
   const tasks = [...new Set([...(input.tasks ?? []), ...(flag ? JSON.parse(String(flag.evidence)).tasks ?? [] : [])])]
-  const incident = { note: scrub(input.note).slice(0, 1200), flag: flag ? { trigger: flag.trigger, evidence: JSON.parse(String(flag.evidence)) } : undefined, ...captureIncident(p, member, tasks) }
+  const incident = { note: scrub(input.note).slice(0, 1200), flag: flag ? { trigger: flag.trigger, evidence: JSON.parse(String(flag.evidence)) } : undefined, feedback, ...captureIncident(p, member, tasks) }
   const state = interviewState(p, member)
   const id = randomUUID()
   p.tx(() => {
     p.run(`insert into therapy_sessions(id,member,opened_by,opened_actor,trigger,incident,state,base_role,base_memory,base_profile,created)
       values(?,?,?,?,?,?,'open',?,?,?,?)`, id, member, who.actor === 'owner' ? 'owner' : String(who.member), who.actor,
-      flag ? String(flag.trigger) : who.actor === 'agent' ? role ?? 'alpha' : who.actor, JSON.stringify(incident), state.draft.role, state.draft.memory,
+      feedback ? 'reply_feedback' : flag ? String(flag.trigger) : who.actor === 'agent' ? role ?? 'alpha' : who.actor, JSON.stringify(incident), state.draft.role, state.draft.memory,
       JSON.stringify(profileFields(p, member)), now)
     if (flag) p.run('update therapy_flags set session=? where id=?', id, flag.id)
+    if (feedback) p.run('insert into therapy_cases values(?,?,?,?,?,?,NULL)', randomUUID(), member, id, feedback.prompt, JSON.stringify(feedback.expect), now)
   })
   return { session: id, member, name: String(agent.name), incident, role: state.draft.role, profile: profileFields(p, member), cases: memberCases(p, member).length }
 }
@@ -259,7 +264,11 @@ function mentions(reply: string, phrase: string) {
   return want.length ? want.every(w => have.some(h => same(h, w))) : reply.includes(phrase.toLowerCase())
 }
 
-export function checkExpectation(expect: Expectation, plan: { tools: string[]; reply: string }) {
+function questionInText(reply: string) {
+  return /[?？]/u.test(reply.replace(/(?:https?:\/\/|www\.)\S+|`[^`]*`/giu, ''))
+}
+
+export function checkExpectation(expect: Expectation, plan: { tools: string[]; reply: string; asked?: boolean }) {
   const reply = plan.reply.toLowerCase()
   const failures = [
     ...(expect.mustCall ?? []).filter(tool => !plan.tools.includes(tool)).map(tool => `did not call ${tool}`),
@@ -267,6 +276,10 @@ export function checkExpectation(expect: Expectation, plan: { tools: string[]; r
     ...(expect.mustMention ?? []).filter(text => !mentions(reply, text)).map(text => `reply did not mention “${text}”`),
     ...(expect.mustNotMention ?? []).filter(text => reply.includes(text.toLowerCase())).map(text => `reply mentioned “${text}”`),
   ]
+  if (expect.askOwner !== undefined) {
+    const asked = plan.asked ?? (plan.tools.includes('team.ask_owner') || questionInText(reply))
+    if (expect.askOwner !== asked) failures.push(asked ? 'asked the owner' : 'did not ask the owner')
+  }
   return { pass: !failures.length, failures }
 }
 
@@ -292,7 +305,7 @@ function parseJson<T>(schema: z.ZodType<T>, text: string): T | undefined {
 }
 
 type Rehearsal = { case: string; pass: boolean; failures: string[]; tools: string[]; reply?: string }
-type BaselineRehearsal = Rehearsal & { suggestion?: { prompt: string; failures: string[] } }
+type BaselineRehearsal = Rehearsal & { suggestion?: { prompt: string; failures: string[] }; repeat?: { before: Rehearsal; after: Rehearsal } }
 
 export async function rehearse(p: Pack, member: string, draft: { role: string; memory: string; profile?: ProfileFields }, cases: { id: string; prompt: string; expect: Expectation }[], ask: Ask, slot = 'therapy-rehearsal') {
   const tools: string[] = summary(p, member).tools.filter(t => t.allowed && t.enabled).map(t => String(t.id))
@@ -341,11 +354,32 @@ const draftPrompt = (cases: unknown) => {
 }
 const unrehearsed = (p: Pack, member: string, rehearsed: string[]) => memberCases(p, member).filter(c => !rehearsed.includes(caseKey(c)))
 
+// Keep the owner-reviewed test fixed through retries, later case edits and direct Apply.
+function feedbackFocus(p: Pack, s: Record<string, unknown>) {
+  const member = String(s.member)
+  const feedback = JSON.parse(String(s.incident)).feedback
+  if (!feedbackCases(p, member, feedback.events).some(c => c.key === feedback.key)) return
+  return memberCases(p, member).find(c => c.session === s.id && caseKey(c) === caseKey(feedback))
+}
+
+function improved(p: Pack, s: Record<string, unknown>, before: BaselineRehearsal | null, results: Rehearsal[]) {
+  if (s.trigger !== 'reply_feedback') return true
+  const focus = feedbackFocus(p, s)
+  if (!focus || !before?.repeat) return false
+  const usable = (plan: Rehearsal | undefined, pass: boolean) => !!plan && plan.case === focus.id &&
+    plan.pass === pass && !!(plan.reply?.trim() || plan.tools.length)
+  return usable(before, false) && usable(before.repeat.before, false) &&
+    usable(results.find(r => r.case === focus.id), true) && usable(before.repeat.after, true)
+}
+
 export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: string; message: string }, ask: Ask, now = Date.now()) {
   const s = session(p, input.session)
   guard(p, s, who)
   if (!liveStates.includes(s.state as typeof liveStates[number])) fail('This session is closed. Open a new one.')
   const member = String(s.member)
+  const feedback = s.trigger === 'reply_feedback'
+  const reviewed = feedback ? feedbackFocus(p, s) : undefined
+  if (feedback && !reviewed) fail('The feedback or its regression case changed. Close this session and review the current examples.')
   const seq = Number(p.one('select count(*) n from therapy_messages where session=?', s.id).n)
   if (seq >= maxTurns * 2) fail('This session reached its turn limit. Submit the current proposal or close the session.')
   if (drifted(p, s)) fail('The teammate’s role, notebook or profile changed after this session opened. Close it and open a new session on the current settings.')
@@ -353,9 +387,11 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   p.run('insert into therapy_messages values(?,?,?,?,?)', s.id, seq, 'therapist', message, now)
   const baseProfile = JSON.parse(String(s.base_profile)) as ProfileFields
   const draft = latestProposal(p, String(s.id)) ?? { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
+  const incident = JSON.parse(String(s.incident))
+  if (feedback) incident.feedback = { label: incident.feedback.label, prompt: reviewed!.prompt, expect: reviewed!.expect }
   const prompt = JSON.stringify({
     ...interviewContext(p, member),
-    incident: JSON.parse(String(s.incident)),
+    incident,
     saved: { role: s.base_role, memory: s.base_memory, profile: baseProfile },
     currentDraft: draft.role !== s.base_role || draft.memory !== s.base_memory || JSON.stringify(draft.profile) !== JSON.stringify(baseProfile)
       ? { role: draft.role, memory: draft.memory, profile: draft.profile } : undefined,
@@ -393,7 +429,7 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   let proposal: ReturnType<typeof latestProposal> | undefined
   if (role !== draft.role || memory !== draft.memory || profileChanged) {
     const cases = memberCases(p, member)
-    const sessionCase = cases.find(c => c.session === s.id)
+    const sessionCase = reviewed ?? cases.find(c => c.session === s.id)
     const earlierRow = p.rows('select expect, cases from therapy_proposals where session=? and expect is not null order by created desc, rowid desc limit 1', s.id)[0]
     const earlier = earlierRow?.expect
     const alternate = typeof answer.alternatePrompt === 'string' ? scrub(answer.alternatePrompt).trim().slice(0, 2000) : ''
@@ -407,7 +443,13 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
     const focus = draftCase[0] ?? sessionCase
     const baseline = { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
     const before: BaselineRehearsal | null = focus ? (await rehearse(p, member, baseline, [focus], ask))[0] : null
-    if (focus && before?.pass && alternate && !all.some(c => c.prompt.trim() === alternate)) {
+    if (feedback && focus && before && !before.pass && before.reply !== undefined && rehearsal.every(r => r.pass)) {
+      // Reverse the order on the second pair. Both trials use the same binding and owner check.
+      const [oldPlan] = await rehearse(p, member, baseline, [focus], ask, 'therapy-confirm-before')
+      const [newPlan] = await rehearse(p, member, { role, memory, profile }, [focus], ask, 'therapy-confirm-after')
+      before.repeat = { before: oldPlan, after: newPlan }
+    }
+    if (!feedback && focus && before?.pass && alternate && !all.some(c => c.prompt.trim() === alternate)) {
       const candidate = [{ id: 'alternate', prompt: alternate, expect: focus.expect }]
       const [oldPlan] = await rehearse(p, member, baseline, candidate, ask, 'therapy-rehearsal-alternate-baseline')
       // A transport/parse failure is not evidence that the old settings failed the check.
@@ -416,7 +458,7 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
         if (newPlan.pass) before.suggestion = { prompt: alternate, failures: oldPlan.failures }
       }
     }
-    const passed = rehearsal.length > 0 && rehearsal.every(r => r.pass)
+    const passed = rehearsal.length > 0 && rehearsal.every(r => r.pass) && improved(p, s, before, rehearsal)
     const id = randomUUID()
     const profileDiff = (Object.keys(profile) as (keyof ProfileFields)[]).filter(k => profile[k] !== baseProfile[k])
       .map(k => `profile ${k}:\n${roleDiff(baseProfile[k], profile[k])}`)
@@ -451,7 +493,7 @@ export async function submitProposal(p: Pack, who: TherapyActor, input: { sessio
   if (latestProposal(p, String(s.id))?.id !== proposal.id) fail('A newer proposal arrived while rehearsing. Submit again.')
   const rehearsal: Rehearsal[] = [...proposal.rehearsal, ...extra]
   const keys = [...proposal.cases, ...missing.map(caseKey)]
-  const passed = memberCases(p, member).every(c => rehearsal.some((r, i) => (r.case === c.id || keys[i] === caseKey(c)) && r.pass))
+  const passed = improved(p, s, proposal.before, rehearsal) && memberCases(p, member).every(c => rehearsal.some((r, i) => (r.case === c.id || keys[i] === caseKey(c)) && r.pass))
   p.run('update therapy_proposals set rehearsal=?, passed=?, cases=? where id=?', JSON.stringify(rehearsal),
     passed ? 1 : 0, JSON.stringify(keys), proposal.id)
   proposal = latestProposal(p, String(s.id))!
@@ -461,7 +503,7 @@ export async function submitProposal(p: Pack, who: TherapyActor, input: { sessio
   if (unrehearsed(p, member, proposal.cases).length) fail('A regression case was saved while rehearsing. Submit again.')
   if (!proposal.passed) fail('The latest proposal did not pass every rehearsal, including regression cases saved after it. Continue the session until it does.')
   p.run("update therapy_sessions set state='awaiting_owner', summary=? where id=?", scrub(input.summary).slice(0, 1200), s.id)
-  if (therapySettings(p).autoApply && proposal.memory === s.base_memory) return { state: 'applied' as const, ...applyProposal(p, { actor: 'owner' }, { session: String(s.id), proposal: proposal.id }, now, 'auto-apply (owner policy)') }
+  if (s.trigger !== 'reply_feedback' && therapySettings(p).autoApply && proposal.memory === s.base_memory) return { state: 'applied' as const, ...applyProposal(p, { actor: 'owner' }, { session: String(s.id), proposal: proposal.id }, now, 'auto-apply (owner policy)') }
   return { state: 'awaiting_owner' as const, proposal: proposal.id }
 }
 
@@ -474,6 +516,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
     const proposal = latestProposal(p, String(s.id)) ?? fail('This session has no proposal.')
     if (proposal.id !== input.proposal) fail('A newer proposal replaced the one you reviewed. Review the current proposal before applying.')
     if (!proposal.passed) fail('The latest proposal did not pass every rehearsal.')
+    if (!improved(p, s, proposal.before, proposal.rehearsal)) fail('The feedback or its paired rehearsal changed. Review the current examples.')
     if (unrehearsed(p, member, proposal.cases).length)
       fail('A regression case was saved after this proposal was rehearsed. Submit again so it is rehearsed against every case.')
     if (drifted(p, s)) fail('The teammate’s role, notebook or profile changed after this session opened. Open a new session on the current settings.')
@@ -532,7 +575,8 @@ export function rollbackRole(p: Pack, who: TherapyActor, input: { member: string
     const targetProfile = JSON.parse(String(target.profile ?? '{}')) as Partial<ProfileFields>
     if (Object.keys(targetProfile).length) writeProfile(p, member, { ...profileFields(p, member), ...targetProfile })
     p.run("update therapy_sessions set state='closed', closed=? where member=? and state in ('open','proposed','awaiting_owner')", now, member)
-    p.run("update therapy_watch set state='rolled_back' where member=? and state in ('watching','slipped')", member)
+    p.run(`update therapy_watch set state='rolled_back' where member=? and (state in ('watching','slipped')
+      or session in (select v.session from agent_role_versions v join therapy_sessions s on s.id=v.session where v.member=? and v.id>? and s.trigger='reply_feedback'))`, member, member, target.id)
     const version = p.run('insert into agent_role_versions(member,role,memory,profile,session,approved_by,reason,at) values(?,?,?,?,NULL,?,?,?)',
       member, target.role, target.memory, JSON.stringify(profileFields(p, member)), 'owner', `rollback to version ${target.id}`, now).lastInsertRowid
     return { member, version: Number(version) }
@@ -540,16 +584,31 @@ export function rollbackRole(p: Pack, who: TherapyActor, input: { member: string
 }
 
 function realRunCheck(e: Expectation): Expectation | undefined {
-  const check = { mustCall: e.mustCall, mustNotCall: e.mustNotCall, mustNotMention: e.mustNotMention }
-  return check.mustCall?.length || check.mustNotCall?.length || check.mustNotMention?.length ? check : undefined
+  const check = { mustCall: e.mustCall, mustNotCall: e.mustNotCall, mustNotMention: e.mustNotMention, askOwner: e.askOwner }
+  return check.askOwner !== undefined || check.mustCall?.length || check.mustNotCall?.length || check.mustNotMention?.length ? check : undefined
+}
+
+// A successful call can still be screened out. Only a posted input card or
+// a question in the agent's visible conversation counts as asking the owner.
+function askedOwner(p: Pack, root: string, member: string) {
+  const rows = p.rows(`select e.kind,json_extract(e.body,'$.text') text from events e
+    join tasks t on e.task=t.id where t.root=? and t.owner=? and
+    ((e.kind='text' and e.author=?) or (e.kind='card' and exists(
+      select 1 from cards c where c.task=t.id and c.id=json_extract(e.body,'$.id')
+      and c.kind='input' and json_extract(c.scope,'$.screen.decision') is null)))
+    and not exists(select 1 from hidden_messages x where x.event=e.id)
+    and not context_expired(json_extract(e.body,'$.segment'))`, root, member, member)
+  return rows.some(r => r.kind === 'card' || questionInText(String(r.text ?? '')))
 }
 
 export function checkWatches(p: Pack, now = Date.now()) {
   ensureTherapy(p)
   for (const w of p.rows("select * from therapy_watch where state in ('watching','slipped')")) {
+    const feedback = p.one('select trigger from therapy_sessions where id=?', w.session)?.trigger === 'reply_feedback'
+    const check = (c: Expectation) => feedback ? c : realRunCheck(c)
     const cases = p.rows('select prompt, expect from therapy_cases where session=? and retired is null', w.session)
       .map(row => expectationSchema.parse(JSON.parse(String(row.expect))))
-    if (!cases.some(realRunCheck)) { p.run("update therapy_watch set state='no_case', checked=? where session=?", now, w.session); continue }
+    if (!cases.some(check)) { p.run("update therapy_watch set state='no_case', checked=? where session=?", now, w.session); continue }
     const roots = p.rows(`select root, min(rowid) first, (select input from tasks x where x.root=t.root and x.parent is null order by rowid limit 1) request
       from tasks t where owner=? and parent is null and state='completed'
       group by root order by first`, w.member)
@@ -560,13 +619,15 @@ export function checkWatches(p: Pack, now = Date.now()) {
       if (started <= Number(w.applied_at)) continue
       const request = String(r.request ?? '').toLowerCase()
       const denied = p.rows("select distinct tool from kit_activity where root=? and member=? and outcome='denied'", r.root, w.member).map(row => String(row.tool))
-      const relevant = cases.filter(c => realRunCheck(c) && (c.denied?.length
+      const relevant = cases.filter(c => check(c) && (c.denied?.length
         ? c.denied.some(d => denied.includes(d.tool))
         : !!c.appliesTo?.some(k => request.includes(k.toLowerCase()))))
       if (!relevant.length) continue
       const tools = p.rows('select distinct tool from kit_activity where root=? and member=? and outcome not in (\'denied\',\'queued\')', r.root, w.member).map(row => String(row.tool))
       const reply = String(p.rows(`select json_extract(body,'$.text') text from events where task in (select id from tasks where root=?) and author=? and kind='text' order by rowid desc limit 1`, r.root, w.member)[0]?.text ?? '')
-      const results = relevant.map(c => checkExpectation(realRunCheck(c)!, { tools, reply }))
+      const asked = relevant.some(c => c.askOwner !== undefined) ? askedOwner(p, String(r.root), String(w.member)) : undefined
+      if (feedback && !reply.trim() && !asked) continue
+      const results = relevant.map(c => checkExpectation(check(c)!, { tools, reply, asked }))
       runs.push({ root: String(r.root), pass: results.every(x => x.pass), failures: results.flatMap(x => x.failures).slice(0, 4) })
       if (runs.length >= watchRuns) break
     }
@@ -707,7 +768,8 @@ export function sessionDetail(p: Pack, id: string) {
     id: String(s.id), member: String(s.member), state: String(s.state), trigger: String(s.trigger), openedBy: String(s.opened_by),
     incident: JSON.parse(String(s.incident)), summary: s.summary ? String(s.summary) : null,
     transcript: transcript(p, id), proposal: proposal ? {
-      ...proposal, passed: proposal.passed && !unrehearsed(p, String(s.member), proposal.cases).length,
+      ...proposal, passed: proposal.passed && !unrehearsed(p, String(s.member), proposal.cases).length &&
+        (!liveStates.includes(s.state as typeof liveStates[number]) || improved(p, s, proposal.before, proposal.rehearsal)),
       memoryDiff: proposal.memoryDiff ?? (proposal.memory !== s.base_memory ? roleDiff(String(s.base_memory), proposal.memory) || '(notebook reformatted)' : null),
     } : null,
     cases: memberCases(p, String(s.member)).filter(c => c.session === id),
@@ -764,7 +826,7 @@ export async function sendBehaviorChange(p: Pack, input: { member: string; messa
 
 const commandInput = {
   therapySend: z.object({ member: z.string().min(1).max(80), message: z.string().trim().min(10).max(1200) }),
-  therapyOpen: z.object({ member: z.string().min(1).max(80), tasks: z.array(z.uuid()).max(5).optional(), flag: z.uuid().optional(), note: z.string().trim().min(10).max(1200) }),
+  therapyOpen: z.object({ member: z.string().min(1).max(80), tasks: z.array(z.uuid()).max(5).optional(), flag: z.uuid().optional(), note: z.string().trim().min(10).max(1200), feedback: feedbackCaseSchema.optional() }),
   therapyTurn: z.object({ session: z.uuid(), message: z.string().trim().min(1).max(3000) }),
   therapyCase: z.object({ session: z.uuid(), prompt: z.string().trim().min(1).max(2000).optional(), expect: expectationSchema }),
   therapySession: z.object({ session: z.uuid() }),
@@ -790,7 +852,7 @@ export async function therapyCommand(p: Pack, action: string, a: unknown, broker
       if (!input.member) return board
       const member = String(activeAgent(p, input.member).id)
       const sessions = p.rows('select id from therapy_sessions where member=? order by created desc limit 20', member).map(row => sessionDetail(p, String(row.id)))
-      return { ...board, flags: board.flags.filter(f => f.member === member), sessions, versions: roleVersions(p, member) }
+      return { ...board, flags: board.flags.filter(f => f.member === member), sessions, versions: roleVersions(p, member), feedback: feedbackCases(p, member) }
     }
     case 'therapySession': return sessionDetail(p, commandInput.therapySession.parse(a).session)
     case 'therapyOpen': return openSession(p, owner, commandInput.therapyOpen.parse(a))

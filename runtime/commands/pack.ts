@@ -12,6 +12,7 @@ import { alphaReplyAccess, chiefChat } from '../command-center.ts'
 import { slackDMReplies, slackDMVerdict } from '../slack-dm.ts'
 import { acknowledgeSlackChannelReport, slackChannelMessage, slackChannelReplies, slackChannelReports, slackChannelScope, slackUser } from '../slack-channel.ts'
 import { setMessageReaction } from '../message-reactions.ts'
+import { replyFeedback, setReplyFeedback } from '../reply-feedback.ts'
 import { routineLeadershipReports } from '../routine-page-reports.ts'
 import { agentInteract, assignPageLead, embedPoll, operatorRoom, pageInteract } from '../page-interactions.ts'
 import { readOwnerReportPage } from '../owner-report-page.ts'
@@ -230,6 +231,8 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   }
 
   if (action === 'setMessageReaction') return setMessageReaction(p.db, a)
+  if (action === 'replyFeedback') return replyFeedback(p,uid(a.thread))
+  if (action === 'setReplyFeedback') return setReplyFeedback(p,rt.workshop,a)
   if (action === 'reviewProof') return addNativeReviewProof(p,a.proof)
   if (action === 'githubSignal') return routeGithubSignal(p,a.signal)
   if (action === 'issueBuilders') return issueBuildersView(p,uid(a.thread),a.build===undefined?undefined:uid(a.build))

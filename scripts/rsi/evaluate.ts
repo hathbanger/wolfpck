@@ -1,6 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { replySamples } from '../../runtime/reply-samples.ts'
+import { contextExpiredFunction } from '../../runtime/source-context.ts'
+import { replyCounts, countReplies } from './reply-outcomes.ts'
 import {
   learningWindow,
   RepairHistory,
@@ -168,6 +171,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
     days,
     conflictHolds: null as number | null,
     sessions: [signalCounts(), signalCounts()],
+    feedback: [replyCounts(), replyCounts()],
     owners: [
       { jobs: 0, completed: 0, asked: 0 },
       { jobs: 0, completed: 0, asked: 0 },
@@ -204,6 +208,8 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
           evidence.observations.push(...sample.observations)
         }
       }
+      db.function('context_expired', contextExpiredFunction(db))
+      const replies = table('reply_feedback') ? replySamples(db, now - 14 * day, now) : null
       for (const window of windows) {
         const { days, owners } = window
         if (table('watch_conflict_holds')) {
@@ -214,6 +220,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
         }
         for (const [i, total] of owners.entries()) {
           const to = now - i * days * day
+          if (replies) countReplies(db, replies, to - days * day, to, window.feedback[i])
           countSignals(db, to - days * day, to, window.sessions[i])
           const row = ownerJobs(db, to - days * day, to)
           total.jobs += row.jobs
@@ -227,7 +234,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
     }
   }
   if (!sources) throw Error('No Pack databases found.')
-  const periods = windows.map(({ days, owners, conflictHolds, sessions }) => {
+  const periods = windows.map(({ days, owners, conflictHolds, sessions, feedback }) => {
     const start = now - days * day,
       active = all.filter((r) => r.at >= start)
     const eligible = baseline.filter((x) => x.at >= start)
@@ -241,6 +248,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
       owners,
       conflictHolds,
       sessions,
+      feedback,
       score: score(active),
       previous: score(all.filter((r) => r.at >= start - days * day && r.at < start)),
       predictions: {

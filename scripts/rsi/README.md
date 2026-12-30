@@ -9,6 +9,16 @@ open "$HOME/.wolfpack/harness-eval/rsi/index.html"
 
 Pass `--out /path/to/private-directory` for a separate report. Keep reports private. They contain Pack names, PR numbers, short revisions and counts. Prompts, repository paths, thread text and test paths stay out of the report. The journal identifies each Pack, watch, revision and path combination by a digest.
 
+## Reply feedback
+
+On an admin device, hover over a desktop chat reply or tab to **Feedback**. Select a rating, change it or remove it. Each reply has one current Pack rating. Rate routine successes as well as misses. Emoji and silence carry no rating. The report compares explicit ratings by the time they were last set. The mix is self-selected and cannot estimate overall success.
+
+The server stores references to the reply, task or conversation turn, available memory versions and skill versions with model and tool evidence when recorded. Work usage covers calls by the task owner on that task through the reply, including earlier steps. A mid-run reply can precede its own usage record. Only single-call quick replies have usage totals. Unknown costs stay unscored. Current task, turn and verified goal states are read separately. Reports contain aggregate feedback counts only.
+
+Two distinct jobs or quick turns with the same miss for one agent in one Pack surface a review in **Agent details → Library → Therapy**. The report counts repeats within the selected period. Therapy looks back to the last applied fix of that kind. A cluster suggests an investigation and may include unrelated requests. Review the example, remove private details, choose a phrase to match future requests and save a check only when it represents the problem. Saving creates a reusable Pack regression case. Changing a rating later does not erase an explicitly saved case.
+
+Ask the agent for a fix in the session. The current instructions must miss the reviewed check twice and the proposal must pass twice, along with the other active cases. Unusable plans give no credit. Only an owner can apply the change. Simulations run no tools. **Too expensive** stays under review until actual metered runs can establish savings. The dashboard counts later matching completed work separately, grouped by the period when the session opened.
+
 ## Recurring session issues
 
 Compare the last day or week with the preceding period. The first two rows count tasks with non-watch Codex checkpoints or contradictory budget instructions. The other rows count root jobs with denied full log reads, unknown Pack tables or missing workflow files. Repeats count tasks or jobs with at least two occurrences of the same signal within each period. A checkpoint records the work even when chat groups the notices. Workflow counts require a retained, readable input. The Packs column shows how many databases have the required tables.

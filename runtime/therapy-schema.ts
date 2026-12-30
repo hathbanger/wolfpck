@@ -9,9 +9,10 @@ export const expectationSchema = z.object({
   mustNotCall: z.array(toolId).max(8).optional(),
   mustMention: z.array(phrase).max(6).optional(),
   mustNotMention: z.array(phrase).max(6).optional(),
+  askOwner: z.boolean().optional(),
   appliesTo: z.array(phrase).max(8).optional(),
-}).strict().refine(e => !!(e.mustCall?.length || e.mustNotCall?.length || e.mustMention?.length || e.mustNotMention?.length),
-  'A regression case needs at least one mustCall, mustNotCall, mustMention or mustNotMention check.')
+}).strict().refine(e => e.askOwner !== undefined || !!(e.mustCall?.length || e.mustNotCall?.length || e.mustMention?.length || e.mustNotMention?.length),
+  'A regression case needs at least one mustCall, mustNotCall, mustMention, mustNotMention or askOwner check.')
 export type Expectation = z.infer<typeof expectationSchema>
 
 export const therapyTriageLane = z.enum(['access_check', 'tool_contract', 'human_review'])

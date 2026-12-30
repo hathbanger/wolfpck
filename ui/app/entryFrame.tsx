@@ -154,6 +154,7 @@ export function entryFrame({
           </Popover>
         )}
         <time>{displayTime(e.at)}</time>
+        {member(e.author) && forwarding.replyFeedback(e)}
         {received && <SentCheck />}
         {e.author === 'owner' && e.id !== pendingReply?.id && conversationTurns.get(e.id)?.state === 'queued' && (
           <span role="status">Queued</span>
