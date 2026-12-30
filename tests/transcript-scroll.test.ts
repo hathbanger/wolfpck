@@ -2,19 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { followsAfterScroll, transcriptFollower, watchTranscriptMotion, captureReadingPosition, restoreReadingPosition } from '../ui/transcript-scroll.ts'
 
-function fixture() {
+function fixture(round = false) {
   const frames = new Map<number, FrameRequestCallback>()
   let id = 0
   let now = 0
   const motion = transcriptFollower(step => { frames.set(++id, step); return id }, frame => { frames.delete(frame) }, () => false)
   const el = { scrollTop: 300, clientHeight: 200, scrollHeight: 1000,
     scrollTo(options?: ScrollToOptions | number) {
-      if (typeof options === 'object') this.scrollTop = Math.min(options.top!, this.scrollHeight - this.clientHeight)
+      if (typeof options === 'object') {
+        const top = round ? Math.round(options.top!) : options.top!
+        this.scrollTop = Math.min(top, this.scrollHeight - this.clientHeight)
+      }
     } }
-  function tick() {
+  function tick(ms = 16) {
     const pending = [...frames.values()]
     frames.clear()
-    now += 16
+    now += ms
     for (const step of pending) step(now)
   }
   return { el, motion, frames, tick }
@@ -108,6 +111,33 @@ test('activity and reply growth retarget the same animation to the compact viewp
   el.scrollTop = 800
   motion.follow(el, true)
   assert.equal(el.scrollTop, 1065)
+  assert.equal(frames.size, 0)
+})
+
+test('a large reply eases in, and new growth does not launch a new scroll impulse', () => {
+  const { el, motion, frames, tick } = fixture(true)
+  el.scrollTop = 800
+  el.scrollHeight += 500
+  motion.follow(el)
+  tick()
+  const firstStep = el.scrollTop - 800
+  assert.ok(firstStep > 0 && firstStep <= 30, `first frame moved ${firstStep}px`)
+  let movement = firstStep
+  for (let frame = 0; frame < 5; frame++) {
+    const before = el.scrollTop
+    el.scrollHeight += 40
+    motion.follow(el)
+    tick()
+    const step = el.scrollTop - before
+    assert.ok(step > 0 && Math.abs(step - movement) <= 30, `movement changed from ${movement}px to ${step}px`)
+    movement = step
+  }
+  for (let frame = 0; frame < 100 && frames.size; frame++) {
+    const before = el.scrollTop
+    tick(8)
+    assert.ok(el.scrollTop >= before)
+  }
+  assert.equal(el.scrollTop, el.scrollHeight - el.clientHeight)
   assert.equal(frames.size, 0)
 })
 

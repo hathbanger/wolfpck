@@ -12,10 +12,9 @@ export function transcriptFollower(
   reduceMotion = () => matchMedia(reducedMotionQuery).matches,
 ) {
   let frame: number | undefined
-  let last: number | undefined
   function stop() {
     if (frame !== undefined) cancel(frame)
-    frame = last = undefined
+    frame = undefined
   }
   function follow(el: Viewport, reduced = reduceMotion()) {
     if (reduced) {
@@ -23,18 +22,37 @@ export function transcriptFollower(
       el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
       return
     }
-    if (frame !== undefined || atTranscriptEnd(el)) return
+    if (frame !== undefined || el.scrollTop >= el.scrollHeight - el.clientHeight) return
+    let last: number | undefined
+    let velocity = 0
+    let position = el.scrollTop
+    let applied = position
     function step(now: number) {
-      // Growth changes the live destination, not the animation clock.
-      const remaining = el.scrollHeight - el.clientHeight - el.scrollTop
+      // Keep fractional progress across rounded DOM writes, but respect a layout clamp.
+      if (el.scrollTop !== applied) {
+        position = el.scrollTop
+        velocity = 0
+      }
+      const end = Math.max(0, el.scrollHeight - el.clientHeight)
+      const remaining = end - position
       const elapsed = Math.min(now - (last ?? now - 16), 32)
       last = now
-      const distance = Math.min(remaining, Math.max(1, remaining * (1 - Math.exp(-elapsed / 75))))
-      if (remaining > 1) el.scrollTo({ top: el.scrollTop + distance, behavior: 'instant' })
-      if (atTranscriptEnd(el)) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
-        frame = last = undefined
-      } else frame = schedule(step)
+      // A critically damped spring eases in from rest and carries velocity across
+      // growth. Unlike stepping by a fraction of the gap, it doesn't jump in speed.
+      const time = 55
+      const decay = Math.exp(-elapsed / time)
+      const rate = remaining / time - velocity
+      const nextGap = (remaining + rate * elapsed) * decay
+      if (remaining <= 1 || nextGap <= 1) {
+        el.scrollTo({ top: end, behavior: 'instant' })
+        frame = undefined
+        return
+      }
+      velocity = (velocity + (rate * elapsed) / time) * decay
+      position = Math.max(position, end - nextGap)
+      el.scrollTo({ top: position, behavior: 'instant' })
+      applied = el.scrollTop
+      frame = schedule(step)
     }
     frame = schedule(step)
   }
