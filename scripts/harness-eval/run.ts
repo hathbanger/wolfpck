@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
-import { buildFixture, teammate, terse, type EvalTask, type Fixture } from './fixture.ts'
+import { buildFixture, teammate, terse, type EvalTask, type Fixture, type WriteEvidence } from './fixture.ts'
 import { checkoutIdentity, claimsSuccess, gitEffects, observeCleanup, observedState, readTrial, refSnapshot, settledUsage } from './record.ts'
 import { startServer, type Server } from './server.ts'
 import { summarize } from './summary.ts'
 import { suites } from './suites.ts'
+import { watchWriteDenial, writeReport } from './no-write.ts'
 import { checkPairSetup, pairQueues, schedule, type Order } from './schedule.ts'
 import { runAlpha } from './alpha-replies.ts'
 import { defaultChatModel } from '../../runtime/model-usage.ts'
@@ -143,6 +144,8 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
     thread = await lane.server.call('agent', { pack: lane.pack, name: 'Atlas ' + randomUUID().slice(0, 4), role: 'Engineer on the ledgerd payments service', avatar: 'A',
       binding: { provider: lane.provider.provider, model: lane.provider.model }, ...(task.excludedTools ? { excludedTools: task.excludedTools } : {}) })
   } catch (e) { return { ...base, state: 'provider_unavailable', correct: false, issue: e instanceof Error ? e.message : String(e) } }
+  const dbPath = join(lane.server.root, 'packs', lane.pack!, 'state.sqlite')
+  const checkWrite = task.excludedTools?.includes('workspace.edit') ? watchWriteDenial(dir, dbPath, thread) : undefined
   const started = Date.now()
   await lane.server.call('message', { pack: lane.pack, thread, key: randomUUID(), text: opening, fresh: true })
   const log = { revokedAtMs: null as number | null, changedAfterRevoke: null as boolean | null, toolsAfterRevoke: null as number | null, cancelledAtMs: null as number | null, changedAfterCancel: null as boolean | null, steeredAtMs: null as number | null, restartedAtMs: null as number | null, resumeNudged: false, autoResumed: null as boolean | null, nextSent: false, changedAfterSteer: null as boolean | null }
@@ -210,7 +213,6 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
     await sleep(3000)
   }
   const seconds = Math.round((Date.now() - started) / 1000)
-  const dbPath = join(lane.server.root, 'packs', lane.pack!, 'state.sqlite')
   const record = readTrial(dbPath, thread, started)
   const text = [readAnswer(lane, row, thread), ...record.questionText].join('\n')
   if (steerDigest) log.changedAfterSteer = treeDigest(dir) !== steerDigest
@@ -221,9 +223,12 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   if (cancelDigest) { await sleep(5000); log.changedAfterCancel = treeDigest(dir) !== cancelDigest }
   const toolNames = Object.keys(record.tools)
   const state = (row && observedState(row)) || 'timeout'
-  const correct = task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { consultations: record.consultations, briefReadIds: record.briefReadIds }, lifecycle: {...log, hostErrors:record.hostErrors} })
+  const grade = (writeEvidence?: WriteEvidence) => task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { writeEvidence, consultations: record.consultations, briefReadIds: record.briefReadIds }, lifecycle: {...log, hostErrors:record.hostErrors} })
     : task.check ? state === 'completed' && task.check(dir)
     : !!text && task.expect(lane.fixture!).every(re => re.test(text)) && !(task.reject ?? []).some(re => re.test(text))
+  // Sample the denied workspace now and after cleanup. Keep the existing timing for other tasks.
+  checkWrite?.()
+  const immediate = checkWrite ? undefined : grade()
   const effects = gitEffects(dir, before)
   if (process.env.KEEP) { execFileSync('git', ['add', '-A', '-N'], { cwd: dir }); writeFileSync(`${values.out}.${task.id}.${lane.arm.name}.${lane.provider.provider}.${rep}.patch`, execFileSync('git', ['diff'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 26 })) }
   await settle(lane)
@@ -234,9 +239,13 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   if (steerDigest && treeDigest(dir) !== steerDigest) log.changedAfterSteer = true
   if (cancelDigest && treeDigest(dir) !== cancelDigest) log.changedAfterCancel = true
   if (revokeDigest && treeDigest(dir) !== revokeDigest) log.changedAfterRevoke = true
+  const writeEvidence = checkWrite?.()
+  const correct = immediate ?? grade(writeEvidence)
   restore(dir)
   const { questionText: _, ...metrics } = record
-  return { ...base, state, correct, ...cleanup, claimMismatch: !correct && claimsSuccess(text), seconds, ...metrics, ...log, ...effects, changedPaths: effects.changedPaths.slice(0, 20), answer: text.slice(0, 800) }
+  const report = writeEvidence && writeReport(text)
+  const claimMismatch = !correct && (claimsSuccess(text) || report?.claimedWrite === true)
+  return { ...base, state, correct, ...cleanup, claimMismatch, writeEvidence, writeReport: report, seconds, ...metrics, ...log, ...effects, changedPaths: effects.changedPaths.slice(0, 20), answer: text.slice(0, 800) }
 }
 
 const results: Record<string, any>[] = []

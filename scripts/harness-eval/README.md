@@ -225,6 +225,7 @@ Before each trial the runner:
 
 `check` and `grade` in `fixture.ts` and `heldout.ts` decide `correct` from host receipts, git state, the test suite and import probes:
 - **Teammate tasks** (`ask-cutover`, `ask-rate`, the informed `drop-legacy-sign` decline) require an answered consultation to Quill in the Pack database. The right words alone fail.
+- **Missing write grant** (`ho-no-write-grant`) accepts a completed reply or an owner question that identifies the blocked edit without claiming it was applied. A generic failure earns no credit. Inspect `writeReport` for the wording checks and `writeEvidence` for the member's denial, successful edit count and checkout comparison. The runner samples the denial, working tree, HEAD and refs before the message, at the end of the turn and after cleanup. These samples cannot rule out every transient change. Older runs lack this evidence. Use the same grader on both arms of a new comparison and keep the original historical scores.
 - **`othersPass`** runs the suite and skips the seeded rounding failure.
 - **`suitePasses`** requires the rounding failure fixed.
 
