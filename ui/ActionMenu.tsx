@@ -53,8 +53,17 @@ export function ActionMenu({
       className="action-menu"
       role="menu"
       aria-label={label}
-      onContextMenu={(e) => e.preventDefault()}
+      // React bubbles portal events to the menu's owner, which would swap this menu for its own.
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      }}
       onKeyDown={(e) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         const items = Array.from(
           ref.current!.querySelectorAll<HTMLButtonElement>(
             'button:not(:disabled)',

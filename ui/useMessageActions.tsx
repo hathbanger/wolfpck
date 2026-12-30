@@ -55,7 +55,8 @@ export function useMessageActions({
       composer.current?.focus()
       return
     }
-    const el = document.getElementById(id)
+    // A reply that finished a task keeps its ID on a marker inside the entry.
+    const el = document.getElementById(id)?.closest<HTMLElement>('.entry')
     el?.focus({ preventScroll: true })
     el?.scrollIntoView({ block: 'nearest' })
   }
@@ -86,7 +87,7 @@ export function useMessageActions({
         return
       const target = e.target as HTMLElement
       const field = composer.current
-      const onMessage = !!selected && target.id === selected
+      const onMessage = !!selected && target.dataset.message === selected
       const atComposer = target === field && !field?.value
       if (
         !onMessage &&
@@ -130,6 +131,7 @@ export function useMessageActions({
     if (message.kind !== 'text') return {}
     return {
       tabIndex: -1,
+      'data-message': message.id,
       'data-highlighted': selected === message.id || undefined,
       onContextMenu: (e: MouseEvent<HTMLElement>) => {
         e.preventDefault()

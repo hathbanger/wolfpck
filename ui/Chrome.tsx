@@ -306,6 +306,20 @@ export function Rail({
   ) {
     setMenu({ id: agent?.id, trigger, x, y })
   }
+  const agentMenu = (a: Row) => ({
+    'aria-haspopup': 'menu' as const,
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openMenu(a, e.currentTarget, e.clientX, e.clientY)
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+      e.preventDefault()
+      const rect = e.currentTarget.getBoundingClientRect()
+      openMenu(a, e.currentTarget, rect.right, rect.top)
+    },
+  })
   function choose(action: () => void) {
     setMenu(null)
     action()
@@ -316,8 +330,10 @@ export function Rail({
   function renderWolf(a: Row) {
     const personal = personalChats.get(a.id)
     const selected = page === 'Chats' && thread === personal
+    const opensMenu = agentMenu(a)
     return (
       <button
+        {...opensMenu}
         className={'rail-agent ' + (selected ? 'selected' : '')}
         key={a.id}
         aria-label={'Chat with ' + a.name}
@@ -327,7 +343,6 @@ export function Rail({
         aria-current={selected ? 'true' : undefined}
         data-tip={wide ? undefined : a.name}
         title={wide ? a.name : undefined}
-        aria-haspopup="menu"
         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
         draggable
         data-drop-edge={drop && drop.id === a.id ? (drop.after ? 'after' : 'before') : undefined}
@@ -358,11 +373,6 @@ export function Rail({
           const row = e.currentTarget.getBoundingClientRect()
           moveAgent(source.id,a.id,e.clientY > row.top + row.height / 2)
         }}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openMenu(a, e.currentTarget, e.clientX, e.clientY)
-        }}
         onKeyDown={(e) => {
           if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
             e.preventDefault()
@@ -372,11 +382,7 @@ export function Rail({
             if (target) moveAgent(a.id,target.id,after)
             return
           }
-          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-            e.preventDefault()
-            const rect = e.currentTarget.getBoundingClientRect()
-            openMenu(a, e.currentTarget, rect.right, rect.top)
-          }
+          opensMenu.onKeyDown(e)
         }}
         onClick={() => {
           if (personal) openWolfChat(personal)
@@ -415,6 +421,7 @@ export function Rail({
             <div className="rail-den-list">
               {pinnedChats.map(({ agent, thread: personal }) => (
                 <button
+                  {...agentMenu(agent)}
                   key={agent.id}
                   type="button"
                   className="rail-agent"
@@ -848,6 +855,7 @@ export function Dialog({
       onClick={(e) => {
         if (e.target === ref.current) close()
       }}
+      onContextMenu={(e) => e.stopPropagation()}
     >
       {children}
     </dialog>

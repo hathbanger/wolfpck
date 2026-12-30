@@ -120,10 +120,12 @@ export function QuickAgent({
     if (link || point) {
       setOpen(true)
       setReceipt('')
+      setError('')
       setRegionPreview(false)
     }
   }, [link, point])
-  useEffect(() => { if (open && point) message.current?.focus() }, [open, point])
+  // Focus left on the linked message would let Backspace remove it from the chat.
+  useEffect(() => { if (open && (link || point)) message.current?.focus() }, [open, link, point])
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -166,7 +168,7 @@ export function QuickAgent({
   useEffect(() => {
     if (suspended) return
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented) return
       if (!open && !chiefRestoreOpen) setPreviewDismissed(true)
       else close()
     }
