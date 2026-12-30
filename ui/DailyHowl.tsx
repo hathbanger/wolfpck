@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import { api } from './api'
+import { InlineText } from './InlineText'
 import { SayBox } from './SayBox'
 import { CommandCenterCost } from './CommandCenterCost'
 import { CommandCenterIcon, PackIcon } from './PackIcon'
@@ -209,12 +210,20 @@ function Question({
     })
   return (
     <article className="howl-ask">
-      <h3>{question.headline}</h3>
-      {question.story && <p>{question.story}</p>}
+      <h3>
+        <InlineText text={question.headline} />
+      </h3>
+      {question.story && (
+        <p>
+          <InlineText text={question.story} />
+        </p>
+      )}
       {question.headline !== question.asked && (
         <details>
           <summary>{question.agent}’s exact question</summary>
-          <p>{question.asked}</p>
+          <p>
+            <InlineText text={question.asked} />
+          </p>
         </details>
       )}
       <div className="howl-acts">

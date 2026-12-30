@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { Button } from './Button'
+import { InlineText } from './InlineText'
 import './owner-handoff.css'
 
 export type QuestionScreen = {
@@ -39,7 +40,9 @@ export function SettledQuestion({
   return (
     <section className="card owner-handoff settled-question" aria-label={`${name} settled a question without you`}>
       <small>Settled without you</small>
-      <h3>{question}</h3>
+      <h3>
+        <InlineText text={question} />
+      </h3>
       {screen.decision === 'already_answered' ? (
         <p className="handoff-next">
           You already said: “{screen.quote}”{screen.answering && ` to “${screen.answering}”`}

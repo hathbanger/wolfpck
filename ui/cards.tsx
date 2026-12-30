@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { OwnerHandoff } from './OwnerHandoff'
 import { SettledQuestion } from './SettledQuestion'
 import { ChatReply } from './ChatReply'
+import { InlineText } from './InlineText'
 import { Button } from './Button'
 import { EnvKeys } from './EnvKeys'
 import { Dialog } from './Chrome'
@@ -189,7 +190,7 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
     return (
       <section className="card">
         <span className="eyebrow">{s.behaviorDecision ? 'Babysitting decision' : s.assignmentQuestion ? s.askedBy+' asks' : 'Task clarification'} · {c.state}</span>
-        <h3>{s.question}</h3>
+        <h3><InlineText text={s.question} /></h3>
         {pending && <p><strong>After you reply</strong><br />{resumeText}</p>}
         {pending ? (
           <form
@@ -250,7 +251,7 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
         </div>
       )}
       <section className="decision-sheet">
-        <h3>{s.question}</h3>
+        <h3><InlineText text={s.question} /></h3>
         {pending ? (
           <form
             onSubmit={(e) => {

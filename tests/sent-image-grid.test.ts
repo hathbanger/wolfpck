@@ -36,6 +36,24 @@ const note = { name: 'notes.txt', type: 'text/plain', size: 10, hash: 'note' }
 const upload = (files: object[]) => ({ id: 'upload', thread: 't', task: 'task', body: { files } })
 const count = (html: string, part: string) => html.split(part).length - 1
 
+test('a question card draws its links and code, and keeps every other word', async () => {
+  const { OwnerHandoff } = await import('../ui/OwnerHandoff.tsx')
+  const { SettledQuestion } = await import('../ui/SettledQuestion.tsx')
+  const question =
+    'Should I update [#42](https://github.com/acme/site/pull/42) to `left-pad` 2 before merging into <branch>?'
+  const title =
+    /<h3>Should I update <a href="https:\/\/github\.com\/acme\/site\/pull\/42"[^>]*>#42<\/a> to <code>left-pad<\/code> 2 before merging into &lt;branch&gt;\?<\/h3>/
+  const shared = { name: 'Rook', question, choices: [], busy: false, submit: async () => {} }
+  assert.match(
+    renderToStaticMarkup(createElement(OwnerHandoff, { ...shared, state: 'pending', stop: async () => {} })),
+    title,
+  )
+  const screen = { decision: 'agent_can_settle' as const, quote: '', reason: 'Routine.' }
+  assert.match(renderToStaticMarkup(createElement(SettledQuestion, { ...shared, screen })), title)
+  const unsafe = { ...shared, question: 'Open [this](javascript:alert(1))?', state: 'pending', stop: async () => {} }
+  assert.match(renderToStaticMarkup(createElement(OwnerHandoff, unsafe)), /<h3>Open this\?<\/h3>/)
+})
+
 test('an approval card that stays open says why above its buttons', async () => {
   const { OwnerHandoff } = await import('../ui/OwnerHandoff.tsx')
   const html = renderToStaticMarkup(

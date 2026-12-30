@@ -2,6 +2,7 @@ import { Check, ExternalLink } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './Button'
 import { api } from './api'
+import { InlineText } from './InlineText'
 import './owner-handoff.css'
 
 const continueAnswer = 'Continue any useful work that does not require the missing detail. Leave blocked steps on hold and tell me what remains.'
@@ -57,7 +58,7 @@ export function OwnerHandoff({
 
   return (
     <section className="card owner-handoff" aria-label={`Handoff from ${name}`} aria-describedby={reason}>
-      <h3>{question}</h3>
+      <h3><InlineText text={question} /></h3>
       {state === 'pending' ? (
         <>
           <div role="status">

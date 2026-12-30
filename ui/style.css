@@ -1017,6 +1017,17 @@ button.identity,
     0.9em ui-monospace,
     monospace;
 }
+:is(.card, .decision-sheet, .howl-ask) h3 code {
+  font:
+    0.9em ui-monospace,
+    monospace;
+}
+:is(.card, .decision-sheet, .howl-ask) h3 a {
+  color: var(--blue);
+}
+:is(.card, .decision-sheet, .howl-ask) h3 a:hover {
+  text-decoration: underline;
+}
 .markdown td,
 .markdown th {
   padding: 3px 6px;
