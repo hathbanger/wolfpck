@@ -2,6 +2,7 @@ import { workBrief } from '../work-handoffs.ts'
 import { expiredOutsideDocument } from '../document-proposals.ts'
 import { hasLightModel, lightBinding, relayTurn, requestedTier } from '../model-usage.ts'
 import { taskExpired } from '../source-context.ts'
+import { isSideJob, sideOfThread } from '../side-sessions.ts'
 import { readReplyPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnWorkspace } from './plan.ts'
 type Row = Record<string, any>
@@ -26,16 +27,19 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
           where c.continuation=? and (c.answer is not null or c.unavailable is not null) order by c.rowid`,
     t.id,
   )
-  responses.push(
-    ...p.rows(
-      `select child.id answerTask,req.body request,ans.body response,ans.id answer,
+  // A side session gets its teammates' answers with its own record, and goes on working as before.
+  if (isSideJob(sideOfThread(p, t.thread), t)) responses.length = 0
+  else
+    responses.push(
+      ...p.rows(
+        `select child.id answerTask,req.body request,ans.body response,ans.id answer,
         a.id member,a.name teammate,child.input question,1 delegatedWork
         from work_handoffs w join tasks child on child.id=w.child join agents a on a.id=child.owner
         join events req on req.id=w.request join events ans on ans.id=w.answer
         where child.parent=? and not exists(select 1 from consultations c where c.child=child.id) order by w.rowid`,
-      t.id,
-    ),
-  )
+        t.id,
+      ),
+    )
   const briefForPeer = ch.peer && t.parent ? workBrief(p, t.id) : undefined
   if (ch.peer && t.parent && !briefForPeer && p.rows('select 1 from work_handoffs where child=?', t.id).length)
     throw Error('This handoff is no longer available to both participants.')

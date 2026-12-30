@@ -19,7 +19,7 @@ const request = 'Review the synthetic chart for inconsistent labels.'
 async function delegate(
   t: TestContext,
   calls: { member: 'Worker' | 'Second'; mode: 'ask' | 'assign' }[],
-  { resume = false, continued = true } = {},
+  { resume = false, continued = true, then = '', unsettled = false } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'wp-blocked-delegation-'))
   const p = new Pack(dir, uuid(), 'Disposable Pack')
@@ -55,6 +55,18 @@ async function delegate(
     p.run("update tasks set state='completed' where parent=?", id)
     p.run("update tasks set state='running' where id=?", id)
   }
+  if (then)
+    p.run(
+      "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome) values(?,'agent',?,'default',?,?,?,?,'fixture',0,?,'ok')",
+      uuid(),
+      lead.id,
+      lead.thread,
+      segment,
+      task.root,
+      then,
+      Date.now(),
+    )
+  if (unsettled) p.askOwner(task, 'Who should take it instead?', ['Second', 'Nobody'])
   // A parked lead settles in a new segment of the same task.
   const settling = resume ? uuid() : segment
   if (resume)
@@ -162,6 +174,18 @@ test('a refused question, or no delegation at all, still completes', async (t) =
     assert.equal(run.state, 'completed')
     assert.deepEqual(run.errors, [])
   }
+})
+
+test('a lead that did the refused work itself, or asked the owner, is not blocked', async (t) => {
+  const call = [{ member: 'Worker', mode: 'assign' }] as const
+  for (const then of ['github.issue_update', 'computer.run', 'knowledge.search']) {
+    const run = await delegate(t, [...call], { then })
+    assert.equal(run.state, 'completed', then)
+    assert.deepEqual(run.errors, [])
+  }
+  for (const then of ['toolkit.list', 'team.consult', 'work.side'])
+    assert.equal((await delegate(t, [...call], { then })).state, 'blocked', then)
+  assert.equal((await delegate(t, [...call], { unsettled: true })).state, 'waiting_for_input')
 })
 
 test('chat --wait keeps following a blocked task while its work is still open', () => {

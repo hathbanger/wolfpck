@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck } from './apps/required-checks.ts'
+import { unreadAnswer } from './side-answers.ts'
 import { latestVerdict } from './review-verdicts.ts'
 import type { Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
@@ -136,6 +137,8 @@ function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Wok
     const state = jobState(p, scope, armed.task) ?? 'removed'
     return state === 'removed' || finished.includes(state) ? { on: 'job', task: armed.task, state } : undefined
   }
+  const answer = armed.on === 'message' && unreadAnswer(p, scope.thread)
+  if (answer) return { on: 'job', task: answer.task, state: answer.state }
   if (armed.on === 'message')
     return p.rows(
       `select 1 from events where thread=? and kind='text' and ${messageToSide}

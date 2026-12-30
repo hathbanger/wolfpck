@@ -1,5 +1,5 @@
 import { sideRole } from '../side-sessions.ts'
-import { limitsRoot } from '../side-origin.ts'
+import { limitsRoot, openingRoot } from '../side-origin.ts'
 import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
@@ -410,7 +410,7 @@ export function agentPrincipal(
   const handoff=chiefAuthority ? {instruction:chiefAuthority.brief,lead:chiefRelay.lead} : c.parent && p.rows(`select root.input instruction,root.owner lead from work_handoffs w join tasks root on root.root=? and root.parent is null
     join events origin on origin.task=root.id and ((origin.kind='text' and origin.author='owner') or
       (origin.kind='routine_handoff' and origin.author='system' and json_extract(origin.body,'$.origin')=?))
-    where w.child=? and json_extract(origin.body,'$.text')=root.input limit 1`,c.root,scheduledOrigin?.origin ?? null,c.id)[0]
+    where w.child=? and json_extract(origin.body,'$.text')=root.input limit 1`,openingRoot(p,c.root),scheduledOrigin?.origin ?? null,c.id)[0]
   const delegated = c.parent && !schedule && p.rows(`select origin.id origin, sender.name sender,
       recipient.name recipient, lead.input, lead.thread leadThread,
       json_extract(origin.body,'$.requestKey') requestKey, json_extract(origin.body,'$.peopleOwner') peopleOwner

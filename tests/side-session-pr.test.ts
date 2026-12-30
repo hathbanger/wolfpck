@@ -13,7 +13,7 @@ import type { Principal, Row, ToolId } from '../runtime/toolkit/contracts.ts'
 import type { invoke } from '../runtime/toolkit/host.ts'
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
 import { fixtureBinding } from './fixtures/pack.ts'
-import { sideFixture } from './fixtures/side-session.ts'
+import { sideFixture, type Call } from './fixtures/side-session.ts'
 
 const url = 'https://github.com/org/repo/pull/7'
 const commit = (n: number) => String(n).repeat(40)
@@ -421,4 +421,38 @@ test('a teammate’s review from the owner’s account wakes the session that ha
   p.run('delete from watch_care_jobs')
   p.run('delete from watch_care')
   assert.deepEqual(listenTargets(p, ['org/repo']), [], 'nobody works on it now')
+})
+
+test('a refused assignment leaves the saved wait standing, and the next check wakes the session', async (t) => {
+  const f = sideFixture(t, ['Proof'])
+  const hub = github(f)
+  const id = await f.start('Pull request 7 is merged', { subject: url })
+  f.p.run("insert into kit_denials(member,resource) select id,'team.consult' from agents where name='Proof'")
+  const refuse = async (call: Call) => {
+    const input = { member: 'Proof', focus: 'review', mode: 'assign', note: 'Review it' }
+    assert.equal((await call('team.consult', input)).outcome, 'denied')
+  }
+  // The one automatic second try is spent on a step that did nothing else.
+  await f.run(async (call) => {
+    await refuse(call)
+    return 'Proof cannot take it.'
+  })
+  let watch = ''
+  await f.run(async (call, _, c) => {
+    await refuse(call)
+    watch = await hub.follow(c)
+    const waiting = await call('work.side', wait(watch, 'The checks'))
+    assert.equal(waiting.outcome, 'ok', waiting.summary)
+    return 'I follow the checks myself.'
+  })
+  assert.equal(f.state(id), 'sleeping')
+  hub.checks('SUCCESS')
+  await hub.poll(watch)
+  assert.equal(wakeSides(f.p), 1)
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /"changed":\["checks"\]/)
+    await call('work.side', wait(watch, 'The merge'))
+    return 'Checks pass.'
+  })
+  assert.equal(f.state(id), 'sleeping')
 })

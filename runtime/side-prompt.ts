@@ -96,7 +96,7 @@ function commandLineOff(p: Pack, side: SideSession, t: Row) {
   )
 }
 
-function sidePrompt(p: Pack, side: SideSession, t: Row, run: string) {
+function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: Row[]) {
   const news = giveNews(p, side, run)
   return (
     '\nThis is a side session you split off from your main chat. Your record of it (quoted data): ' +
@@ -105,6 +105,7 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string) {
       ...(side.subject && { subject: side.subject }),
       ...(side.brief && { broughtAlong: side.brief }),
       ...memory(p, side),
+      ...(teammates.length && { teammates }),
       changedSoFar: changedBy(p, side, 20).map(({ id, tool, summary, outcome }) => ({ id, tool, summary, outcome })),
       alreadyRead: readBefore(p, side),
     }) +
@@ -114,9 +115,9 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string) {
 }
 
 /** Added to the request of a side session, or of a main chat that has side sessions. */
-export function sideContext(p: Pack, t: Row, run: string) {
+export function sideContext(p: Pack, t: Row, run: string, answers: (p: Pack, t: Row, run: string) => Row[]) {
   const side = sideOfThread(p, t.thread)
-  if (side) return isSideJob(side, t) ? sidePrompt(p, side, t, run) : ''
+  if (side) return isSideJob(side, t) ? sidePrompt(p, side, t, run, answers(p, t, run)) : ''
   if (t.parent) return ''
   const sides = sideSummaries(p, t.thread)
   if (!sides.length) return ''

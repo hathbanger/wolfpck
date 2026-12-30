@@ -31,10 +31,14 @@ export function migrateConsultations(p: Pack) {
   p.db.exec('pragma user_version=34')
 }
 
+// A side session goes on working while a teammate it assigned does too. It waits only for one it asked and waits for.
+const awaited = `select 1 from consultations c where c.continuation=t.id and c.answer is null and c.unavailable is null
+  and not exists(select 1 from background_assignments b where b.child=c.child and b.lead=t.id)`
+
 export function resumeAfterConsultations(p: Pack, lead: string) {
   if (!p.rows(`select 1 from tasks t join roots r on r.id=t.root
     where t.id=? and t.state='waiting_for_teammate' and r.cancelled=0
-    and not exists(select 1 from consultations where continuation=t.id and answer is null and unavailable is null)`, lead).length) return
+    and not exists(${awaited})`, lead).length) return
   if (!resumeSteeredConversation(p, lead))
     p.run("update tasks set state='queued',started=null where id=?", lead)
 }
@@ -114,8 +118,8 @@ export function settleWaitingTeams(p: Pack) {
   for (const {
     id,
   } of p.rows(`select t.id from tasks t join roots r on r.id=t.root
-    where t.state='waiting_for_teammate' and r.cancelled=0 and (exists(
-      select 1 from consultations c where c.continuation=t.id) or exists(
+    where (t.state='waiting_for_teammate' or (t.state='waiting_for_event' and exists(select 1 from side_sessions s where s.root=t.root and s.thread=t.thread)))
+      and r.cancelled=0 and (exists(select 1 from consultations c where c.continuation=t.id and (t.state='waiting_for_teammate' or (c.answer is null and c.unavailable is null))) or exists(
       select 1 from conversation_work w where w.task=t.id and w.revision>w.applied and w.cancel_requested is null
         and not exists(select 1 from team_message_batches where task=t.id)))`))
     settle(p, id, false)
@@ -146,7 +150,7 @@ export function backgroundRound(p: Pack, continuation: string): BackgroundRound 
     `select b.lead, c.child from consultations c join background_assignments b on b.child=c.child where c.continuation=? limit 1`,
     continuation,
   )[0]
-  if (!own) return null
+  if (!own || own.lead === continuation) return null
   const siblings = p.rows(
     `select c.child, a.name teammate, c.answer is not null or c.unavailable is not null settled,
       json_extract(ans.body,'$.text') text, coalesce(ans.rowid, 0) arrived

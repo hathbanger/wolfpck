@@ -3,6 +3,7 @@ import { issueCheckpointContext } from '../issue-autonomy.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
 import { issueBuildSupervisorContext, issueQueueReplyContext } from '../issue-batches.ts'
 import { consultationReplies } from '../work-handoffs.ts'
+import { settledFor } from '../side-answers.ts'
 import { limits } from '../store.ts'
 import { freshnessNote, indexFreshness } from '../toolkit/sources.ts'
 import type {
@@ -121,7 +122,7 @@ export async function describeManifest(
         t.id,
         [
           ...recent.filter((e) => e.author === t.owner && e.kind === 'text').map((e) => e.id),
-          ...replies.flatMap((reply) => (reply.answer ? [reply.answer] : [])),
+          ...[...replies, ...settledFor(p, t)].flatMap((reply) => (reply.answer ? [reply.answer] : [])),
         ],
         [t.owner],
       )

@@ -41,20 +41,6 @@ export function privateOwnerRequest(p: Pack, task: string) {
 // Reconstruct the chain from the receiving Pack on each use. A handoff can narrow
 // the request. It cannot turn a teammate's question into an owner instruction.
 export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExecution | undefined {
-  const side = sideOfJob(p, p.one('select * from tasks where id=?', task.id))
-  if (side) {
-    const origin = ownerExecution(p, p.one('select * from tasks where id=?', side.origin), scheduled)
-    // The words that started it stay a limit when the goal is changed later.
-    const { input } = p.one('select input from tasks where root=? order by rowid limit 1', side.root)
-    return (
-      origin && {
-        ...origin,
-        delegated: true,
-        instructions: [...origin.instructions, String(input)],
-        answers: [...origin.answers, ...ownerSinceFork(p, side)],
-      }
-    )
-  }
   const chain = task.parent ? handoffChain(p, task.id) : { lead: String(task.id), links: [] }
   if (!chain) return
   const lead = chain.lead
@@ -83,6 +69,20 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
   // The host quotes the selected excerpt when compiling a teammate's question.
   // Every link can only restrict what the independently checked original requested.
   const step = chain.links.map((link) => String(link.input).match(/“([^“”]+)”/u)?.[1] ?? String(link.input)).reverse()
+  const side = sideOfJob(p, p.one('select * from tasks where id=?', lead))
+  if (side) {
+    const origin = ownerExecution(p, p.one('select * from tasks where id=?', side.origin), scheduled)
+    if (!origin) return
+    // The words that started it stay a limit when the goal is changed later.
+    const { input } = p.one('select input from tasks where root=? order by rowid limit 1', side.root)
+    const own = scope(origin.event, [...origin.instructions, String(input), ...step])
+    return {
+      ...own,
+      briefs: [...origin.briefs, ...own.briefs],
+      answers: [...origin.answers, ...ownerSinceFork(p, side), ...own.answers],
+      updates: origin.updates,
+    }
+  }
   if (scheduled) {
     const origin = routineOwnerOrigin(p, lead, child ? 'team.consult' : '')
     if (!origin) return

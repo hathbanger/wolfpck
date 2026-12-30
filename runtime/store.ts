@@ -33,6 +33,7 @@ import { modelReviewStillAuthorized } from './workshop/model-finding.ts'
 import { addressesPermissionsResident } from './workshop/permissions-cases.ts'
 import { pressGrantCard } from './authority/grant.ts'
 import { resumeAfterConsultations,settleWaitingTeams } from './parallel-consultations.ts'
+import { forgetRefusals } from './refused-assignment.ts'
 import {
 requestedDocument
 } from './document-proposals.ts'
@@ -591,11 +592,13 @@ export class Pack {
       throw Error('This specialist consultation has closed. Start a new request.')
     if (
       this.rows(
-        'select 1 from consultations where continuation=? and answer is null and unavailable is null',
+        `select 1 from consultations c where continuation=? and answer is null and unavailable is null
+          and not exists(select 1 from background_assignments b where b.child=c.child and b.lead=c.continuation)`,
         id,
       ).length
     )
       throw Error('The teammate has not returned an answer yet.')
+    forgetRefusals(this, id)
     if (
       this.rows("select 1 from operations where task=? and state='unknown'", id).length ||
       ((goalForTask(this,id) || this.rows('select 1 from conversation_work where task=?', id).length) &&

@@ -28,7 +28,8 @@ export function rememberReviewTarget(p: Pack, c: Principal, url: string, head: u
 function ownerAnswers(p: Pack, task: Row) {
   return p.rows(`select json_extract(e.body,'$.text') text,e.rowid position,e.thread from events e
     join cards c on c.id=json_extract(e.body,'$.request') and c.task=e.task and c.state='submitted'
-    where e.task=? and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)`,task.id)
+    where e.task in (select value from json_each(?)) and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)`,
+    JSON.stringify(task.asked ?? [task.id]))
     .filter(row => !withheld.test(row.text) && !p.rows(`select json_extract(body,'$.text') text from events
       where rowid>? and thread in (?,?) and author='owner' and kind='text'`,row.position,row.thread,task.thread)
       .some(later => withheld.test(String(later.text))))

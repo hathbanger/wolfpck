@@ -11,6 +11,7 @@ import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
 import { readSharing, type Sharing, wordsDigest } from './authority/sharing.ts'
 import { requestFiles } from './request-files.ts'
+import { openedBy, ownerInSide, sideOfJob, typedSide } from './side-origin.ts'
 import { carriedWords, jobWords, type CarriedWords, type JobWords } from './handoff-words.ts'
 import { sharingDenial } from './watering-refusals.ts'
 import { envelopeTextLimit } from './pack-envelope.ts'
@@ -166,8 +167,8 @@ export function deliverChiefOwnerReport(p:Pack, task:Row, text:string, segment:s
 // A background reply wakes the lead in a new task on the same thread. Follow the
 // stored assignments back to the task holding the owner's message. It is rebuilt
 // on each use, and only hops the host created for this lead are followed.
-function resumedChain(p: Pack, run: string) {
-  const chain = p.rows('select task from segments where id=?', run).map(row => String(row.task))
+function resumedChain(p: Pack, task: string) {
+  const chain = [task]
   for (let hops = 0; chain.length && hops < 12; hops++) {
     const lead = p.rows(`select lead.id from tasks t join consultations c on c.continuation=t.id
       join background_assignments b on b.child=c.child
@@ -194,46 +195,63 @@ function recordedPulls(p: Pack, leads: string, member: string, passage: string):
     .filter(url => urls.has(url) || numbers.has(githubItemLink(url)?.number ?? 0))
 }
 
-function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: ReturnType<typeof chiefConsultation>, chain: string[] = []) {
-  const origin = chain.at(-1) ?? null
+const openingTask = (p: Pack, c: Principal): string => {
+  const job = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and s.thread=?', c.run, c.session)[0]
+  return job ? String(openedBy(p, job).id) : ''
+}
+
+/** Everything the owner said about this work. For a side session that is what they said before the fork, and since, in both chats. */
+const requestWords = (p: Pack, task: Row, origins?: Parameters<typeof jobWords>[2], thread?: string): JobWords[] => task.side
+  ? [...jobWords(p, task.openedBy.root, origins, thread), ...jobWords(p, task.root)]
+  : jobWords(p, task.root, origins, thread)
+
+function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: ReturnType<typeof chiefConsultation>) {
   if (c.actor !== 'agent' || (!c.privateAccess && !groupMembers?.includes(c.member)))
     throw new KitError(
       'denied',
       'An active owner request in this chat is required to contact a teammate.', undefined, 'owner-turn-required',
     )
-  const opened = !chief && !groupMembers && p.rows(`select t.*,a.name from segments s join tasks t on t.id=s.task
-    join active_agents a on a.id=t.owner where s.id=? and t.owner=?`, c.run, c.member)[0]
-  const answered = !!opened && !isWorkshopEngineer(p, c.member) &&
-    answeredHandoffs(p, opened, chain.length ? chain : undefined).length > 0
+  const job = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and t.owner=?', c.run, c.member)[0]
+  const side = job && sideOfJob(p, job)
+  // In a side session the request is the one of the job that started it.
+  const opener = job && openedBy(p, job)
+  const chain = opener ? resumedChain(p, String(opener.id)) : []
+  const origin = chain.at(-1) ?? null
+  const answered = !!opener && !chief && !groupMembers && !isWorkshopEngineer(p, c.member) &&
+    answeredHandoffs(p, opener, chain).length > 0
   const task = p.rows(
     `select t.*,a.name,e.id request,json_extract(s.manifest,'$.consultationReplies') replyIds,
       json_extract(e.body,'$.teammateAlternatives') teammateAlternatives,
       json_extract(e.body,'$.teammateChoiceReview') teammateChoiceReview from segments s join tasks t on t.id=s.task
     join active_agents a on a.id=t.owner join active_threads h on h.id=t.thread
-    join events e on (e.task=coalesce(?,t.id) or e.id=?) and e.thread=t.thread and e.kind='text'
+    join events e on (e.task=? or e.id=?) and e.thread=? and e.kind='text'
     where s.id=? and s.thread=? and t.root=? and t.owner=? and t.state='running' and t.parent is null
     and h.peer is null and (?=1 or not exists(select 1 from groups where id=h.id))
-    and ((e.task=coalesce(?,t.id) and e.author='owner' and json_extract(e.body,'$.text')=t.input and json_extract(e.body,'$.workingRequest') is null)
+    and ((e.task=? and e.author='owner' and json_extract(e.body,'$.text')=? and json_extract(e.body,'$.workingRequest') is null)
       or (e.author='system' and e.id=?)
-      or (?=1 and e.author='system' and e.task=t.id and json_extract(e.body,'$.text')=t.input))
+      or (?=1 and e.author='system' and e.task=? and json_extract(e.body,'$.text')=?))
     and (?=0 or (not exists(select 1 from hidden_messages where event=e.id) and not context_expired(e.task)))
     and not exists(select 1 from consultations c where c.continuation=t.id and (
-      (c.answer is null and c.unavailable is null) or not exists(select 1 from work_handoffs w where w.child=c.child)))
+      (c.answer is null and c.unavailable is null and not exists(select 1 from background_assignments b where b.child=c.child and b.lead=t.id)) or not exists(select 1 from work_handoffs w where w.child=c.child)))
     and not exists(select 1 from cards where task=t.id and state not in ('submitted','cancelled'))
     and not exists(select 1 from document_requests where task=t.id)
     and not exists(select 1 from message_handoffs where task=t.id) limit 1`,
     origin,
     chief?.event ?? null,
+    opener?.thread ?? null,
     c.run,
     c.session,
     c.root,
     c.member,
     groupMembers ? 1 : 0,
     origin,
+    opener?.input ?? null,
     chief?.event ?? null,
     // The Workshop writes its engineer's jobs itself, so no owner message starts them.
     !groupMembers && (isWorkshopEngineer(p, c.member) || answered) ? 1 : 0,
-    chain.length > 1 ? 1 : 0,
+    opener?.id ?? null,
+    opener?.input ?? null,
+    chain.length > 1 || side ? 1 : 0,
   )[0]
   if (!task)
     throw new KitError(
@@ -242,7 +260,17 @@ function ownerTurn(p: Pack, c: Principal, groupMembers?: string[], chief?: Retur
     )
   task.answered = answered
   task.workshopJob = !chief && p.rows("select 1 from events where id=? and author='system'", task.request).length > 0
-  if (chain.length) task.chain = chain
+  task.opening = task.request
+  task.openedBy = opener
+  if (chain.length) task.asked = task.chain = chain
+  if (side) {
+    // The teammate answers the session, so the handoff is recorded under its goal.
+    task.request = p.one("select id from events where task=? and author='system' and json_extract(body,'$.sideGoal')=1", task.id).id
+    task.input = typedSide.exec(opener!.input)?.[1]?.trim() ?? opener!.input
+    task.side = side
+    task.asked = [task.id, ...chain]
+    task.chain = [task.id]
+  }
   return task
 }
 
@@ -376,6 +404,7 @@ export function dependencyTurn(p: Pack, id: string) {
     join events origin on origin.id=coalesce(?,w.request) and (origin.task=first.id or
       (origin.author='system' and json_extract(origin.body,'$.chiefAssignment')=lead.root))
       and (origin.author='owner' or (origin.author='system' and (origin.kind='routine_handoff' or
+        exists(select 1 from side_sessions side where side.root=lead.root and side.thread=first.thread and side.stage!='stopped') or
         json_extract(origin.body,'$.chiefAssignment')=lead.root)))
     where t.id=? and t.state='running' and (lead.state='waiting_for_teammate' or exists(select 1 from background_assignments b where b.lead=lead.id and b.child=t.id))
     and not exists(select 1 from consultations where continuation=t.id)
@@ -451,14 +480,14 @@ export async function leaveOriginalMessage(
       'denied',
       'Choose the agent addressed by the owner for this original message.',
     )
-  const words = jobWords(p, task.root)
+  const words = requestWords(p, task)
   const { decision, digest } = await readSharing(p, { root: task.root, member: c.member, task: task.id }, words, {
     agent: task.name, teammates: [member.name], brief: 'A message written from the owner’s request.',
   }, signal)
   return p.tx(() => {
     recheck()
     activeRecipient(p, c, member.id, c.handoffMembers, 'team.leave_message')
-    if (digest !== wordsDigest(jobWords(p, task.root)))
+    if (digest !== wordsDigest(requestWords(p, task)))
       throw new KitError('stale', 'The owner wrote something new. Read it, then leave the message again.')
     // The message is written from the owner's words, so any limit on them stops it.
     if (decision ? decision !== 'allowed' : !mayPublishCoordination(p, c, [task.owner, member.id]))
@@ -522,7 +551,7 @@ export class SharingQuestion extends KitError {
 function sharingAnswer(p: Pack, task: Row, names: string[]) {
   const chosen = p.rows(`select json_extract(answer,'$.answer') answer from cards where task in (select value from json_each(?))
     and kind='input' and state='submitted' and json_extract(scope,'$.question')=? order by rowid desc limit 1`,
-    JSON.stringify(task.chain ?? [task.id]), sharingQuestion(names))[0]?.answer
+    JSON.stringify(task.asked ?? [task.id]), sharingQuestion(names))[0]?.answer
   return chosen === shareChoices[0] ? 'yes' : chosen === shareChoices[1] ? 'no' : undefined
 }
 
@@ -614,10 +643,10 @@ export function prepareConsultation(
       'Ask and wait for dependencies within a received assignment.', undefined, 'request-context',
     )
   const chief = !dependency && !build && !appDraft && !groupMembers && !c.scheduled && c.privateAccess
-    ? chiefConsultation(p,p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]?.task ?? '') : undefined
+    ? chiefConsultation(p,openingTask(p,c)) : undefined
   const task: Row =
     dependency ?? build ??
-    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief, resumedChain(p, c.run)))
+    (c.scheduled ? scheduledModelEvaluationTurn(p,c,args) ?? scheduledTurn(p, c, args) : ownerTurn(p, c, groupMembers, chief))
   if (
     (dependency || build && appDraft) &&
     (task.owner !== c.member ||
@@ -651,15 +680,16 @@ export function prepareConsultation(
     throw new KitError('denied', 'Use recipient perspective for a fact or recommendation in an owner conversation.', undefined, 'request-context')
   const brief = dependency || build
     ? task.input
-    : task.answered ? answeredHandoffs(p, task, task.chain)
+    : task.answered ? answeredHandoffs(p, task.openedBy, task.side ? task.asked.slice(1) : task.asked)
       .filter(({ members }) => specs.every(spec => members.some(member =>
         member.id === spec.member || member.name.toLowerCase() === spec.member?.toLowerCase()))).map(({ text }) => scrub(text)).join('\n')
-    : chief?.brief ?? (task.scheduledModelEvaluation || task.workshopJob ? task.input : consultationBrief(task.input, task.name))
+    : chief?.brief ?? (task.scheduledModelEvaluation || task.workshopJob ? task.input
+      : [task.input, ...(task.side ? ownerInSide(p, task.side) : [])].map(text => consultationBrief(text, task.name)).filter(Boolean).join('\n\n'))
   if (!brief)
     throw new KitError('denied', 'This turn cannot start another consultation.', undefined, 'request-context')
   // A question to the backlog lead goes back to the agent who already holds the owner's words, and a model comparison
   // sends one fixed question. Every other handoff is read against everything the owner said about this job.
-  const words: JobWords[] = build || task.scheduledModelEvaluation ? [] : jobWords(p, task.root, [
+  const words: JobWords[] = build || task.scheduledModelEvaluation ? [] : requestWords(p, task, [
     ...(chief ? [{ id: chief.event, text: chief.original, ours: false }] : []),
     ...(task.scheduledOrigin ? [
       { id: String(task.scheduledOrigin.origin), text: String(task.scheduledOrigin.original), ours: false },
@@ -677,20 +707,20 @@ export function prepareConsultation(
   const wateringOrigin =
     ownerChat && !groupMembers && !chief && !!p.rows(
       'select 1 from watering_deliveries where task=? and event=?',
-      task.id,
-      task.request,
+      task.openedBy?.id ?? task.id,
+      task.opening ?? task.request,
     ).length
   const swarmLead = !!p.rows('select 1 from swarm_sessions where lead=?',task.id).length
   // Assignments already sent for this request, including before a reply woke the lead.
   const leads = JSON.stringify(task.chain ?? [task.id])
   // An answer the owner gave on this task's question card is their instruction too.
   const answers: string[] = ownerChat && !groupMembers && !chief
-    ? (task.chain ?? [task.id]).flatMap((id: string) => ownerAnswers(p, id)) : []
+    ? (task.asked ?? [task.id]).flatMap((id: string) => ownerAnswers(p, id)) : []
   const everyone = p.rows('select id,name from roster_agents') as Teammate[]
   // The owner's yes covers the plan they were shown. It travels only as an exact passage that names the
   // teammate, and never to someone blocked from a source the plan was written from.
   const plans: ReturnType<typeof approvedPlans> = ownerChat && !groupMembers && !chief
-    ? (task.chain ?? [task.id]).flatMap((id: string) => approvedPlans(p, id)) : []
+    ? (task.asked ?? [task.id]).flatMap((id: string) => approvedPlans(p, id)) : []
   const inApprovedPlan = (topic: string, member: Teammate) =>
     namedTeammates(topic, [member]).length > 0 && plans.some((plan: { task: string; text: string }) =>
       plan.text.includes(topic) && p.rows('select id from segments where task=?', plan.task).every(run =>
@@ -1378,7 +1408,10 @@ export function consultTeammate(
             fingerprint,
             issueNumber ?? null,
           )
-        if (independent) {
+        // A side session is one job that sleeps, so an answer wakes that job.
+        if (independent && task.side) {
+          p.run('insert into background_assignments values(?,?,?)', child, task.id, assignmentKey)
+        } else if (independent) {
           // The reply owns a distinct continuation on the lead's original thread.
           // Its receiver, wakeup, source checks and cancellation use the usual consultation path.
           const followup = p.task(

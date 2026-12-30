@@ -4,6 +4,9 @@ import type { Row } from './toolkit/contracts.ts'
 // A side session has only the rights of the job that started it. These find that job. A merge it set up is checked again
 // after it returned, so only stopping it ends the link.
 
+/** What the owner types to start one themselves. The goal is their own words. */
+export const typedSide = /^\s*\/side(?:\s+([\s\S]*))?$/i
+
 const originOf = `select s.*,o.root origin_root from side_sessions s join tasks o on o.id=s.origin where s.root=? and s.stage!='stopped'`
 
 /** The session a job, or a teammate working for it, belongs to. */
@@ -18,6 +21,28 @@ export function sideOfJob(p: Pack, task: Row) {
   const side = sideOfRoot(p, task.root)
   return side && side.member === task.owner && side.thread === task.thread ? side : undefined
 }
+
+/**
+ * The job whose request a job works on. A side session was opened by the job that started it, so its goal, which an agent
+ * may have written, is never read as the owner's request.
+ */
+export function openedBy(p: Pack, task: Row): Row {
+  const side = sideOfJob(p, task)
+  return side ? p.one('select * from tasks where id=?', side.origin) : task
+}
+
+/** The same for everything done under one job, such as a teammate's part of it. */
+export const openingRoot = (p: Pack, root: string): string => sideOfRoot(p, root)?.origin_root ?? root
+
+/** What the owner wrote in the session itself. */
+export const ownerInSide = (p: Pack, side: Row): string[] =>
+  p
+    .rows(
+      `select json_extract(body,'$.text') text from events e where thread=? and author='owner' and kind='text'
+        and json_extract(body,'$.request') is null and not exists(select 1 from hidden_messages where event=e.id) order by rowid`,
+      side.thread,
+    )
+    .map(({ text }) => String(text ?? ''))
 
 /** What the owner wrote in the main chat after the fork, and in the session itself. Hiding a message does not take back a limit. */
 export const ownerSinceFork = (p: Pack, side: Row): string[] =>

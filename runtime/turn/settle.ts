@@ -2,6 +2,9 @@ import { confirmNotes } from '../watering-notes.ts'
 import { finishOwnerGoalTurn, goalForTask } from '../durable-goals.ts'
 import { unsettledState } from '../open-questions.ts'
 import { noteStop, resumeNow } from '../run-stops.ts'
+import { forgetRefusals } from '../refused-assignment.ts'
+import { openRefusal } from './refused-assignment.ts'
+import { confirmAnswers } from '../side-answers.ts'
 import { finishWorkWatchDelivery } from '../work-watches.ts'
 import { guardChiefSummaryOrigin } from '../command-center.ts'
 import { scopedScoutReceipt } from '../workshop/skill-scout.ts'
@@ -114,6 +117,7 @@ export function settleTurn(
       confirmNotes(p, t.id, segment)
       confirmReturns(p, segment)
       confirmNews(p, segment)
+      confirmAnswers(p, segment)
     }
     if (
       p.rows(
@@ -336,18 +340,9 @@ export function settleTurn(
       return
     }
     const refused =
-      !ch.peer && !t.parent && goalForTask(p, t.id)?.state !== 'done'
-        ? p.rows(
-            `select json_extract(manifest,'$.refusedAssignment') reason from segments
-              where task=? and json_extract(manifest,'$.refusedAssignment') is not null
-                and not exists(select 1 from segments where task=? and json_extract(manifest,'$.assigned') is not null)
-              order by rowid desc limit 1`,
-            t.id,
-            t.id,
-          )[0]
-        : undefined
+      !ch.peer && !t.parent && !unsettled && goalForTask(p, t.id)?.state !== 'done' ? openRefusal(p, t) : undefined
     if (refused && resumeNow(p, t, 'unassigned')) {
-      p.run("update segments set manifest=json_remove(manifest,'$.refusedAssignment') where task=?", t.id)
+      forgetRefusals(p, t.id)
       return
     }
     if (refused) {
@@ -355,7 +350,7 @@ export function settleTurn(
       noteStop(p, t, 'unassigned')
       p.event(t.thread, t.id, 'system', 'error', {
         cause: 'unassigned',
-        text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused.reason}`,
+        text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused}`,
       })
       p.finish(t, 'blocked')
       return

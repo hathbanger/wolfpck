@@ -1,3 +1,4 @@
+import { settledFor } from '../side-answers.ts'
 import { inheritOutside } from '../outside-content.ts'
 import { recordTaskInbox, taskInboxAccess } from '../task-inbox.ts'
 import { requestFiles } from '../request-files.ts'
@@ -86,6 +87,7 @@ export function trackSources(
     recalledMemory,
   } = plan
   const { binding } = live
+  const answered = settledFor(p, t)
   const historyForAccess = selectedReply ? [...quotedHistory, selectedReply] : quotedHistory
   // Snapshot exactly the contexts eligible for this request before asynchronous native startup.
   const inheritedTasks = editing
@@ -100,6 +102,7 @@ export function trackSources(
         ...scope.contributions.filter((c) => c.excerpt).map((c) => c.task),
         ...scope.decisions.filter((c) => c.scope || c.answer).map((c) => c.task),
         ...replies.map((r) => r.answerTask),
+        ...answered.map((one) => one.task),
       ].filter(Boolean)
   // An agent can discuss a recipient-scoped message with the owner. Its words and
   // later paraphrases are ineligible for automatic briefs addressed to other agents.
@@ -201,6 +204,7 @@ export function trackSources(
         [
           ...(briefForPeer ? [t.parent] : []),
           ...replies.map((reply) => reply.answerTask),
+          ...answered.map((one) => one.task),
           ...(resumed && last?.task ? [last.task] : []),
         ],
         t.id,

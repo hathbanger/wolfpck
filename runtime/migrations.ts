@@ -1,3 +1,4 @@
+import { sideAnswerSchema } from './side-answers.ts'
 import { sideSchema } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
@@ -241,6 +242,11 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index self_continuations_root on self_continuations(root)')
       p.db.exec('create table terminal_commands(invocation text primary key, root text not null, digest text not null, at integer not null)')
       p.db.exec('create index terminal_commands_root on terminal_commands(root,digest)')
+    },
+  },
+  'side-answers': {
+    up(p) {
+      p.db.exec(sideAnswerSchema)
     },
   },
   'side-sessions': {

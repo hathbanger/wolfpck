@@ -1,5 +1,6 @@
 import { wordingDigest } from './lead-brief.ts'
 import { currentSlackOwnerChat } from './slack-dm.ts'
+import { openedBy } from './side-origin.ts'
 import type { Pack } from './store.ts'
 import { currentTelegramOwner } from './telegram-guest-access.ts'
 import { telegramTaskScope } from './telegram-owner.ts'
@@ -11,7 +12,8 @@ export type RequestFile = { event: string; revision: string; names: string[] }
 export type RequestFiles = { files: RequestFile[]; withdrawn: number }
 
 // A run that already has the files keeps them when only the lead's sources moved on.
-function ownerFiles(p: Pack, lead: string, running: boolean): RequestFile[] {
+function ownerFiles(p: Pack, job: string, running: boolean): RequestFile[] {
+  const lead = openedBy(p, p.one('select * from tasks where id=?', job)).id
   const rows = p.rows(
     `select u.id event,u.body,said.id origin,said.body said,t.thread,t.root from tasks lead
       join tasks t on t.root=lead.root and t.thread=lead.thread and t.owner=lead.owner and t.parent is null

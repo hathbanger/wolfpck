@@ -2,6 +2,7 @@ import { commandCenterPack } from './command-center-id.ts'
 import { bringBack } from './side-returns.ts'
 import { sideSummaries } from './side-prompt.ts'
 import { sideEntries } from './side-read.ts'
+import { typedSide as typed } from './side-origin.ts'
 import { sideById, sideSessionsOn, sideState, startSide, type SideSession } from './side-sessions.ts'
 import { endSide } from './side-work.ts'
 import { limits, type Pack } from './store.ts'
@@ -12,8 +13,6 @@ import { githubItemLink } from './toolkit/evidence-url.ts'
 
 /** Nothing was started. The app gives the typed text back with this reason. */
 export class SideRefused extends Error {}
-
-const typed = /^\s*\/side(?:\s+([\s\S]*))?$/i
 
 function shown(p: Pack, id: string): SideSession {
   const side = sideById(p, id)

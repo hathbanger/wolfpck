@@ -1,4 +1,5 @@
 import { isWorkshopEngineer } from '../conversation-profile.ts'
+import { openedBy } from '../side-origin.ts'
 import { senderScope } from '../operator-lane.ts'
 import { type Principal } from '../toolkit/contracts.ts'
 import { taskSkillGuidance } from '../workshop/skill-guidance.ts'
@@ -122,7 +123,7 @@ export function grantAccess(
       : (scheduledModelComparison?.instruction ?? consultationBrief(t.input, agent.name)))
   const answered =
     canContact && personalWork && !group && !chiefAssignment && !isWorkshopEngineer(p, t.owner)
-      ? answeredHandoffs(p, t).flatMap(({ members }) => members.map(({ id }) => id))
+      ? answeredHandoffs(p, openedBy(p, t)).flatMap(({ members }) => members.map(({ id }) => id))
       : []
   const sharingBlock = chiefAssignment ? 'chief' : 'empty'
   const dependency =

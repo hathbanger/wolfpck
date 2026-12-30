@@ -22,11 +22,25 @@ const given = (input: Record<string, unknown>) =>
 /** The model takes its time to read what it was given. Calls sent together have not. */
 export const readIt = (p: Pack) => p.run('update side_sessions set given_at=given_at-?', readingTime)
 
-export function sideFixture(t: TestContext) {
-  const pack = tempPack(t, { agents: ['Bolt'] })
+export function sideFixture(t: TestContext, teammates: readonly string[] = []) {
+  const pack = tempPack(t, { agents: ['Bolt', ...teammates] })
   setSideSessions(pack.p, true)
+  let offered: string[] = []
   return {
     pack,
+    /** What the last step's model could call, as the engine offered it. */
+    offered: () => offered,
+    /** Hands over every message between agents, as the relay does. */
+    deliver() {
+      const { p } = pack
+      for (let round = 0; round < 4; round++)
+        for (const { body } of p.rows("select body from outbox where state='queued' order by rowid")) {
+          const message = JSON.parse(body)
+          p.run("update outbox set state='persisted' where id=?", message.id)
+          if (message.kind === 'receipt') continue
+          p.receive(message.to, p.one('select peer from agents where id=?', message.from).peer, message)
+        }
+    },
     get p() {
       return pack.p
     },
@@ -76,7 +90,9 @@ export function sideFixture(t: TestContext) {
         input.reserve?.()
         input.opened?.(id, id)
         const { id: run } = p.one('select id from segments where task=? order by rowid desc limit 1', job.id)
-        const c = agentPrincipal(p, job, run)
+        const others = p.rows('select id,name from roster_agents where id!=?', job.owner) as { id: string; name: string }[]
+        const c = agentPrincipal(p, job, run, others)
+        offered = (input.tools ?? []).map(({ name }: { name: string }) => name)
         readIt(p)
         const call: Call = async (tool, args) => {
           const result = await invoke(p, c, tool as never, args)

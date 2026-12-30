@@ -64,6 +64,7 @@ Tool inputs and results are stored for side sessions only, with credentials remo
 
 11. **What only one can use.** The screen, the browser window, the working note, edits in the homebase checkout and pushes from it stay with the main session and are refused in a side session. So are timed checks and routines: it waits with its own conditions. It changes code with `github.pr`. Provider state, locks, browser checks and saved pull request drafts are separate for each session. The command line, where the owner's request allows it, runs in the shared checkout as it does for teammates today, so the session is told to use a git worktree of its own.
 12. **Unread messages.** Every step gets all the messages it has not read, oldest first. They count as read once the step makes a later call or ends. What did not fit keeps holding changes back until it is given.
+13. **Teammates.** It assigns and asks teammates like the main chat does. The request behind the handoff is the one of the job that started the session, so an agent-written goal travels only as the lead's wording, and what the owner said in either chat still limits it. The answer comes back to the session's one job and wakes it. A refused assignment never undoes a wait it saved.
 
 ## When to use one
 

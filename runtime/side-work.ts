@@ -1,6 +1,7 @@
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance } from './job-budget-renewals.ts'
 import { renewSpentWindow } from './open-questions.ts'
+import { forgetRefusals } from './refused-assignment.ts'
 import { pausedBy } from './paused-jobs.ts'
 import { expireSideCalls } from './side-calls.ts'
 import { unreadMessages } from './side-news.ts'
@@ -72,6 +73,29 @@ export function setWait(
   return { stuck: repeats >= fruitless, repeats }
 }
 
+function sleepOn(p: Pack, wait: Row, now: number) {
+  p.waitForTaskEvent(wait.task, token(wait))
+  p.run('update side_waits set slept=? where id=?', now, wait.id)
+}
+
+/**
+ * A step that saved what it waits for and was then blocked only for a refused assignment had already decided how to go
+ * on. It sleeps on that wait after all.
+ */
+function resumeWaits(p: Pack, now: number) {
+  for (const wait of p.rows(
+    `select w.* from side_waits w join side_sessions s on s.id=w.side join tasks t on t.id=w.task and t.epoch=w.epoch
+      join run_stops r on r.task=t.id and r.epoch=t.epoch and r.cause='unassigned' and r.resumed is null
+      where w.slept is null and w.ended is null and s.stage='open' and t.state='blocked' and (select paused from pack)=0
+        and not exists(select 1 from cards where task=t.id and state='pending')`,
+  ))
+    p.tx(() => {
+      forgetRefusals(p, wait.task)
+      if (p.run("update tasks set state='queued',started=null where id=? and state='blocked'", wait.task).changes)
+        sleepOn(p, wait, now)
+    })
+}
+
 function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   let wait = p.rows(
     'select * from side_waits where side=? and slept is null and task=? and epoch=?',
@@ -97,8 +121,7 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
     wait = currentWait(p, side.id)!
   }
   p.finish(t, 'queued')
-  p.waitForTaskEvent(t.id, token(wait))
-  p.run('update side_waits set slept=? where id=?', now, wait.id)
+  sleepOn(p, wait, now)
   if (wait.stuck) p.run('update side_waits set help=? where id=?', noteStuck(p, side, wait.missing, now), wait.id)
 }
 
@@ -224,7 +247,7 @@ function noteBlocked(p: Pack, now: number) {
       from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread
       where s.stage='open' and t.state in ('blocked','interrupted','failed')
         and coalesce((select max(at) from events where task=t.id),s.created)<?
-        and not exists(select 1 from side_waits w where w.side=s.id and w.ended is null and w.task=t.id and w.epoch=t.epoch)`,
+        and not exists(select 1 from side_waits w where w.side=s.id and w.ended is null and w.task=t.id and w.epoch=t.epoch and (w.slept is not null or w.help is not null))`,
     now - blockedFor,
   ))
     p.tx(() => {
@@ -249,6 +272,7 @@ export function tickSides(p: Pack, now = Date.now()) {
   if (now - (checked.get(p) ?? 0) < 1000) return
   checked.set(p, now)
   finishEnding(p, now)
+  resumeWaits(p, now)
   wakeSides(p, now)
   noteBlocked(p, now)
   noteQuiet(p, now)
