@@ -1,6 +1,5 @@
 import { withoutHowlBackground } from '../howl-background.ts'
 import { chainBriefs, readingLimitedBy } from '../lead-brief.ts'
-import { requestedReadOnlyScope } from '../read-only.ts'
 import { sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
@@ -96,9 +95,9 @@ type Asked = {
   /** They answered a card on it. */
   answered: boolean
   lead: Row
-  /** The owner limited this work to reading, or a teammate did when passing it on. */
+  /** A teammate passed this work on for reading only. What their words hold back is left to the reader. */
   readOnly: boolean
-  /** The lead who set that limit. */
+  /** The teammate who set that limit. */
   limitedBy?: string
   said: OwnerSaid[]
 }
@@ -234,8 +233,7 @@ export function ownerRequest(
   ]
     .sort((a, b) => a.position - b.position)
     .map(({ one }) => one)
-  const reading = steps.find((step) => requestedReadOnlyScope(step.text))
-  const limitedBy = readingLimitedBy(chainBriefs(p, String(task.id))) ?? (reading && leadOf(p, reading.id))
+  const limitedBy = readingLimitedBy(chainBriefs(p, String(task.id)))
   return {
     opened: !!opening,
     answered: added.some((row) => row.card),

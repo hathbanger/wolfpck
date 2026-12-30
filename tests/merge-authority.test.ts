@@ -5,7 +5,7 @@ import { checkWatchMerge } from '../runtime/apps/watch-merge.ts'
 import { useReader } from '../runtime/authority/decide.ts'
 import { approvedMergeGuidance, mergeGate, stricterGate } from '../runtime/authority/merge.ts'
 import { ownerRequest } from '../runtime/authority/owner-request.ts'
-import { checkedVerdict, readerPrompt } from '../runtime/authority/reader.ts'
+import { checkedVerdict, readerInstructions, readerPrompt } from '../runtime/authority/reader.ts'
 import { requestOwnerMerge } from '../runtime/github-watches.ts'
 import { sendAssignment } from '../runtime/command-center.ts'
 import { howlBackground } from '../runtime/howl-background.ts'
@@ -417,9 +417,90 @@ test('a handoff can withhold the merge but cannot add one', async (t) => {
   assert.ok(await tryMerge(held.p, held.tally.principal, url(42), lookup()))
   const added = await chain(t, 'Review #42', ['Merge #42', 'Merge #42'])
   assert.ok('card' in (await ask(added, 'iris')))
-  const reading = await chain(t, 'merge #42', ['Keep this task read-only', 'Look at it'])
-  assert.ok(ownerRequest(reading.p, reading.tally.task)?.readOnly)
-  assert.equal(await tryMerge(reading.p, reading.tally.principal, url(42), lookup()), undefined)
+  const reading = await chain(t, 'merge #42', ['Look at #42', 'Look at it'])
+  const { task } = reading.tally
+  reading.p.event(task.thread, task.id, 'system', 'lead_note', { lookOnly: true })
+  for (const who of ['tally', 'iris'] as const) {
+    assert.equal(ownerRequest(reading.p, reading[who].task)?.limitedBy, 'Anvil')
+    await assert.rejects(ask(reading, who), /Anvil limited this job/)
+  }
+  assert.equal(reading.readings.length, 0)
+  assert.ok(await tryMerge(reading.p, reading.lead.principal, url(42), lookup()))
+})
+
+test('a teammate’s words about the work are read with the owner’s, and stop a merge only when they hold it', async (t) => {
+  const brief = 'Do not edit the file yourself, ask Iris to land #42'
+  const run = await chain(t, 'Merge #42', [brief, 'Land #42'])
+  const seen = readPlainly(run.p, () => approved('Merge #42'))
+  for (const who of ['tally', 'iris'] as const) assert.ok('ids' in (await ask(run, who)), who)
+  assert.equal(run.merges().length, 1)
+  assert.ok(seen.length)
+  for (const { said } of seen)
+    assert.equal(said.find((one) => one.text === brief)?.limitsOnly, 'a teammate passing the work on')
+
+  const reviewing = 'Read-only task: look at #42 and report back'
+  const held = await chain(t, 'Merge #42', [reviewing, 'Look at it'])
+  readPlainly(held.p, () => verdict('held', reviewing))
+  for (const who of ['tally', 'iris'] as const)
+    await assert.rejects(ask(held, who), /Anvil asked for PR #42 not to be merged/)
+  const down = await chain(t, 'Merge #42', [reviewing, 'Look at it'])
+  readPlainly(down.p, () => {
+    throw Error('offline')
+  })
+  assert.ok('card' in (await ask(down, 'tally')))
+  assert.deepEqual([held.merges(), down.merges()], [[], []])
+})
+
+test('each step a teammate passed on is judged by itself, and only a clear yes on every one lets an approval through', () => {
+  const step = (id: string, text: string) => ({ id, text, limitsOnly: 'a teammate passing the work on' as const })
+  const said = [{ id: '1', text: 'Merge #42' }, step('2', 'Look at #42, report only'), step('3', 'Land #42')]
+  const read = (handoffs: unknown, messages: typeof said = said) =>
+    checkedVerdict(
+      JSON.stringify({ decision: 'approved', quote: 'Merge #42', conditions: [], people: [], handoffs }),
+      messages,
+      merging,
+    )
+  const answer = (step: number, leaves_it: string, words = '') => ({ step, words, leaves_it })
+  assert.equal(read([answer(1, 'yes'), answer(2, 'yes')]).decision, 'approved')
+  const held = read([answer(1, 'no', 'report only'), answer(2, 'yes')])
+  assert.deepEqual([held.decision, held.quote], ['held', 'report only'])
+  assert.equal(read([answer(1, 'no', 'made up'), answer(2, 'yes')]).quote, 'Look at #42, report only')
+  for (const missing of [
+    undefined,
+    [],
+    [answer(1, 'yes')],
+    [answer(1, 'yes'), answer(1, 'yes')],
+    [answer(1, 'yes'), answer(3, 'yes')],
+    [answer(1, 'unclear'), answer(2, 'yes')],
+    [answer(1, 'maybe'), answer(2, 'yes')],
+  ])
+    assert.equal(read(missing).decision, 'unclear', JSON.stringify(missing))
+  const settledLater = [step('2', 'Do not merge #42 yet'), { id: '1', text: 'Merge #42' }] as typeof said
+  assert.equal(read([answer(1, 'no', 'Do not merge')], settledLater).decision, 'approved')
+
+  const granting = { ...merging, kind: 'grant' }
+  const access = (state: string, handoffs: unknown[]) =>
+    checkedVerdict(
+      JSON.stringify({
+        wants_it: { state, words: 'Merge #42' },
+        decision: 'approved',
+        quote: 'Merge #42',
+        conditions: [],
+        handoffs,
+      }),
+      said,
+      granting,
+    ).decision
+  assert.equal(access('on', [answer(1, 'yes'), answer(2, 'yes')]), 'approved')
+  assert.equal(access('on', [answer(1, 'no', 'report only'), answer(2, 'yes')]), 'held')
+  assert.equal(access('off', [answer(1, 'yes'), answer(2, 'yes')]), 'held')
+  assert.equal(access('not_said', [answer(1, 'yes'), answer(2, 'yes')]), 'unclear')
+  assert.equal(access('on', []), 'unclear')
+
+  const plain = [{ id: '1', text: 'Merge #42' }]
+  assert.doesNotMatch(readerInstructions(merging, plain), /handoff/)
+  assert.match(readerInstructions(merging, said), /handoff_step/)
+  assert.match(readerPrompt(said, merging), /"handoff_step":2/)
 })
 
 test('the owner’s answer to an agent’s question counts for everyone on that request', async (t) => {

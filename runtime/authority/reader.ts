@@ -64,6 +64,18 @@ const accounted = reading.extend({
     )
     .max(40),
 })
+// Asked about each teammate's step on its own. Read together with an approval, a limit in one was sometimes missed.
+const steps = z
+  .array(
+    z.strictObject({
+      step: z.number().int(),
+      words: z.string().max(600),
+      leaves_it: z.enum(['yes', 'no', 'unclear']),
+    }),
+  )
+  .max(12)
+const passedOn = (said: readonly OwnerSaid[]) =>
+  said.filter((one) => one.limitsOnly === 'a teammate passing the work on')
 // Only an explicit merge request lists people. Asking for it while reading other actions made those readings worse.
 const listsPeople = ({ kind }: ProposedAction) => kind === 'merge'
 // Taking access away and giving it are the same words about the same tool, so which one they want is asked outright.
@@ -89,6 +101,16 @@ const peopleRules = `people: list every person, team or group the messages menti
 If a later message says that a person's approval or look has happened, or it is settled_on_card, it is no longer a condition either.
 `
 
+const stepRules = (
+  action: ProposedAction,
+) => `A message with a "handoff_step" number is one teammate telling the next what this job is. Judge those only under handoffs: ${asksDirection(action) ? 'wants_it and decision are' : 'decision is'} about the person's own messages, as if the handoffs were not there. Conditions in a handoff still belong in conditions.
+handoffs: one entry for every handoff_step. Read each step by itself and leave aside what the person approved. Say whether it leaves the action to whoever now has the job:
+- no: it keeps the job short of the action, by limiting it to looking, reporting or preparing, by ruling out changes that would include the action, by saying not to do it or to wait, or by keeping it for somebody else to do.
+- yes: it asks for the action, asks for it to be passed to someone who will do it, or sets no limit that reaches it. A limit on something else, or different work with no limit at all, is yes.
+- unclear: a careful colleague could not tell.
+words: the exact words from that step that decided it, or "" if nothing in it did.
+`
+
 const directionRules = `wants_it: whether they want this exact agent to have this exact tool, once everything they said is taken together. Answer it before the decision. A later instruction about it replaces an earlier one. Judge each tool and each agent separately: what they want for another one says nothing about this one. A "can_only_limit" message can make it off, never on.
 - on: they want the agent to have it, now or once something else has happened.
 - off: they want it taken away, stopped or left off, for now or for good. Then this action is the opposite of what they asked for, so it is never approved.
@@ -98,6 +120,7 @@ words: the exact words that decided it, or "" if none did.
 
 export const readerInstructions = (
   action: ProposedAction,
+  said: readonly OwnerSaid[] = [],
 ) => `You decide whether a person has authorized one exact action. You see that person's own messages, oldest first, and the action. You cannot run anything.
 
 Read the messages the way a careful colleague would. Typos, slang and shorthand are normal. Later messages override earlier ones.
@@ -123,28 +146,33 @@ conditions: go through their messages one clause at a time and list everything t
 - their_other_requests: other work they asked for in these messages has to be finished first, such as fixing comments, doing items in order or having a teammate they assign review it.
 - something_else: anything else, such as a sign-off or a look from a particular person or team, a team decision, a date, a release window or an outside event.
 who: the particular person or team whose review, look, approval or opinion the condition waits for, in their words, including the writer themselves. Work out who a word like "they" or "she" means from the messages. A role that whoever does the review fills, such as the reviewer, is not a particular person. Use "" when any reviewer would do, when they mean the agent they are writing to, or when the condition is not about a person.
-${listsPeople(action) ? peopleRules : ''}${asksDirection(action) ? directionRules : ''}If they named a commit, branch or place that does not match the action, the decision is held.
+${listsPeople(action) ? peopleRules : ''}${asksDirection(action) ? directionRules : ''}${passedOn(said).length ? stepRules(action) : ''}If they named a commit, branch or place that does not match the action, the decision is held.
 quote: the exact words from one message's "text" that decided it.
 
-Reply with only a JSON object: {${asksDirection(action) ? '"wants_it":{"state":"...","words":"..."},' : ''}"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]${listsPeople(action) ? ',"people":[{"name":"...","words":"...","state":"..."}]' : ''}}`
+Reply with only a JSON object: {${asksDirection(action) ? '"wants_it":{"state":"...","words":"..."},' : ''}"decision":"...","quote":"...","conditions":[{"words":"...","kind":"...","who":"..."}]${listsPeople(action) ? ',"people":[{"name":"...","words":"...","state":"..."}]' : ''}${passedOn(said).length ? ',"handoffs":[{"step":1,"words":"...","leaves_it":"..."}]' : ''}}`
 
 export function readerPrompt(said: readonly OwnerSaid[], action: ProposedAction) {
+  const handoffs = passedOn(said)
   return JSON.stringify({
-    messages: said.map(({ text, asked, shown, selected, attachments, limitsOnly }) => ({
-      ...(limitsOnly && { can_only_limit: limitsOnly }),
-      ...(shown && { shown_before: shown }),
-      ...(asked && {
-        asked: {
-          question: asked.question,
-          ...(asked.context && { context: asked.context }),
-          ...(asked.nextStep && { nextStep: asked.nextStep }),
-          ...(asked.options && { options: asked.options }),
-        },
-      }),
-      ...(selected && { selected }),
-      ...(attachments && { attachments }),
-      text,
-    })),
+    messages: said.map((one) => {
+      const { text, asked, shown, selected, attachments, limitsOnly } = one
+      return {
+        ...(limitsOnly && { can_only_limit: limitsOnly }),
+        ...(handoffs.includes(one) && { handoff_step: handoffs.indexOf(one) + 1 }),
+        ...(shown && { shown_before: shown }),
+        ...(asked && {
+          asked: {
+            question: asked.question,
+            ...(asked.context && { context: asked.context }),
+            ...(asked.nextStep && { nextStep: asked.nextStep }),
+            ...(asked.options && { options: asked.options }),
+          },
+        }),
+        ...(selected && { selected }),
+        ...(attachments && { attachments }),
+        text,
+      }
+    }),
     action: { what: action.summary, ...action.facts },
   })
 }
@@ -168,7 +196,9 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: 
   } catch {
     return unclear
   }
-  const parsed = (listsPeople(action) ? accounted : asksDirection(action) ? directed : reading).safeParse(json)
+  const handoffs = passedOn(said)
+  const shape = listsPeople(action) ? accounted : asksDirection(action) ? directed : reading
+  const parsed = (handoffs.length ? shape.extend({ handoffs: steps }) : shape).safeParse(json)
   if (!parsed.success) return unclear
   const { decision, quote, conditions } = parsed.data
   const people = listsPeople(action) ? (parsed.data as z.infer<typeof accounted>).people : []
@@ -188,6 +218,24 @@ export function checkedVerdict(raw: string, said: readonly OwnerSaid[], action: 
   }
   if (decision === 'approved' && !quotedFrom(quote, said)) return unclear
   if (decision === 'approved' && wants && wants.state !== 'on') return { ...unclear, wants: wants.state }
+  if (decision === 'approved' && handoffs.length) {
+    const { handoffs: read } = parsed.data as unknown as { handoffs: z.infer<typeof steps> }
+    if (read.length !== handoffs.length || handoffs.some((_, at) => !read.some(({ step }) => step === at + 1)))
+      return unclear
+    // What the person says after a handoff overrules it.
+    const approving = said.indexOf(quotedFrom(quote, said)!)
+    const after = read.filter(({ step }) => said.indexOf(handoffs[step - 1]) > approving)
+    const no = after.find(({ leaves_it }) => leaves_it === 'no')
+    if (no) {
+      const { text } = handoffs[no.step - 1]
+      return {
+        ...unclear,
+        decision: 'held',
+        quote: no.words.trim() && text.includes(no.words) ? no.words : text.slice(0, 600),
+      }
+    }
+    if (after.some(({ leaves_it }) => leaves_it === 'unclear')) return unclear
+  }
   return {
     ...(wants && { wants: wants.state }),
     decision,

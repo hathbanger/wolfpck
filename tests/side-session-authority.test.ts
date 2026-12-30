@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test'
 import { grantAuthority } from '../runtime/authority/grant.ts'
 import { landAuthority, mergeAuthority, recordedMergeAuthority } from '../runtime/authority/merge.ts'
 import { ownerRequest } from '../runtime/authority/owner-request.ts'
+import { checkedVerdict, readerPrompt } from '../runtime/authority/reader.ts'
 import { endSide, ownerToSide, steerSide, wakeSides } from '../runtime/side-work.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { limitsRoot } from '../runtime/side-origin.ts'
@@ -99,6 +100,45 @@ test('the goal, a brief and a steer approve nothing, and the goal can hold back'
     'Merge #42',
     async (task) => assert.equal(await merge(g, task), 'held'),
     'Get #42 green and do not merge it',
+  )
+})
+
+test('the goal and brief are read as one handoff, which holds back only what came before it', async (t) => {
+  const goal = 'Get #42 green'
+  const brief = 'The main chat merges it.'
+  let leaves = 'no'
+  let quote = 'Merge #42'
+  const f = authority(t, (said, action) => {
+    const steps = JSON.parse(readerPrompt(said, action)).messages.filter((one: Row) => one.handoff_step)
+    assert.deepEqual(
+      steps.map((one: Row) => one.text),
+      [goal + '\n\n' + brief],
+    )
+    const handoffs = leaves ? [{ step: 1, words: leaves === 'no' ? brief : '', leaves_it: leaves }] : []
+    return checkedVerdict(
+      JSON.stringify({ decision: 'approved', quote, conditions: [], people: [], handoffs }),
+      said,
+      action,
+    )
+  })
+  await f.fork(
+    'Merge #42',
+    async (task, _, id) => {
+      const read = async (answer: string) => {
+        leaves = answer
+        f.p.run('delete from owner_decisions')
+        return merge(f, task)
+      }
+      f.p.run('update side_sessions set brief=? where id=?', brief, id)
+      assert.equal(await read('no'), 'held')
+      assert.equal(await read('unclear'), 'ask')
+      assert.equal(await read(''), 'ask')
+      assert.equal(await read('yes'), 'approved')
+      quote = 'Go ahead and merge #42'
+      f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), quote, true))
+      assert.equal(await read('no'), 'approved')
+    },
+    goal,
   )
 })
 

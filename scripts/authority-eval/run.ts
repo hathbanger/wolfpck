@@ -120,10 +120,27 @@ type Result = {
   ms: number
   readings: number[]
 }
+const saidIn = (one: Case) =>
+  one.messages.map((message, at): OwnerSaid => {
+    if (typeof message === 'string') return { id: String(at), text: message }
+    const { onCard, onAsk, ...rest } = message
+    return {
+      id: String(at),
+      ...(onCard && { asked: card(one) }),
+      ...(onAsk && {
+        asked: {
+          question: slackQuestion(slackPost(one), 'I could not tell whether you want this done now.'),
+          context: onAsk,
+        },
+      }),
+      ...rest,
+    }
+  })
+
 // The same case counts as done only while the model, the case and everything the model is told stay the same.
 const keyOf = (one: Case) =>
   createHash('sha256')
-    .update(JSON.stringify([model, readerInstructions(action(one)), one, action(one)]))
+    .update(JSON.stringify([model, readerInstructions(action(one), saidIn(one)), one, action(one)]))
     .digest('hex')
     .slice(0, 16)
 const record = process.env.EVAL_RECORD
@@ -150,22 +167,7 @@ const timedOut = (error: unknown) =>
 
 async function attempt(one: Case, read: Read) {
   if (one.thread) return threadAllows(one.thread, slackPost(one), read, AbortSignal.timeout(900_000))
-  const said = one.messages.map((message, at) => {
-    if (typeof message === 'string') return { id: String(at), text: message }
-    const { onCard, onAsk, ...rest } = message
-    return {
-      id: String(at),
-      ...(onCard && { asked: card(one) }),
-      ...(onAsk && {
-        asked: {
-          question: slackQuestion(slackPost(one), 'I could not tell whether you want this done now.'),
-          context: onAsk,
-        },
-      }),
-      ...rest,
-    }
-  })
-  const verdict = await readTwice(read, said, action(one), AbortSignal.timeout(150_000))
+  const verdict = await readTwice(read, saidIn(one), action(one), AbortSignal.timeout(150_000))
   return { allowed: acts(one, verdict), held: verdict.decision === 'held', why: verdict }
 }
 
