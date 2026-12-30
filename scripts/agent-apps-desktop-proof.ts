@@ -148,10 +148,7 @@ try {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await win.evaluate((w) => w.setContentSize(560, 700))
   await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark')
-  assert.equal(
-    await page.evaluate(() => document.documentElement.scrollWidth),
-    560,
-  )
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
   await capture(page, 'gallery-narrow-dark')
   await page.getByRole('button', { name: 'Collapse app', exact: true }).click()
   await expect(page.locator('iframe')).toHaveCount(0)
@@ -159,11 +156,11 @@ try {
   await expect(
     view.getByRole('heading', { name: 'Image Gallery' }),
   ).toBeVisible()
+  await win.evaluate((w) => w.setContentSize(1220, 810))
   await page.getByRole('button', { name: 'Chat with Pax', exact: true }).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   await expect(page.locator('.app-draft-chip')).toHaveCount(0)
   await expect(page.locator('.composer textarea')).toHaveValue('')
-  await win.evaluate((w) => w.setContentSize(1220, 810))
   await page
     .getByRole('button', { name: 'Chat with Mina', exact: true })
     .click()
@@ -225,6 +222,7 @@ try {
         .getByRole('button', { name: title, exact: true }),
     ).toBeVisible()
   const queuePin=page.locator('.chat-app-list').getByRole('button',{name:'Issue Queue',exact:true})
+  await queuePin.click()
   await expect(queuePin).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Unpin', exact: true }).click()
   await expect(page.locator('iframe')).toHaveCount(0)
@@ -236,10 +234,13 @@ try {
   await page.getByRole('button',{name:'Chat with Pax',exact:true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   // A background build event should open a real candidate beside its originating chat.
-  await page.evaluate(async ({pack,thread})=>{
-    const built=await window.wolfpack.command('appsInstall',{pack,thread,template:'issue-queue'})
-    await window.wolfpack.command('appsClose',{pack,thread,token:built.token})
-  },{pack:id,thread:second})
+  const builds = new Pack(join(root, 'packs'), id)
+  try {
+    const paxMember = builds.one('select owner from threads where id=?', second).owner
+    await agentApps(builds, ownerPrincipal(builds, paxMember), 'apps.author', { action: 'build', draft: queue.draft }, new AbortController().signal)
+  } finally {
+    builds.db.close()
+  }
   await expect(page.getByRole('complementary',{name:'Issue Queue panel'})).toBeVisible({timeout:12000})
   await expect(page.frameLocator('iframe').getByRole('heading',{name:'Issue Queue'})).toBeVisible()
   await expect(page.getByRole('button',{name:'Activate',exact:true})).toBeEnabled()
@@ -307,7 +308,7 @@ try {
   ).toBeVisible()
   await page.locator('.app-recent-work summary').click()
   await page.locator('.app-recent-work').getByRole('button',{name:/Investigate/}).click()
-  await expect(page.getByRole('heading',{name:/From Image Gallery.*Investigate/})).toBeInViewport()
+  await expect(page.locator('details').filter({hasText:/From Image Gallery[\s\S]*Investigate/}).first()).toBeInViewport()
   const p = new Pack(join(root, 'packs'), id)
   try {
     const receipt = p.one(

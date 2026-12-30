@@ -42,13 +42,15 @@ try {
     },
   })
   const page = await app.firstWindow()
-  await page.getByRole('button', { name: 'Chat with Scout', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Packs' })
+    .getByRole('button', { name: 'Quick message proof' })
+    .click({ timeout: 60_000 })
+  const rail = (name: string) => page.locator('.rail-agent').and(page.getByRole('button', { name: 'Chat with ' + name, exact: true }))
+  await rail('Scout').click()
   await expect(page.locator('[id="' + source + '"]')).toBeVisible()
   if (process.platform === 'darwin') {
-    const dibsChat = page.getByRole('button', {
-      name: 'Chat with Dibs',
-      exact: true,
-    })
+    const dibsChat = rail('Dibs')
     await dibsChat.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Pin to sidebar' }).click()
     await page
@@ -64,7 +66,7 @@ try {
         (win, width) => win.setContentSize(width, 650),
         width,
       )
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+      await expect.poll(() => page.evaluate(() => outerWidth)).toBe(width)
       await expect(page.locator('.quick-agent')).toHaveCount(0)
       const layout = await transcript.evaluate((el) => ({
         rightGap: Math.abs(innerWidth - el.getBoundingClientRect().right),
@@ -109,7 +111,7 @@ try {
         ),
       )
       .toBe(true)
-    await page.getByRole('button', { name: 'Chat with Scout', exact: true }).click()
+    await rail('Scout').click()
     await expect(composer).toHaveAttribute('data-thread', tester)
   }
   await page.locator('[id="' + source + '"]').click({ button: 'right' })
