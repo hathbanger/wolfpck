@@ -1,5 +1,6 @@
 import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
 import { recordRunnerResult, recordSuiteResult } from '../apps/repair-learning.ts'
+import { noteMergeTried } from '../apps/repair-restarts.ts'
 import { execGroup } from '../exec-group.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { enrollPublishedReview, policyForPublication } from '../apps/watch-review-ready.ts'
@@ -918,6 +919,8 @@ export async function pullRequest(
         conflicts = (await git('diff','--name-only','--diff-filter=U','-z')).split('\0').filter(Boolean)
         if (!conflicts.length) throw problem
       }
+      if (c.care && githubItemLink(c.care.url)?.url === target?.url)
+        noteMergeTried(p,c.care.task,c.run,sha,input.baseRevision,conflicts.length > 0)
       const mergeHead = await git('rev-parse','--verify','MERGE_HEAD').catch(() => '')
       const resolvedTriggers = new Set<string>()
       // Preserve the PR's existing branch-filter narrowing when text outside

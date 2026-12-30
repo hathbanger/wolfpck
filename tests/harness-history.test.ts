@@ -9,8 +9,10 @@ import { serverEnv, wolfpackd } from './fixtures/wolfpackd.ts'
 test('a real ready server records its build, including the build already live at midnight', async (t) => {
   const { root } = await wolfpackd(t, { ...serverEnv, WOLFPACK_COMMIT: 'abcd12345678' })
   const file = join(root, 'server', 'deployments.jsonl')
-  for (let i = 0; i < 200 && !existsSync(file); i++) await delay(50)
-  const [start] = deployments(root, 0, Date.now() + 1)
+  // The file exists a moment before its first line is written.
+  const written = () => (existsSync(file) ? deployments(root, 0, Date.now() + 1) : [])
+  for (let i = 0; i < 200 && !written().length; i++) await delay(50)
+  const [start] = written()
   assert.equal(start.commit, 'abcd12345678')
   const from = start.at + 1
   for (const [at, commit] of [

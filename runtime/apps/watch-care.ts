@@ -1,6 +1,6 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
 import { repairAdvice, trialVersion } from './repair-learning.ts'
-import { heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, type GivenFeedback } from './repair-restarts.ts'
+import { failedItem, givenRepair, heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, type GivenFeedback } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { mainChatOf, repairActions, sideHolding } from '../side-holds.ts'
 import { feedbackLeft, nameMergeWait, returnHold } from './merge-queue.ts'
@@ -169,7 +169,7 @@ function failedChecks(care: Row, s: Row, required: RequiredEntry[]): string[] {
   return [
     ...new Set([
       ...earlier.filter((item) => item.startsWith('failed:')),
-      ...failed.map((check) => 'failed:' + (check.appId ?? '') + ':' + check.name),
+      ...failed.map(failedItem),
     ]),
   ]
 }
@@ -185,6 +185,8 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   const bots = issueReviewsRequired(p,w.repository) ? repositoryReviewBots(p,w.repository) : []
   const care = careRecord(p,w.id)
   if (!care) return
+  const { given: known, target: tried } = givenRepair(p,care)
+  Object.assign(care,{given: known && JSON.stringify(known), target: tried})
   if (w.status !== 'watching' || s.state !== 'OPEN') {
     suspendCare(p,w.id)
     return

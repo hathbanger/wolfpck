@@ -9,7 +9,7 @@ import { Pack } from '../runtime/store.ts'
 import { toolOutput } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../runtime/toolkit/host.ts'
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
-import { restartLimits } from '../runtime/apps/repair-restarts.ts'
+import { noteMergeTried, restartLimits } from '../runtime/apps/repair-restarts.ts'
 import { careRecord, recordUnreportedCare } from '../runtime/apps/watch-care.ts'
 import { retryPullRequestCare } from '../runtime/watch-controls.ts'
 import { dispatchWatch, manageWatches, packPullRequestWatches, runWatchCheck } from '../runtime/github-watches.ts'
@@ -337,6 +337,138 @@ test('a moved target releases a checkout that could not merge, not a missing pla
   await tests.f.poll({ ...failing('unit', 2), baseTip: tip(2) })
   assert.equal(tests.f.jobs(), 1)
   assert.match(tests.f.summary(), /^Needs a place to run its tests/)
+})
+
+// A queued repair that begins, reads the pull request and ends. Each call leaves a row, as the real tools do.
+const working = (p: Pack, f: Awaited<ReturnType<typeof pull>>, member: string) => {
+  const url = 'https://github.com/org/repo/pull/1'
+  const { id: task, root, thread } = f.job()
+  let run = '',
+    at = Date.now()
+  const call = () =>
+    p.run(
+      `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,finished,outcome)
+      values(?,'agent',?,'',?,?,?,'github.issues','','',?,?,'ok')`,
+      randomUUID(),
+      member,
+      thread,
+      run,
+      root,
+      (at = Math.max(at + 5, Date.now() + 5)),
+      at,
+    )
+  const begin = () => {
+    p.run("update tasks set state='running',epoch=epoch+1 where id=?", task)
+    run = randomUUID()
+    p.run("insert into segments(id,thread,task,binding,manifest) values(?,?,?,'{}','{}')", run, thread, task)
+  }
+  const status = async (checks: ReturnType<typeof check>[]) => {
+    const c = { ...ownerPrincipal(p, member), actor: 'agent' as const, root, run, care: { task, watch: f.watch, url } }
+    const read: RunTool = async () => {
+      const seen = followed(url, 'a'.repeat(40))
+      return receipt({ issues: [{ ...seen, tracking: { ...seen.tracking, checks } }] })
+    }
+    const answer = await runPrTool(p, c, { pr: url, action: 'status' }, () => {}, read)
+    assert.equal(answer.outcome, 'ok', answer.summary)
+    return (answer.data as { text: string }).text
+  }
+  const merge = (target: string) => noteMergeTried(p, task, run, 'a'.repeat(40), target, true)
+  return { begin, call, status, merge }
+}
+const queued = async (t: Parameters<typeof pack>[0], ...checks: ReturnType<typeof check>[]) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1, observed(...checks))
+  return { p, f, w: working(p, f, members[0]) }
+}
+
+test('a target that moved in the queue is no news to a repair that merged the new one', async (t) => {
+  const { p, f, w } = await queued(t, check('unit', 'FAILURE', 1))
+  await f.poll({ baseTip: tip(2) })
+  w.begin()
+  w.merge(tip(2))
+  w.call()
+  await f.report('checkout')
+  await f.poll()
+  assert.equal(f.jobs(), 1)
+  await f.poll({ baseTip: tip(3) })
+  assert.equal(f.jobs(), 2, 'a later move is')
+  assert.equal(p.one('select restart from watch_repair_rounds where task=?', f.job().id).restart, 'target:' + tip(3))
+})
+
+test('a target that moves while a repair works releases it, and so does one it never tried to merge', async (t) => {
+  const during = await queued(t, check('unit', 'FAILURE', 1))
+  during.w.begin()
+  during.w.merge(tip(1))
+  during.w.call()
+  await during.f.poll({ baseTip: tip(2) })
+  await during.f.report('checkout')
+  await during.f.poll()
+  assert.equal(during.f.jobs(), 2)
+  const untried = await queued(t, check('unit', 'FAILURE', 1))
+  await untried.f.poll({ baseTip: tip(2) })
+  untried.w.begin()
+  await untried.w.status([check('unit', 'FAILURE', 1)])
+  untried.w.call()
+  await untried.f.report('checkout')
+  await untried.f.poll()
+  assert.equal(untried.f.jobs(), 2)
+})
+
+test('a check that failed in the queue is no news once the repair was shown it, and is if it was not', async (t) => {
+  for (const shown of [true, false]) {
+    const { f, w } = await queued(t, check('unit', 'FAILURE', 1), check('types', 'IN_PROGRESS', 1))
+    const now = [check('unit', 'FAILURE', 1), check('types', 'FAILURE', 2)]
+    await f.poll(observed(...now))
+    w.begin()
+    if (shown) assert.match(await w.status(now), /Failing checks:[^]*types/)
+    w.call()
+    await f.report('tests')
+    await f.poll()
+    assert.equal(f.jobs(), shown ? 1 : 2)
+  }
+})
+
+test('a repair that goes on after a restart keeps what it began with', async (t) => {
+  const { f, w } = await queued(
+    t,
+    check('unit', 'FAILURE', 1),
+    check('types', 'IN_PROGRESS', 1),
+    check('lint', 'IN_PROGRESS', 1),
+  )
+  const first = [check('unit', 'FAILURE', 1), check('types', 'FAILURE', 1), check('lint', 'IN_PROGRESS', 1)]
+  await f.poll(observed(...first))
+  w.begin()
+  await w.status(first)
+  w.call()
+  w.begin()
+  const later = [...first.slice(0, 2), check('lint', 'FAILURE', 1)]
+  await w.status(later)
+  w.call()
+  await f.report('tests')
+  await f.poll(observed(...first))
+  assert.equal(f.jobs(), 1, 'the first status still counts')
+  await f.poll(observed(...later))
+  assert.equal(f.jobs(), 2, 'lint failed after it began')
+})
+
+test('an answer the server never delivered does not count, and the next run’s does', async (t) => {
+  for (const again of [false, true]) {
+    const { f, w } = await queued(t, check('unit', 'FAILURE', 1), check('types', 'IN_PROGRESS', 1))
+    const now = [check('unit', 'FAILURE', 1), check('types', 'FAILURE', 1)]
+    await f.poll({ ...observed(...now), baseTip: tip(2) })
+    w.begin()
+    await w.status(now)
+    w.merge(tip(2))
+    w.begin()
+    if (again) {
+      await w.status(now)
+      w.merge(tip(2))
+    }
+    w.call()
+    await f.report('checkout')
+    await f.poll()
+    assert.equal(f.jobs(), again ? 1 : 2)
+  }
 })
 
 test('the owner can start a repair past its obstacle', async (t) => {

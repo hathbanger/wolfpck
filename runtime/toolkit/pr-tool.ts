@@ -2,6 +2,7 @@ import { sideRepair } from '../side-repair.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { failedCheck } from '../apps/pr-observation.ts'
+import { noteStatusShown } from '../apps/repair-restarts.ts'
 import {
   pendingCheck,
   requiredAtObservation,
@@ -391,7 +392,23 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     remember(p, c, status.seen)
     recordPushCi(p, url, issue.tracking)
     const note = savedNote(p, c, status.seen)
-    return note ? { ...status, text: status.text + '\n' + note } : status
+    return {
+      ...status,
+      text: note ? status.text + '\n' + note : status.text,
+      checks: (issue.tracking.checks ?? []) as Row[],
+    }
+  }
+  // Its text lists every failed check, so call this only where the agent gets that text.
+  const shown = (status: Awaited<ReturnType<typeof look>>) => {
+    if (c.care?.url.toLowerCase() === status.seen.url)
+      noteStatusShown(
+        p,
+        c.care.task,
+        c.run,
+        status.seen.head,
+        status.checks.filter((check) => failedCheck(check.state)),
+      )
+    return status
   }
   const conflicts = async (seen: Seen, args: Row) => {
     // github.pr_check takes no path or offset, so this uses the tool behind it.
@@ -433,7 +450,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     }
     pinRevision(p, c, current, url)
     if (a.action === 'status') {
-      const status = await look(url)
+      const status = shown(await look(url))
       const running = status.seen.checks.some((check) => pendingCheck(check.state))
       return answer(url, status.next, status.text + (running ? '\n' + whileChecksRun(c) : ''))
     }
@@ -593,7 +610,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         return answer(
           url,
           'Nothing was changed. This is the pull request now; send the edits again once you have checked it.',
-          (await look(url)).text,
+          shown(await look(url)).text,
           'stale',
         )
       if (a.format && (a.edits || a.mergeTarget))

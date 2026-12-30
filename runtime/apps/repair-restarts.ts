@@ -16,7 +16,57 @@ const obstacles = new Set<unknown>(['checkout', 'edit', 'tests'])
 // Moving the target branch changes what conflicts, but does not bring a place to run tests.
 const targetMatters = (care: Row) => care.missing !== 'tests'
 
-export type GivenFeedback = { threads: number; items: string[] }
+// What a call showed a running repair. It counts once that run has made another call: until then nothing says the answer
+// arrived, because the server may have stopped in between.
+type Shown = { kind: 'status' | 'merge'; run: string; at: number; items: string[]; target?: string }
+export type GivenFeedback = { threads: number; items: string[]; shown?: Shown[]; read?: boolean }
+
+/** What a repair was given when it was queued, together with what it has verifiably seen since. */
+export function givenRepair(p: Pack, round: Row): { given?: GivenFeedback; target?: string } {
+  const target = round.target ?? undefined
+  if (!round.given) return { target }
+  const { shown = [], ...given }: GivenFeedback = JSON.parse(round.given)
+  const arrived = shown.filter(
+    ({ run, at }) => p.rows('select 1 from kit_activity where run=? and at>? limit 1', run, at).length,
+  )
+  return {
+    given: {
+      ...given,
+      items: [...new Set([...given.items, ...arrived.flatMap(({ items }) => items)])],
+      read: given.read || arrived.some(({ kind }) => kind === 'status'),
+      shown: shown.filter((one) => !arrived.includes(one)),
+    },
+    target: arrived.findLast((one) => one.target)?.target ?? target,
+  }
+}
+
+const noteShown = (p: Pack, task: string, head: string, shown: Omit<Shown, 'at'>, now: number) =>
+  p.tx(() => {
+    const round = p.rows('select given,target from watch_repair_rounds where task=? and head=?', task, head)[0]
+    const { given, target } = round ? givenRepair(p, round) : {}
+    // Only the first status is what the repair set out with. A check that fails later is news to its next round.
+    if (!given || (shown.kind === 'status' && given.read)) return
+    given.shown = [...given.shown!.filter(({ kind }) => kind !== shown.kind), { ...shown, at: now }]
+    p.run('update watch_repair_rounds set given=?,target=? where task=?', JSON.stringify(given), target ?? null, task)
+  })
+
+/** The checks a repair's first status listed as failed. It may have waited for hours since it was queued. */
+export const noteStatusShown = (p: Pack, task: string, run: string, head: string, failed: Row[], now = Date.now()) =>
+  noteShown(p, task, head, { kind: 'status', run, items: failed.map(failedItem) }, now)
+
+/** The target commit a repair really tried to merge. */
+export const noteMergeTried = (
+  p: Pack,
+  task: string,
+  run: string,
+  head: string,
+  target: string,
+  conflict: boolean,
+  now = Date.now(),
+) => noteShown(p, task, head, { kind: 'merge', run, target, items: conflict ? ['conflict'] : [] }, now)
+
+/** A check by app and name: a rerun has another link. */
+export const failedItem = (check: Row) => 'failed:' + (check.appId ?? '') + ':' + check.name
 
 /**
  * Whether the last repair of this commit stopped at something that still stands. A check that runs again, waits or passes

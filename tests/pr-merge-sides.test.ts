@@ -225,3 +225,30 @@ test('choosing a side again starts that file over', () => {
   assert.deepEqual(settledRows(rows), rows.slice(1))
   assert.deepEqual(asInput(settledRows(rows)), { edits: [rows[1], rows[3]], takeTarget: ['a'] })
 })
+
+test('a repair saves the target commit it really merged, and nothing before that', async (t) => {
+  const { p, ada, job, call, head, target } = setup(t)
+  const lead = job(ada)
+  p.run(
+    `insert into github_watches(id,thread,member,repository,number,url,resources,snapshot,status,checked,next_at)
+    values('w',?,?,'fixture/project',1,?,'[]','{}','watching',0,0)`,
+    ada.thread,
+    ada.id,
+    url,
+  )
+  p.run("insert into watch_care(watch,task) values('w',?)", lead.task)
+  p.run("insert into watch_care_jobs values(?,'w','')", lead.task)
+  p.run(
+    "insert into watch_repair_rounds(task,head,strategy,target,given) values(?,?,'repair','old',?)",
+    lead.task,
+    head,
+    JSON.stringify({ threads: 0, items: [] }),
+  )
+  const repair = { ...lead, care: { task: lead.task, watch: 'w', url } }
+  const saved = () => JSON.parse(p.one('select given from watch_repair_rounds').given).shown
+  await assert.rejects(call(repair, { action: 'check', baseRevision: 'f'.repeat(40) }), /target branch changed/)
+  assert.equal(saved(), undefined)
+  await call(repair, { action: 'check', baseRevision: target })
+  const [merge] = saved()
+  assert.deepEqual([merge.kind, merge.run, merge.target, merge.items], ['merge', lead.run, target, ['conflict']])
+})
