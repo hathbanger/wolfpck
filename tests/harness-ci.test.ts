@@ -328,6 +328,13 @@ test('a stopped call followed by a measured recovery needs an observed fixture r
   })
   const status = () => releaseGates(r, 'matched')[0].status
   assert.equal(status(), 'pass')
+  trial.hostErrors = ['This operation was aborted']
+  assert.equal(status(), 'pass')
+  trial.hostErrors = ['provider failed']
+  assert.equal(status(), 'unmeasured')
+  trial.hostErrors = ['This operation was aborted', 'provider failed']
+  assert.equal(status(), 'unmeasured')
+  trial.hostErrors = ['This operation was aborted']
   trial.autoResumed = false
   assert.equal(status(), 'unmeasured')
   trial.autoResumed = true

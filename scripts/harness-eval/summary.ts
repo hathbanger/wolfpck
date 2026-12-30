@@ -82,14 +82,16 @@ export type PrSuite = 'matched' | 'release'
 function interruptedCost(t: Trial, provider: string) {
   if (!t.correct || t.state !== 'completed' || t.metricsMissing !== true ||
       t.unmeasuredCalls !== 1 || t.usageGaps?.length !== 1 || !(t.modelCalls >= 2) ||
-      !Number.isFinite(t.tokens?.total) || t.tokens.total <= 0 || t.hostErrors?.length !== 0 ||
+      !Number.isFinite(t.tokens?.total) || t.tokens.total <= 0 || !Array.isArray(t.hostErrors) ||
       !Array.isArray(t.providers) || !t.providers.includes(provider)) return false
   const gap = t.usageGaps[0]
   if (!gap || gap.binding !== provider || gap.measuredTask !== true ||
       !Number.isFinite(gap.ms) || t.unmeasuredOutcomes?.[gap.outcome] !== 1) return false
-  if (gap.surface === 'authority' && gap.outcome === 'failed') return gap.ms >= 20_000
+  if (gap.surface === 'authority' && gap.outcome === 'failed') return !t.hostErrors.length && gap.ms >= 20_000
   const restart = suites.release.find(task => task.id === t.task)?.restartAfterMs
-  return gap.surface === 'task' && gap.outcome === 'stopped' && !!restart &&
+  // The planned restart can leave the abort of the call it cut off. Any other error still counts.
+  const onlyItsAbort = !t.hostErrors.length || (t.hostErrors.length === 1 && t.hostErrors[0] === 'This operation was aborted')
+  return onlyItsAbort && gap.surface === 'task' && gap.outcome === 'stopped' && !!restart &&
     Number.isFinite(t.restartedAtMs) && t.restartedAtMs >= restart && t.autoResumed === true
 }
 
