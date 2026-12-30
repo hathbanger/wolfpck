@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import type { RepositoryProvider } from '../runtime/toolkit/github-repository.ts'
@@ -12,6 +12,7 @@ import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { executable } from '../runtime/toolkit/integrations.ts'
 import { mount } from '../runtime/toolkit/sources.ts'
 import { tempDir } from './fixtures/pack.ts'
+import { noTypedWorkspace, typedWorkspace } from './fixtures/typed-workspace.ts'
 
 const gitBin = '/usr/bin/git'
 const git = (cwd: string, ...args: string[]) =>
@@ -22,7 +23,12 @@ const git = (cwd: string, ...args: string[]) =>
 const skip = !existsSync(gitBin) || !existsSync('/usr/bin/openssl') || !executable('gh')
 
 // Real git pushes over HTTPS to a repository in a temporary folder. Only github.com's address and API are replaced.
-async function homebase(t: TestContext, defaultBranch: () => Promise<string>, publish = 'trunk') {
+async function homebase(
+  t: TestContext,
+  defaultBranch: () => Promise<string>,
+  publish = 'trunk',
+  files: Record<string, string> = {},
+) {
   const dir = realpathSync(tempDir(t))
   const home = join(dir, 'home'),
     served = join(dir, 'served'),
@@ -103,14 +109,17 @@ async function homebase(t: TestContext, defaultBranch: () => Promise<string>, pu
     'https://github.com/',
   )
   git(home, 'config', 'http.sslCAInfo', join(dir, 'server.crt'))
-  const commit = (branch: string, text: string) => {
+  const commit = (branch: string, text: string, files: Record<string, string> = {}) => {
     git(home, 'checkout', '-q', '-B', branch)
-    writeFileSync(join(home, 'a.txt'), text)
-    git(home, 'add', 'a.txt')
+    for (const [path, content] of Object.entries({ 'a.txt': text, ...files })) {
+      mkdirSync(dirname(join(home, path)), { recursive: true })
+      writeFileSync(join(home, path), content)
+    }
+    git(home, 'add', '-A')
     git(home, 'commit', '-qm', text)
     return git(home, 'rev-parse', 'HEAD')
   }
-  const first = commit('trunk', 'first')
+  const first = commit('trunk', 'first', files)
   // A blocking push over HTTPS would wait for the server in this same process.
   if (publish) git(home, 'push', '-q', hosted, 'trunk:' + publish)
   await mount(p, home)
@@ -247,5 +256,59 @@ test(
     f.commit('trunk', 'second')
     assert.equal((await f.push({ branch: 'trunk' })).outcome, 'denied')
     assert.deepEqual(f.hosted(), { 'refs/heads/trunk': f.first })
+  },
+)
+
+test(
+  'new type errors come back before anything is pushed, and the same version then goes through',
+  { skip: skip || noTypedWorkspace },
+  async (t) => {
+    const f = await homebase(t, async () => 'trunk', 'trunk', typedWorkspace)
+    const bad = f.commit('feature', 'second', { 'packages/app/src/index.ts': 'BAD already\nBAD fresh\n' })
+    // The version pushed is the commit, whatever the checkout holds by then.
+    writeFileSync(join(f.home, 'packages/app/src/index.ts'), 'unfinished\n')
+    const held = await f.push({ branch: 'feature' })
+    assert.equal(held.outcome, 'failed')
+    assert.match(held.summary, /Nothing was pushed: 1 type error\. packages\/app\/src\/index\.ts:2 TS2304/)
+    assert.deepEqual(f.hosted(), { 'refs/heads/trunk': f.first })
+    assert.equal(git(f.home, 'status', '--short'), 'M packages/app/src/index.ts')
+    const pushed = await f.push({ branch: 'feature' })
+    assert.equal(pushed.outcome, 'ok', pushed.summary)
+    assert.match(pushed.summary, /1 type error you were shown/)
+    assert.equal(f.hosted()['refs/heads/feature'], bad)
+    f.commit('feature', 'third', {
+      'packages/app/src/index.ts': 'BAD already\n',
+      'packages/core/src/index.ts': 'export const three = 3\n',
+    })
+    assert.equal((await f.push({ branch: 'feature' })).outcome, 'ok')
+    f.commit('feature', 'fourth', { 'packages/core/src/index.ts': 'export const four = 4\n' })
+    assert.match((await f.push({ branch: 'feature' })).summary, /Types passed/)
+  },
+)
+
+test(
+  'a filter that a repository only names is never run while its version is checked and pushed',
+  { skip: skip || noTypedWorkspace },
+  async (t) => {
+    const f = await homebase(t, async () => 'trunk', 'trunk', {
+      ...typedWorkspace,
+      '.gitattributes': '* filter=stamp\n',
+      stamp: 'touch "$(dirname "$0")/../stamped"\ncat\n',
+    })
+    const stamped = join(f.home, '../stamped')
+    // Configured, the same filter does run, so the missing stamp below means something.
+    const smudge = 'filter.stamp.smudge=sh ' + join(f.home, 'stamp')
+    git(f.home, '-c', smudge, 'checkout-index', '--all', '--prefix=' + join(f.home, '../control') + '/')
+    assert(existsSync(stamped))
+    rmSync(stamped)
+
+    const sha = f.commit('feature', 'second', { 'packages/app/src/index.ts': 'BAD already\nBAD fresh\n' })
+    // The error makes it write out the base branch as well.
+    const held = await f.push({ branch: 'feature' })
+    assert.match(held.summary, /Nothing was pushed: 1 type error/)
+    const pushed = await f.push({ branch: 'feature' })
+    assert.equal(pushed.outcome, 'ok', pushed.summary)
+    assert.equal(f.hosted()['refs/heads/feature'], sha)
+    assert.equal(existsSync(stamped), false)
   },
 )

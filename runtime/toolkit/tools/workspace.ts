@@ -35,7 +35,7 @@ export const workspaceTools = {
           base: text.optional(),
         },
       ),
-      timeoutMs: 120000,
+      timeoutMs: 210000,
     },
     z.object({
       repo: str,
@@ -47,6 +47,7 @@ export const workspaceTools = {
       forced: z.boolean(),
       url: str,
       unchanged: z.boolean().optional(),
+      types: str.optional(),
       pullRequest: str.optional(),
     }),
   ),

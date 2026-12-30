@@ -56,6 +56,7 @@ const pull = {
   untestedKnown: 0,
   ports: 0,
 }
+const types = { checked: 0, held: 0, left: 0, pushedAsIs: 0, ms: 0 }
 
 // Stops recorded before Wolfpack kept their cause have only their text.
 const olderCauses: [string, RegExp][] = [
@@ -202,7 +203,7 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
       pull.calls += n
       if (outcome === 'tests_failed') pull.failed += n
       else if (outcome === 'tests_blocked') pull.blocked += n
-      else if (outcome !== 'ok') pull.errors += n
+      else if (outcome !== 'ok' && outcome !== 'types_failed') pull.errors += n
     }
   if (has('toolkit_failure_reasons'))
     pull.ports += rows(
@@ -218,6 +219,18 @@ for (const entry of readdirSync(base, { withFileTypes: true })) {
       pull.untested++
       if (push.ci) pull.untestedKnown++
       if (push.ci === 'failed') pull.untestedFailed++
+    }
+  if (has('push_type_checks'))
+    for (const push of rows(
+      "select state,held,head,ms from push_type_checks where at>=? and at<? and state!='none'",
+      from,
+      to,
+    )) {
+      types.checked++
+      types.ms += push.ms
+      if (push.held) types.held++
+      if (push.state === 'left') types.left++
+      if (push.state === 'errors' && push.head) types.pushedAsIs++
     }
   db.close()
 }
@@ -280,6 +293,11 @@ const score = {
   'Pushes where every named test was left to CI': pull.untested,
   'Those with a CI result': pull.untestedKnown,
   'Those where CI failed': pull.untestedFailed,
+  'Pushed versions with types to check': types.checked,
+  'Minutes spent checking types per day': round(types.ms / 60_000 / days),
+  'Those held for type errors': types.held,
+  'Those left to CI': types.left,
+  'Those pushed with known type errors': types.pushedAsIs,
   'Refusal sites in the code': refusalSites,
   'Wording rules in the code': wordingRules,
 }

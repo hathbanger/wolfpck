@@ -782,6 +782,23 @@ test('a reply that was written before the owner’s message arrived does not cou
   assert.match(unansweredThere(f.p, f.side(id))!.words, /ok go ahead and fix it/)
 })
 
+test('the main session starts an ended side quest again: it still reads the owner message nobody answered', async (t) => {
+  const { f, id, thread, reaches } = await unheard(t)
+  const task = f.p.one('select id from tasks where thread=?', thread).id
+  f.p.run("update tasks set state='blocked' where id=?", task)
+  await f.run(async (call) => {
+    const send = (input: Row) => call('work.side', { action: 'message', id, ...input })
+    await send({ state: 'stop' })
+    assert.equal((await send({ state: 'stop' })).outcome, 'ok')
+    assert.equal(f.side(id).stage, 'stopped')
+    const again = await send({ text: 'Go on with what the owner asked.' })
+    assert.equal(again.outcome, 'ok', again.summary)
+    return 'Started it again.'
+  })
+  assert.equal(f.side(id).stage, 'open')
+  await reaches('started again')
+})
+
 // A model that saves its wait and then writes nothing. Codex did this in 8 of 498 trial sessions.
 const silent = async (call: Call) => {
   await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 60 }], missing: 'I told the owner.' })
@@ -854,17 +871,55 @@ test('a second silent step in a row is an error, not another reminder', async (t
   )
 })
 
-test('a step that did nothing at all is retried, not put to sleep', async (t) => {
+test('a step with nothing to do after a message sleeps on what it waited for, and looks once more later', async (t) => {
   const f = app(t)
   await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
   await f.run(says('It reads the wrong file.'))
-  const [{ id }] = f.open()
-  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Look again.' }))
+  const state = () => f.p.one('select state from tasks where thread=?', thread).state
+  const told = () => f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'End this turn quietly.' }))
+  told()
   wakeSides(f.p)
+  await f.run(() => '')
+  assert.equal(state(), 'waiting_for_event')
+  assert.equal(f.open()[0].missing, 'I told the owner.')
+  assert.equal(wakeSides(f.p), 0)
+  // It never asked for help, so its main session has nothing to do either.
+  assert.equal(f.p.claim(), undefined)
+  // Silent over the clock too: that is a step that was cut short, so it is retried.
+  assert.equal(wakeSides(f.p, Date.now() + 16 * 60_000), 1)
   await assert.rejects(
     f.run(() => ''),
     /ended without a reply/,
   )
+})
+
+test('a first step that did nothing at all is retried, not put to sleep', async (t) => {
+  const f = app(t)
+  await f.start('Move the index')
+  await assert.rejects(
+    f.run(() => ''),
+    /ended without a reply/,
+  )
+})
+
+test('an owner message that comes while a step ends silently is read at once', async (t) => {
+  const f = app(t)
+  await f.type('/quest Look at the build')
+  const [{ id, thread }] = f.open()
+  await f.run(says('It reads the wrong file.'))
+  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'End this turn quietly.' }))
+  wakeSides(f.p)
+  await f.run(async () => {
+    await f.command('message', { thread, key: crypto.randomUUID(), text: go, ...owner })
+    return ''
+  })
+  assert.equal(wakeSides(f.p), 1)
+  await f.run((call, prompt) => {
+    assert.match(prompt, /ok go ahead and fix it/)
+    return says('Fixed.')(call)
+  })
+  assert.equal(unansweredThere(f.p, f.side(id)), undefined)
 })
 
 test('a side quest that was ended while it slept answers when somebody writes to it again, and can sleep again', async (t) => {

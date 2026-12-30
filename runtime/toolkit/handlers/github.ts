@@ -134,7 +134,7 @@ async function workspacePushTool(inv: InvokeState) {
       const data = await pushBranch(p,c,a,signal,() => { access(p,c,t); access(p,c,'source.read'); signal.throwIfAborted() },projectResources,repositoryProvider)
       result.data = data
       result.provenance = [data.pullRequest ?? data.url]
-      result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
+      result.summary = (data.unchanged ? data.remoteBranch+' already points at '+data.sha.slice(0,12)+'.' : (data.created ? 'Created ' : data.forced ? 'Force-updated ' : 'Updated ')+data.repo+':'+data.remoteBranch+' at '+data.sha.slice(0,12)+'.')+(data.types ? ' '+data.types : '')+(data.pullRequest ? ' PR: '+data.pullRequest : '')
 }
 
 async function githubRunWorkflowTool(inv: InvokeState): Promise<'settled'> {

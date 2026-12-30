@@ -1,8 +1,10 @@
 import { connectedTool } from './extensions/connected.ts'
 import { effectOf } from './outside-content.ts'
+import { repairOn } from './side-holds.ts'
 import { confirmNews, giveNews, meaning } from './side-news.ts'
 import { sideOfThread, type SideSession } from './side-sessions.ts'
 import type { Pack } from './store.ts'
+import { githubItemLink } from './toolkit/evidence-url.ts'
 import { toolSpec, type Principal, type Row, type ToolId } from './toolkit/contracts.ts'
 import { scrubSource } from './credential-redaction.ts'
 
@@ -36,10 +38,6 @@ export const changes = (tool: ToolId, input: Row) =>
     ? undefined
     : 'change')
 
-const repairing = `select 1 from tasks t join github_watches w on w.id in
-    (select watch from watch_care_jobs where task=t.id union select watch from issue_batch_repairs where task=t.id)
-  where t.state='running' and w.url=? collate nocase limit 1`
-
 /**
  * Holds a change back once when the owner has written in the parent chat since, and while a repair works on the same
  * pull request. The agent reads what is new and decides. Nothing here judges the wording.
@@ -63,7 +61,7 @@ export function holdChange(p: Pack, c: Principal, tool: ToolId, input: Row, call
         'Nothing was changed. There are new messages you had not read. Read them, and make this call again only if it still fits.',
       data: { ...news, meaning: meaning(side) },
     }
-  if (side.subject && p.rows(repairing, side.subject).length)
+  if (repairOn(p, side, githubItemLink(input.target)?.url))
     return {
       outcome: 'conflict' as const,
       summary:

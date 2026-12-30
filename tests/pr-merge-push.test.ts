@@ -9,6 +9,7 @@ import { resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { Pack } from '../runtime/store.ts'
 import { ownerPrincipal } from '../runtime/toolkit/host.ts'
 import { pullRequest } from '../runtime/toolkit/pull-request.ts'
+import { noTypedWorkspace, typedWorkspace } from './fixtures/typed-workspace.ts'
 
 const web = 'https://github.com/fixture/project.git'
 const identity = {
@@ -22,7 +23,12 @@ const identity = {
 }
 
 /** A pull request whose target moved on by this many commits, each in a folder of its own. */
-function setup(t: TestContext, ahead: number, onPush?: (push: () => string) => string) {
+function setup(
+  t: TestContext,
+  ahead: number,
+  onPush?: (push: () => string) => string,
+  files: Record<string, string> = {},
+) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pr-push-')))
   const repo = join(dir, 'homebase')
   const remote = join(dir, 'remote.git')
@@ -48,6 +54,7 @@ function setup(t: TestContext, ahead: number, onPush?: (push: () => string) => s
   commit({
     'package.json': '{}',
     'a.test.mjs': "import assert from 'node:assert/strict';assert.ok(1)\n",
+    ...files,
   })
   // Long enough that the history is still cut off after it is deepened, as on a real repository.
   const stream = Array.from({ length: ahead > 64 ? 400 : 1 }, (_, i) =>
@@ -109,6 +116,7 @@ function setup(t: TestContext, ahead: number, onPush?: (push: () => string) => s
       })
     if (at.endsWith('/branches/staging')) return JSON.stringify({ commit: { sha: target } })
     if (at.includes('/compare/')) return JSON.stringify({ merge_base_commit: { sha: cut } })
+    if (at.includes('/contents/')) return JSON.stringify({ sha: git(remote, ['rev-parse', cut + ':pnpm-lock.yaml']) })
     throw Error('unexpected request')
   }
   const thread = p.agent('Ada', 'Engineer', 'A', { provider: 'ollama', model: 'fixture' })
@@ -116,6 +124,21 @@ function setup(t: TestContext, ahead: number, onPush?: (push: () => string) => s
     ...ownerPrincipal(p, p.one('select owner from threads where id=?', thread).owner),
     actor: 'agent' as const,
   }
+  const edit = (before: string, after: string) =>
+    pullRequest(
+      p,
+      c,
+      {
+        action: 'update',
+        target: 'https://github.com/fixture/project/pull/17',
+        revision: tip(),
+        title: 'Change the app',
+        edits: [{ path: 'packages/app/src/index.ts', before, after }],
+      },
+      AbortSignal.timeout(170_000),
+      () => {},
+      commands,
+    )
   const merge = () =>
     pullRequest(
       p,
@@ -139,7 +162,7 @@ function setup(t: TestContext, ahead: number, onPush?: (push: () => string) => s
           .split('\n')
           .filter((line) => /run_command: .* fetch /.test(line))
       : []
-  return { merge, seen, tip, head, target, parents, extraFetches, trace }
+  return { edit, merge, seen, tip, head, target, parents, extraFetches, trace }
 }
 
 test('pushing a merge asks the remote for nothing more, however far the target moved', async (t) => {
@@ -181,4 +204,16 @@ test('a push that is cut off after it landed is found at the destination', async
   assert.equal(seen.pushes, 1)
   assert.notEqual(done.revision, head)
   assert.equal(tip(), done.revision)
+})
+
+test('new type errors stop an edit before it is published, once per version', { skip: noTypedWorkspace }, async (t) => {
+  const { edit, seen, tip, head } = setup(t, 1, undefined, typedWorkspace)
+  const bad = () => edit('BAD already\n', 'BAD already\nBAD fresh\n')
+  await assert.rejects(bad(), /Nothing was pushed: 1 type error\. packages\/app\/src\/index\.ts:2 TS2304/)
+  assert.deepEqual([seen.pushes, tip()], [0, head])
+  const done = await bad()
+  assert.equal(tip(), done.revision)
+  assert.ok(done.checks.some((line: string) => /1 type error you were shown/.test(line)))
+  const fixed = await edit('BAD already\nBAD fresh\n', 'export {}\n')
+  assert.ok(fixed.checks.includes('Types passed'), fixed.checks.join('\n'))
 })

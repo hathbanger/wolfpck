@@ -194,7 +194,7 @@ async function stageWorkspace(
     join(installer, 'pnpm-workspace.yaml'),
     'packages: ' + JSON.stringify(importers.filter((id) => id !== '.')),
   )
-  const run = async (args: string[], dir: string, packages?: string, download = false) => {
+  const execute = async (args: string[], dir: string, packages?: string, download = false, raw = false) => {
     const install = !!packages
     const readable = [
       manager,
@@ -230,6 +230,7 @@ async function stageWorkspace(
           install ? undefined : output,
         ),
       })
+      if (raw) return result
       if (result.code) {
         if (install && result.code === 71 && result.stderr.includes('sandbox_apply: Operation not permitted'))
           throw unavailable('macOS could not start the test sandbox. The offline dependency install did not run.')
@@ -260,6 +261,10 @@ async function stageWorkspace(
       )
     }
   }
+  const run = async (args: string[], dir: string, packages?: string, download = false) => {
+    await execute(args, dir, packages, download)
+  }
+  const script = async (name: string, dir: string) => (await execute(['run', name], dir, undefined, false, true))!
   const npmrc = (await fs.lstat(join(root, '.npmrc')).catch(() => null))
     ? (await confinedBytes(root, join(root, '.npmrc'), 64 * 1024)).bytes.toString()
     : ''
@@ -331,7 +336,7 @@ async function stageWorkspace(
   const removeModules = async () => {
     for (const id of importers) await fs.rm(join(root, id, 'node_modules'), { recursive: true, force: true })
   }
-  return { run, home, phase, build, removeModules, workspaceNames }
+  return { run, script, home, phase, build, removeModules, workspaceNames }
 }
 
 // A plain Node test in a pnpm repository needs the same locked packages, plus its own package's built dependencies.
@@ -373,6 +378,26 @@ export async function stagePnpmTestDependencies(
   } catch (error) {
     await clear()
     throw error
+  }
+}
+
+/** Installs the locked packages once, then builds what a package depends on and runs its own scripts. */
+export async function stagePackageScripts(
+  root: string,
+  signal: AbortSignal,
+  trustedLock: TrustedPackageLock,
+  output?: BuildOutput,
+) {
+  const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
+  const { build, script } = await withNpmDiskReserve(stage, signal, (installing) =>
+    stageWorkspace(root, stage, installing, trustedLock, output),
+  )
+  return {
+    build: (homes: { dir: string; name?: string }[]) => {
+      const names = homes.flatMap(({ dir, name }) => (dir !== root && name && packageName.test(name) ? [name] : []))
+      return names.length ? build(names) : Promise.resolve()
+    },
+    script: (home: { dir: string }, name: string) => script(name, home.dir),
   }
 }
 

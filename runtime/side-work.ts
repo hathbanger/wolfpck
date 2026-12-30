@@ -218,7 +218,7 @@ export function settleIdeas(p: Pack, now: number) {
 /** Settles a finished step. Call in its transaction, after its reply is recorded. */
 export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now = Date.now()) {
   const current = sideById(p, side.id)!
-  if (current.kind === 'work' && !text.trim() && settleWordless(p, current, t)) return
+  if (current.kind === 'work' && !text.trim() && settleWordless(p, current, t, now)) return
   const reported = p.rows("select 1 from side_returns where side=? and kind='return'", side.id).length > 0
   if (current.stage === 'stopping') {
     p.finish(t, 'completed')
@@ -238,18 +238,43 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
 }
 
 /**
- * Whether a step that wrote nothing goes straight on. Silence is fine for a session that did its work, unless the owner
- * wrote here and still has no answer. A model can believe it answered, so its record then says nothing was sent.
+ * A message woke it and it neither wrote nor did anything, for example because its main session asked for nothing. It
+ * sleeps on what it already waited for, compared with the same facts, so nothing that changed meanwhile is lost. In case
+ * the message did ask for something, it looks once more after a while.
  */
-function settleWordless(p: Pack, current: SideSession, t: Row) {
-  const owed = current.stage === 'open' && !hasNews(p, current) ? owedAnswer(p, current) : undefined
-  // A step that worked and saved no wait still sleeps on what it was missing. One that did nothing was cut short.
+function sleepAgain(p: Pack, side: SideSession, t: Row, now: number) {
+  const last = p.rows('select * from side_waits where side=? order by id desc limit 1', side.id)[0]
+  const woken = JSON.parse(last?.woken ?? '[]') as Woken[]
+  if (!woken.length || woken.some(({ on }) => on !== 'message')) return false
+  const armed = JSON.parse(last.conditions) as ArmedCondition[]
+  const ahead = armed.filter((condition) => condition.on !== 'time' || condition.at > now)
+  p.run(
+    `insert into side_waits(side,task,epoch,conditions,missing,progress,repeats,stuck,tried,at)
+      select side,?,?,?,missing,progress,0,0,0,? from side_waits where id=?`,
+    t.id,
+    t.epoch,
+    JSON.stringify([...ahead, { on: 'time', at: now + unreadFor }]),
+    now,
+    last.id,
+  )
+  return true
+}
+
+/**
+ * Whether a step that wrote nothing goes straight on. Silence is fine for a session that did its work or had none, unless
+ * the owner wrote here and still has no answer. A model can believe it answered, so its record then says nothing was sent.
+ */
+function settleWordless(p: Pack, current: SideSession, t: Row, now: number) {
+  // What arrived while the step was ending wakes it at once.
+  if (current.stage !== 'open' || hasNews(p, current)) return false
+  const owed = owedAnswer(p, current)
+  // A step that worked and saved no wait still sleeps on what it was missing.
   const worked = p.rows(
     'select 1 from kit_activity where run=(select id from segments where task=? order by rowid desc limit 1) limit 1',
     t.id,
   ).length
   // Silent twice, or cut short: the ordinary retry starts a fresh model session.
-  if (owed?.reminded || (!owed && !worked && current.stage === 'open'))
+  if (owed ? owed.reminded : !worked && !sleepAgain(p, current, t, now))
     throw new IncompleteAccountTurn('The step ended without a reply. Retry the task.')
   if (!owed) return false
   p.run('delete from side_waits where side=? and slept is null', current.id)

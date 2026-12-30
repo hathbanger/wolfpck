@@ -114,7 +114,7 @@ export function serenaPolicy(dir: string, allow: string[]) {
       allow.map((path) => '(subpath ' + JSON.stringify(path) + ')').join(' ') +
       ')(deny file-write*)(allow file-write* (subpath ' +
       JSON.stringify(dir) +
-      ') (literal "/dev/null"))'
+      ') (literal "/dev/null"))' + ownProcessesOnly
 }
 
 export function formatterPolicy(node: string, pkg: string) {

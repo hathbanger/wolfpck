@@ -7,6 +7,7 @@ export { z }
 export { KitError, deny, scrub, readOnlyEffects, mayEditWorkspace, type DraftPublisher, type Principal, type Row } from '../toolkit/contracts.ts'
 export { hostExecutable, hostPathExecutable } from '../toolkit/host-executable.ts'
 export { githubItemLink } from '../toolkit/evidence-url.ts'
+export { ownProcessesOnly } from '../sandbox.ts'
 export { storedWorkspace } from '../pack-config.ts'
 export { trackConversationWork } from '../conversation-work.ts'
 export { runtimeChild } from '../runtime-children.ts'

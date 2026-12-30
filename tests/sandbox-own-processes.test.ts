@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { browserCache, commandPolicy, packageTestPolicy, testPolicy } from '../runtime/sandbox.ts'
+import { browserCache, commandPolicy, packageTestPolicy, serenaPolicy, testPolicy } from '../runtime/sandbox.ts'
 import { tempDir } from './fixtures/pack.ts'
 
 // A sandboxed command that never answers must not hold up the whole run.
@@ -66,6 +66,7 @@ test('sandboxed code cannot read the arguments or environment of a process outsi
     command: f.policy(perl),
     'read-only command': commandPolicy(perl, f.scratch, { root: f.root, excluded: [], readOnly: true }, true),
     'command without a workspace': commandPolicy(perl, f.scratch),
+    'symbol search': serenaPolicy(f.scratch, [f.root, '/System', '/usr', '/dev']),
     test: testPolicy(node, '/usr/bin/python3', f.scratch, f.scratch, true),
     'package test': packageTestPolicy(node, f.root, readable, [f.scratch], false),
   }

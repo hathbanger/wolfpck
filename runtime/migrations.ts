@@ -170,6 +170,15 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index pr_tool_calls_root on pr_tool_calls(root)')
     },
   },
+  'push-type-checks': {
+    up(p) {
+      p.db.exec(`create table push_type_checks(repository text not null, tree text not null, told text not null,
+        state text not null check(state in ('none','clean','errors','left')), errors text not null, why text, held integer not null,
+        ms integer not null, at integer not null, head text, pushed integer, primary key(repository,tree))`)
+      p.db.exec(`create table push_type_times(repository text not null, dir text not null, lock text not null,
+        prepare integer not null, own integer not null, at integer not null, primary key(repository,dir,lock))`)
+    },
+  },
   'refusal-codes': {
     up(p) {
       p.db.exec(refusalSchema)

@@ -20,6 +20,7 @@ import { fetchMergeHistory } from './pr-merge-history.ts'
 import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
 import { passedCases, stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
+import { checkPushTypes, recordTypedPush } from './push-types.ts'
 import { nodeTestCommand, startsContainer } from './pr-test-command.ts'
 import { LeftToCi, leftToCi, needsDatabase, portDenied, tallyTests, testFailure } from './pr-test-output.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
@@ -1023,6 +1024,15 @@ export async function pullRequest(
     }
     await saveDraft()
     const checkedTree = publication ? await git('write-tree') : undefined
+    const trustedLock: TrustedPackageLock = async (oid, file = 'pnpm-lock.yaml') => {
+      const trusted = capability ? hostedBaseRevision : syncBase ? input.baseRevision : currentPR?.base.sha ?? (requested ? (await api('')).default_branch : sha)
+      if (!trusted || !branchPattern.test(trusted)) return false
+      // Both registered copies contain this exact trusted target, including its dependency lock.
+      const lockRevision = capability || syncBase || trusted === sha ? trusted :
+        (await api('compare/'+encodeURIComponent(trusted)+'...'+sha+'?per_page=1')).merge_base_commit?.sha
+      return /^[a-f0-9]{40}$/.test(lockRevision) &&
+        (await api('contents/'+file+'?ref='+lockRevision).catch(() => null))?.sha === oid
+    }
     if (input.tests?.length || behavior) {
       const ranTests: string[] = []
       const scratch = join(temp, 'tests')
@@ -1034,15 +1044,7 @@ export async function pullRequest(
           if (!c.care) return
           guard()
           recordRunnerResult(p.db,c.care.task,sha,path,outcome,!!baseline,Date.now())
-        }, async (oid, file = 'pnpm-lock.yaml') => {
-          const trusted = capability ? hostedBaseRevision : syncBase ? input.baseRevision : currentPR?.base.sha ?? (requested ? (await api('')).default_branch : sha)
-          if (!trusted || !branchPattern.test(trusted)) return false
-          // Both registered copies contain this exact trusted target, including its dependency lock.
-          const lockRevision = capability || syncBase || trusted === sha ? trusted :
-            (await api('compare/'+encodeURIComponent(trusted)+'...'+sha+'?per_page=1')).merge_base_commit?.sha
-          return /^[a-f0-9]{40}$/.test(lockRevision) &&
-            (await api('contents/'+file+'?ref='+lockRevision).catch(() => null))?.sha === oid
-        },output,fixturePath)
+        }, trustedLock,output,fixturePath)
       try {
         const ran = await execute(scratch)
         if (syncBase && action==='update' && !ran.some(line => line.startsWith('Passed ')))
@@ -1074,6 +1076,22 @@ export async function pullRequest(
     }
     result.text = hostedRequired ? 'Hosted CI required · no local pass for '+fixture!.path :
       [changed || 'Selected PR files already satisfy Prettier.',result.text].filter(Boolean).join('\n')
+    if (checkedTree && !capability && action !== 'check') {
+      const against = syncBase ? input.baseRevision : currentPR?.base.sha ?? sha
+      const line = await checkPushTypes(p,c,{
+        repository: repo, tree: checkedTree, trustedLock,
+        changed: async () => (await git('diff','--cached','--no-renames','--name-only','-z',syncBase ? against : sha)).split('\0').filter(Boolean),
+        checkout: async (root, only) => {
+          const files = only ? (await git('ls-files','-z','--',...only)).split('\0').filter(Boolean) : ['--all']
+          if (files.length) await git('checkout-index','--prefix='+root+'/',...(only ? ['--',...files] : files))
+        },
+        toBase: async (root) => {
+          if (!syncBase && against !== sha) await git('fetch','--no-tags','--depth=1',...filters,'origin',against)
+          await git('--work-tree='+root,'restore','--source='+against,'--worktree','--',':/')
+        },
+      },signal,output)
+      if (line) result.checks.push(line)
+    }
     await check()
     if (sourceDraft && draftScope) {
       if (await targetRevision(base)!==sha) throw new KitError('stale','The base changed during draft checks. Inspect it again.')
@@ -1140,6 +1158,7 @@ export async function pullRequest(
             'Recheck '+target!.url+' before continuing. GitHub has not confirmed '+commit+' as the current PR head.')
       }
       result.revision = commit
+      recordTypedPush(p,repo,checkedTree!,commit)
       if (c.care)
         p.run('update watch_repair_evidence set published=?,published_at=?,green_at=null,confirmed_at=null where task=?',
           commit,Date.now(),c.care.task)
@@ -1210,6 +1229,7 @@ export async function pullRequest(
     await check()
     const evidenceCommit = await git('rev-parse',remoteHead ? 'FETCH_HEAD' : 'HEAD')
     note('pushed',evidenceCommit)
+    if (checkedTree) recordTypedPush(p,repo,checkedTree,evidenceCommit)
     const hostedNotice = hostedRequired ? '\n\n### Hosted CI required — not verified locally\n'+
       'Registered test `'+fixture!.path+'` hit the same direct loopback fixture denial on base `'+sha+
       '` and candidate `'+evidenceCommit+'`. Keep this draft until `'+capability!.contract.workflow.path+'` succeeds '+

@@ -167,6 +167,7 @@ test('Chrome proof requires fresh readback from the same tab after uncertain inp
     invoke(pack,agent,'computer.chrome',{action:'click',ref:(result.data as Row).observation.ref,x:40,y:20})
   const agent = segment()
   const before = await observe(agent)
+  assert.equal(before.outcome,'ok',before.summary)
   assert.equal((before.data as Row).observation.proofEligible,true)
   const attempt = await click(agent,before)
   assert.equal(attempt.outcome,'unknown',attempt.summary)

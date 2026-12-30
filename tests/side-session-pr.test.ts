@@ -104,6 +104,7 @@ function github(f: ReturnType<typeof sideFixture>) {
           }),
         })
         f.p.run('update kit_activity set finished=?,outcome=? where id=?', at, result.outcome, id)
+        f.p.run('insert into kit_provenance values(?,?)', id, JSON.stringify(result.provenance))
         recordSideCall(f.p, c, { id: result.id, tool, input: args, result, at })
         return result
       }
@@ -642,4 +643,82 @@ test('code decides what a reading may rest on', () => {
   assert.equal(read([need({ kind: 'pull_closed', pull: '#7' })], at('CLOSED'))?.met, true)
   assert.equal(read([merged], { pulls: [] })?.met, false)
   for (const raw of ['', 'met', '{}', '{"needs":[]}']) assert.equal(checkedGoal(raw, work), undefined)
+})
+
+/** Started with a short number, so it has no subject. Someone else watches the pull request, with repairs on. */
+async function short(t: TestContext) {
+  const f = sideFixture(t, ['Porter'])
+  const hub = github(f)
+  const id = await f.start('Babysit this pr to merge: #7')
+  assert.equal(f.side(id).subject, null)
+  const porter = f.p.one("select id from agents where name='Porter'").id
+  let watch = ''
+  const follow = async (c: Principal) => {
+    watch = await hub.follow(c)
+    f.p.run('update github_watches set member=?,thread=? where id=?', porter, f.pack.threads.Porter, watch)
+    f.p.run('insert or ignore into watch_subscribers(watch,thread) values(?,?)', watch, c.session)
+    const saved = () => f.p.one('select * from github_watches where id=?', watch)
+    f.p.run('delete from watch_care')
+    f.p.run('delete from watch_care_jobs')
+    return () => setCare(f.p, saved(), JSON.parse(saved().snapshot), true)
+  }
+  const repairs = () =>
+    f.p.rows('select task from watch_care_jobs where watch=?', watch).map(({ task }) => String(task))
+  return { f, hub, id, follow, repairs, watch: () => watch }
+}
+
+test('#15202: a watch repair sees that a side session without a subject already works on the pull request', async (t) => {
+  for (const how of ['waited', 'changed'] as const) {
+    const { f, hub, id, follow, repairs, watch } = await short(t)
+    await f.run(async (call, _, c) => {
+      const care = await follow(c)
+      if (how === 'waited') await call('work.side', wait(watch(), 'The rerun'))
+      else {
+        await hub.pr(c, { action: 'status', pr: url })
+        const pushed = await hub.pr(c, { action: 'push', title: 'Mine', edits: edit('fast') })
+        assert.equal(pushed.outcome, 'ok', pushed.summary)
+        await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 5 }], missing: 'A while' })
+      }
+      care()
+      return 'Working on it.'
+    })
+    hub.checks('FAILURE', ['lint'])
+    await hub.poll(watch())
+    assert.deepEqual(repairs(), [], `${how}: the session has it`)
+    f.p.tx(() => stopSide(f.p, f.side(id), 'Not needed.'))
+    await hub.poll(watch())
+    assert.equal(repairs().length, 1, `${how}: the repair it held back`)
+  }
+})
+
+test('a side session that only waits for a pull request to be merged leaves its repairs alone', async (t) => {
+  const { f, hub, follow, repairs, watch } = await short(t)
+  await f.run(async (call, _, c) => {
+    const care = await follow(c)
+    const conditions = [{ on: 'pull_request', watch: watch(), changes: ['merged', 'closed'] }]
+    await call('work.side', { action: 'wait', conditions, missing: 'The merge, before my own work' })
+    care()
+    return 'Waiting.'
+  })
+  hub.checks('FAILURE', ['lint'])
+  await hub.poll(watch())
+  assert.equal(repairs().length, 1)
+})
+
+test('a repair that starts beside a session just started from a number keeps that session from pushing', async (t) => {
+  const { f, hub, follow, repairs, watch } = await short(t)
+  await f.run(async (_, __, c) => {
+    const care = await follow(c)
+    care()
+    hub.checks('FAILURE', ['lint'])
+    await hub.poll(watch())
+    assert.equal(repairs().length, 1, 'nothing recorded names its pull request yet')
+    f.p.run("update tasks set state='running' where id=?", repairs()[0])
+    await hub.pr(c, { action: 'status', pr: url })
+    const held = await hub.pr(c, { action: 'push', title: 'Mine', edits: edit('fast') })
+    assert.equal(held.outcome, 'conflict')
+    assert.match(held.summary, /A repair is working on this pull request now/)
+    return 'I wait for the repair.'
+  })
+  assert.deepEqual(hub.state.pushes, [])
 })

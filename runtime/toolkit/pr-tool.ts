@@ -331,7 +331,9 @@ export async function runPrTool(
       ? 'tests_failed'
       : reason === 'test-denied' || reason === 'test-port-blocked' || reason === 'test-blocked'
         ? 'tests_blocked'
-        : result.outcome
+        : reason === 'type-errors'
+          ? 'types_failed'
+          : result.outcome
   p.run(
     'insert into pr_tool_calls(root,action,outcome,steps,ms,at) values(?,?,?,?,?,?)',
     c.root,

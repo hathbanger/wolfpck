@@ -145,6 +145,7 @@ export type FailureReason =
   | 'test-blocked'
   | 'test-file-absent'
   | 'test-not-selected'
+  | 'type-errors'
 export class KitError extends Error {
   outcome: z.infer<typeof envelope>['outcome']
   readonly reason?: 'grant'|'context'
