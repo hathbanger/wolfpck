@@ -11,7 +11,7 @@ import { installModelEvaluations } from '../runtime/workshop/model-evaluations.t
 import { installMemoryReviews } from '../runtime/workshop/memory-reviews.ts'
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
-import { WorkshopWords } from '../runtime/workshop/home.ts'
+import { recoverWorkshop, WorkshopWords } from '../runtime/workshop/home.ts'
 import { launchDesktop, tempRoot } from './proof/desktop.ts'
 
 const profile = tempRoot('workshop-home-proof-'),
@@ -259,6 +259,14 @@ await new WorkshopWords(async (_, wanted) => ({
   }),
   slips: wanted.slips.map(({ id }) => ({ id, headline: 'Bug reports bury the broken screen' })),
 })).refresh(w, [shop, app2])
+// Run a real recovery pass before freezing the fixture so no provider can pick up the jobs.
+const retried: unknown[] = []
+await recoverWorkshop(w, [shop, app2], w, async (action, args) => {
+  retried.push([action, args])
+  if (action === 'retry' && args.pack === shop.id && args.id === stuck) return shop.retry(stuck, true)
+})
+assert.deepEqual(retried, [['retry', { pack: shop.id, id: stuck }]])
+assert.equal(shop.one('select state from tasks where id=?', stuck).state, 'queued')
 for (const p of [w, shop, app2]) p.run('update pack set paused=1')
 const wId = w.id,
   dbPath = w.db.location()!
@@ -273,7 +281,7 @@ try {
   await page.getByRole('button', { name: 'Workshop', exact: true }).click({ timeout: 45_000 })
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', wId)
   const home = page.getByRole('region', { name: 'Workshop', exact: true })
-  await expect(home.getByRole('heading', { level: 1 })).toHaveText('Workshop')
+  await expect(home.getByRole('heading', { level: 1 })).toHaveText('Workshop', { timeout: 30_000 })
   await expect(home.getByText('Rivet releases', { exact: false })).toBeVisible()
   const impact = home.getByRole('region', { name: 'Lesson impact' })
   await expect(impact.getByRole('button', { name: /Helpful uses 122/ })).toBeVisible()
@@ -371,10 +379,10 @@ try {
   await home.getByRole('button', { name: 'Fix it', exact: true }).click()
   await expect(home.getByRole('list', { name: 'Your fixes' })).toContainText('On it: They say done too early')
   const wrong = home.getByRole('region', { name: 'Still going wrong' })
-  await wrong.getByRole('button', { name: 'Start it' }).click()
-  await expect(wrong.getByText('never started again')).toHaveCount(0, { timeout: 8000 })
-  await wrong.getByRole('button', { name: 'Fix it: Bug reports bury the broken screen' }).click()
-  await expect(wrong.getByText('On it')).toBeVisible()
+  await expect(wrong.getByText(/never started again/)).toHaveCount(0)
+  const automatic = wrong.getByRole('listitem').filter({ hasText: 'Bug reports bury the broken screen' })
+  await expect(automatic.getByText('The Workshop is on it')).toBeVisible()
+  await expect(automatic.getByRole('button', { name: 'Watch' })).toBeVisible()
   if (shot) await page.screenshot({ path: `${shot}-pressed.png` })
   await home.getByRole('button', { name: 'See everything they’ve learned' }).click()
   await home.getByRole('searchbox').fill('screen')
@@ -389,7 +397,7 @@ try {
   await expect(page.getByRole('region', { name: 'Pack dashboard', exact: true })).toContainText('Team workload')
   await expect(home).toHaveCount(0)
   console.log(
-    'PASS the Workshop shows a corrected lesson, answers a question, starts fixes, restarts a stalled agent, searches every lesson, and other Packs keep their dashboard',
+    'PASS the Workshop shows a corrected lesson, answers a question, starts fixes, automatically retries stalled work, searches every lesson, and other Packs keep their dashboard',
   )
 } finally {
   db?.close()

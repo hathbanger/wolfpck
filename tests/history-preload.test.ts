@@ -19,7 +19,15 @@ function message(thread: string, at: number, extra: Record<string, unknown> = {}
   return { id: `${thread}-${at}`, thread, at, kind: 'text', author: 'owner', task: null, body: {}, ...extra }
 }
 
-const page = (thread: string) => ({ thread, events: [], tasks: [], roots: [], liveMessages: [], historyBefore: null })
+const page = (thread: string) => ({
+  thread,
+  events: [],
+  tasks: [],
+  roots: [],
+  conversationWork: [],
+  liveMessages: [],
+  historyBefore: null,
+})
 const request = (thread: string, before: string, pack = 'pack', limit = 80) => ({ pack, thread, before, limit })
 
 test('only the three most recently messaged chats are selected, not background statuses or hidden messages', () => {
