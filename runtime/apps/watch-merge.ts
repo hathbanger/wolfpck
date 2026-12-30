@@ -1,6 +1,9 @@
 import { pendingSentinelApproval, readRequiredChecks, requiredEntries, requirementMet, type RequiredChecks } from './required-checks.ts'
 import { cli } from '../ceremony-services.ts'
 import { checkIdentityFields, latestCheckContexts } from './pr-observation.ts'
+import { sideHolding } from '../side-holds.ts'
+import { verificationTests } from '../workshop/watch-engineering.ts'
+import { endMergeWait, feedbackLeft, noteMergeWait, unworkedFeedback } from './merge-queue.ts'
 import { sentinelDeliveryDetail, sentinelRequest } from './watch-rereview.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink, homeClosingIssue, homeClosingIssueFields } from '../toolkit/evidence-url.ts'
@@ -436,8 +439,9 @@ export async function checkWatchMerge(
   `,w.id,state.head,policy.consent).length)) return false
   const adopted = p.rows(`select a.batch,a.issue,b.homebase from issue_batch_existing_prs a
     join issue_batches b on b.task=a.batch where a.watch=? and a.consent=?`,w.id,policy.consent)[0]
-  const record = (detail: string) =>
-    p.run(
+  const record = (detail: string) => {
+    endMergeWait(p, w.id)
+    return p.run(
       'update watch_merge set detail=?,checked=?,head=? where watch=? and consent=?',
       detail,
       Date.now(),
@@ -445,6 +449,7 @@ export async function checkWatchMerge(
       w.id,
       policy.consent,
     )
+  }
   if (endedBatchMerge(p,w.id,policy.consent)) {
     if (!evidenceOnly) record('The previous backlog ended · waiting for an active backlog or a new merge request')
     return false
@@ -646,19 +651,39 @@ export async function checkWatchMerge(
       return false
     }
     const care = p.one(
-      `select c.disposition,t.state,c.topic,
+      `select c.task,c.disposition,t.state,c.topic,
         exists(select 1 from watch_care_jobs j where j.task=t.id) and
         not exists(select 1 from app_requests a where a.task=t.id) automatic
         from watch_care c left join tasks t on t.id=c.task where c.watch=?`,
       w.id,
     )
-    if (
+    // This follow-up cannot start while a side quest has the pull request, so the merge waits for that one instead. The
+    // side quest lets go for a repair that has to run itself, and the merge waits for it as usual.
+    const holder = sideHolding(p, w.url)
+    const verifies = care.state === 'queued' && verificationTests(p, w.id).length > 0
+    if (holder && !verifies && care.state !== 'running' && !['critical', 'needs_decision'].includes(care.disposition)) {
+      const left = feedbackLeft(p, w, state)
+      if (left.length) {
+        record('Waiting for the side quest that has this pull request to deal with its feedback · ' + left.join(' · '))
+        noteMergeWait(p, w.id, policy.consent, '', state.head)
+        return false
+      }
+    } else if (
       care.disposition === 'critical' || care.disposition === 'needs_decision' ||
       care.state === 'running' ||
       (care.state === 'queued' && !(care.automatic && care.topic === 'failing checks'))
     ) {
       record('Waiting for the babysitter’s current work')
+      if (care.state === 'queued') noteMergeWait(p, w.id, policy.consent, care.task, state.head)
       return false
+    } else {
+      // A side quest let go of the pull request without dealing with it. The next follow-up has not been made yet.
+      const left = unworkedFeedback(p, w, state)
+      if (left.length) {
+        record('Waiting for a follow-up on feedback nobody has dealt with · ' + left.join(' · '))
+        noteMergeWait(p, w.id, policy.consent, '', state.head)
+        return false
+      }
     }
     const method = e.repo.squashMergeAllowed
       ? 'squash'

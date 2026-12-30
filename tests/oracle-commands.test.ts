@@ -42,7 +42,7 @@ test('it is off until the owner switches it on, and keeps its map while off', as
   assert.deepEqual(await f.call('oracleSetting'), { on: false, exists: false })
   await assert.rejects(f.call('oracleMap'), /is off/)
   const { lastWeek, ...set } = await f.call('oracleSetting', { on: true, name: 'Sage' })
-  assert.deepEqual([set, lastWeek.calls], [{ on: true, exists: true, name: 'Sage' }, 0])
+  assert.deepEqual([set, lastWeek.calls], [{ on: true, exists: true, backdrop: 'plain', name: 'Sage' }, 0])
   await f.call('oracleChange', { change: { do: 'add', name: 'Undo', summary: 'Take back any action' } })
   assert.deepEqual(await f.call('oracleSetting', { on: false }), { on: false, exists: true })
   assert.equal(openOracles([f.host], () => assert.fail()).size, 0, 'a restart leaves it off')
@@ -51,6 +51,19 @@ test('it is off until the owner switches it on, and keeps its map while off', as
     (await f.call('oracleMap')).ideas.map((idea: any) => idea.name),
     ['Undo'],
   )
+})
+
+test('each room keeps the background picked for it', async (t) => {
+  const [one, other] = [start(t), start(t)]
+  await assert.rejects(one.call('oracleSetting', { backdrop: 'night' }), /is off/)
+  for (const f of [one, other]) await f.call('oracleSetting', { on: true })
+  assert.equal((await one.call('oracleSetting', { backdrop: 'night' })).backdrop, 'night')
+  assert.equal((await one.call('oracleSetting', { backdrop: 'ink' })).backdrop, 'ink', 'the last one counts')
+  await assert.rejects(one.call('oracleSetting', { backdrop: 'https://example.com/a.png' }))
+  await one.call('oracleSetting', { on: false })
+  await one.call('oracleSetting', { on: true })
+  assert.equal((await one.call('oracleMap')).backdrop, 'ink')
+  assert.equal((await other.call('oracleMap')).backdrop, 'plain')
 })
 
 test('the owner talks with the strategist, who remembers the talk', async (t) => {

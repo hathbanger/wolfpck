@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { bindingSchema } from '../binding.ts'
 import { createOracle, oracleRow, setOracleOn } from '../oracle/create.ts'
 import { openIdea } from '../oracle/ideas.ts'
+import { backdrops, type Backdrop } from '../oracle/backdrops.ts'
 import * as map from '../oracle/map.ts'
 import { hasOracle, openOracle } from '../oracle/store.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
@@ -123,6 +124,10 @@ export async function oracleCommands(
   if (!action.startsWith('oracle')) return unhandled
   const open = rt.engine.oracles.get(host)
   if (action === 'oracleSetting') {
+    if (a.backdrop !== undefined) {
+      if (!open) throw Error('This Pack’s Oracle is off.')
+      open.run("insert or replace into owner_inputs values('backdrop',?)", z.enum(backdrops).parse(a.backdrop))
+    }
     if (a.on === undefined) return setting(host, open)
     return z.boolean().parse(a.on) ? switchOn(rt, host, open, a) : switchOff(rt, host, open)
   }
@@ -203,6 +208,7 @@ const setting = (host: Pack, store?: Pack) => ({
       'select count(*) calls,coalesce(sum(total),0) tokens,coalesce(sum(cost),0) cost from model_usage where at>?',
       Date.now() - 7 * 86_400_000,
     ),
+    backdrop: (store.rows("select value from owner_inputs where key='backdrop'")[0]?.value ?? 'plain') as Backdrop,
     name: store.one('select name from agents where id=?', oracleRow(store)!.member).name as string,
   }),
 })

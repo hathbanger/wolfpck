@@ -44,6 +44,16 @@ export function browserBinary(custom = '', workspaces: string[] = []) {
         : [],
     )
 }
+/** What to install when neither the browser this Playwright asks for nor Google Chrome is on the host. */
+export function browserMissing(custom = '') {
+  if (custom) return `The browser set in Edit Pack is not at ${custom}. Correct the path, or clear it to use the one on this computer.`
+  const [build = 'Chromium'] = /chromium-\d+/.exec(chromium().executablePath()) ?? []
+  const { version } = createRequire(import.meta.url)('playwright-core/package.json') as { version: string }
+  return (
+    `The browser is missing: neither Playwright’s ${build} nor Google Chrome is on this computer. Install it with ` +
+    `PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright-core@${version} install chromium, or set another executable in Edit Pack.`
+  )
+}
 export const browserInstalled = () => !!browserBinary()
 const launches = new Map<string, Promise<Browser>>()
 type Session = {
@@ -86,10 +96,7 @@ export async function closeAllBrowsers() {
 export async function launchChromium(custom = '') {
   const executablePath = browserBinary(custom)
   if (!executablePath)
-    throw new KitError(
-      'setup_required',
-      'Install Chromium for Playwright or Google Chrome.',
-    )
+    throw new KitError('setup_required', browserMissing(custom))
   let launch = launches.get(executablePath)
   if (!launch) {
     launch = chromium()
@@ -278,9 +285,10 @@ async function verifyOwned(
   const workspaces = [storedWorkspace(p).homebase, source?.location].filter(
     (path): path is string => typeof path === 'string',
   )
-  const exe = browserBinary(config(p, 'browser.verify').executable, workspaces)
+  const { executable: custom } = config(p, 'browser.verify')
+  const exe = browserBinary(custom, workspaces)
   if (!exe)
-    throw new KitError('setup_required', 'Install Chromium on the host or set its executable in Edit Pack.')
+    throw new KitError('setup_required', browserMissing(custom))
   if (a.spec) {
     if (a.path || a.steps || a.close || a.screenshot !== undefined)
       throw new KitError(

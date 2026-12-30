@@ -100,6 +100,17 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create index merge_rechecks_task on merge_rechecks(task)')
     },
   },
+  'merge-waits': {
+    up(p) {
+      p.db.exec(`create table merge_waits(watch text primary key references github_watches on delete cascade, consent text not null,
+        task text not null, head text not null, at integer not null)`)
+      p.db.exec('create index merge_waits_task on merge_waits(task)')
+      p.db.exec(`create table side_feedback(side text not null, watch text not null, link text not null, at integer not null,
+        reminded integer not null default 0, passed integer not null default 0, primary key(side,watch,link)) without rowid`)
+      p.db.exec('alter table watch_repair_rounds add column queued_at integer')
+      p.db.exec('alter table watch_repair_rounds add column must_run integer not null default 0')
+    },
+  },
   'message-starts': {
     up(p) {
       p.db.exec(messageStartSchema)
@@ -331,6 +342,19 @@ export const migrations: Record<string, Migration> = {
         task text primary key references watch_repair_rounds(task) on delete cascade,
         version integer not null, at integer not null, arm text not null check(arm in ('hint','control')),
         threshold integer not null, hits integer not null, sample integer not null, paths text not null)`)
+    },
+  },
+  'watch-stops': {
+    after: ['watch-agent-stops'],
+    up(p) {
+      p.db.exec(`create table watch_stops(watch text primary key references github_watches on delete cascade,
+        generation integer not null, by text not null check(by in ('owner','agent','wolfpack','unknown')), root text, at integer not null)`)
+      // Stopping in the app set next_at to that moment. Any other stop came before the check that was due then, or before
+      // it got its turn, which is at most an hour later.
+      p.db.exec(`insert into watch_stops select w.id,w.generation,case when a.root is not null then 'agent' when w.error is not null then 'wolfpack' else 'unknown' end,
+        a.root,w.next_at+3600000 from github_watches w left join watch_agent_stops a on a.watch=w.id and a.generation=w.generation
+        where w.status in ('stopped','paused')`)
+      // The version before this one still reads and writes watch_agent_stops, so going back to it keeps working.
     },
   },
   'watering-followups': {

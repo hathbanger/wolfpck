@@ -1,3 +1,4 @@
+import { feedbackNote, noteTold, passFeedback } from './apps/merge-queue.ts'
 import { continuesItself } from './run-stops.ts'
 import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
@@ -25,6 +26,7 @@ import {
 import {
   armConditions,
   describePull,
+  feedbackFor,
   followable,
   metConditions,
   unopenedFiles,
@@ -48,7 +50,7 @@ const token = (wait: Row) => 'side-wait/' + wait.id
 /** This many waits in a row with nothing new, and time alone stops waking it. */
 const fruitless = 2
 /** What brings something new by itself. The others are only a reason to look. */
-const news = ['job', 'message', 'turn', 'access', 'ability']
+const news = ['job', 'message', 'turn', 'access', 'ability', 'feedback']
 
 /** Saves what this step will sleep on. It falls asleep when the step ends. */
 export function setWait(
@@ -192,6 +194,7 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   }
   p.finish(t, 'queued')
   sleepOn(p, wait, now)
+  passFeedback(p, side.id, now)
   // A message is already there, and it may be the help.
   if (!wait.stuck || hasNews(p, side)) return
   // The main session had its turn on this, and so did the session itself. What is left is the owner.
@@ -295,6 +298,7 @@ function describe(woken: Woken) {
     return 'Wolfpack was updated and can do more on a pull request now. Try again what it could not do.'
   if (woken.on === 'alone')
     return 'Your main session could not help. Do not repeat what your record shows. Find a different approach, or hand the blocked part to a teammate. If only the owner can settle it, ask them one clear question.'
+  if (woken.on === 'feedback') return feedbackNote(woken.links)
   if (woken.on === 'job') return `Job ${woken.task} ended: ${woken.state}.`
   return 'ended' in woken
     ? 'The watch on the pull request ended.'
@@ -304,7 +308,7 @@ function describe(woken: Woken) {
 /** Which of its conditions count now. A stuck session needs something new, not only another reason to look. */
 function reasons(p: Pack, side: SideSession, wait: Row, now: number) {
   const armed = JSON.parse(wait.conditions) as ArmedCondition[]
-  const met = metConditions(p, scopeOf(side), armed, now)
+  const met = [...metConditions(p, scopeOf(side), armed, now), ...feedbackFor(p, side.id)]
   if (!met.length || !wait.stuck) return met
   const moved = progressMark(p, scopeOf(side), armed) !== wait.progress
   return met.filter((woken) => news.includes(woken.on) || (woken.on === 'pull_request' && moved))
@@ -336,6 +340,14 @@ export function renewAllowance(p: Pack, side: SideSession, task: string, now: nu
 
 function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number) {
   p.run('update side_waits set ended=?,woken=? where id=? and ended is null', now, JSON.stringify(woken), wait.id)
+  for (const one of woken)
+    if (one.on === 'feedback')
+      noteTold(
+        p,
+        side.id,
+        one.links.map((link) => ({ watch: one.watch, link })),
+        now,
+      )
   renewAllowance(p, side, wait.task, now)
   // What it asked for changed by itself, so nobody has to answer any more.
   if (wait.card)

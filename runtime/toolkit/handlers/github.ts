@@ -13,7 +13,7 @@ import { retryReviewRun } from '../../apps/watch-review-retry.ts'
 import { desktopPublication } from '../desktop-proof.ts'
 import { rememberReviewTarget } from '../../pr-review-handoff.ts'
 import { homeSource } from '../coding/local.ts'
-import { manageWatches, mergedWatches, requestOwnerMerge } from '../../github-watches.ts'
+import { manageWatches, mergedWatches, requestOwnerMerge, watchElsewhere } from '../../github-watches.ts'
 import { updateIssue } from '../issue-update.ts'
 import { connectSlackGithub } from '../../slack-github-app.ts'
 import { repository } from '../github-repository.ts'
@@ -61,13 +61,13 @@ export async function githubWatchTool(inv: InvokeState): Promise<'settled' | voi
         const watch = data.watches[0]
         if (inv.a.action === 'merge_when_ready' && 'confirmation' in data) inv.result.summary = String(data.confirmation)
         else if (inv.a.action === 'list') inv.result.summary = data.watches.length + ' active watches'
-        else if (!watch) inv.result.summary = 'No watch matched'
-        else if (inv.a.action === 'report') inv.result.summary = 'Babysitting outcome recorded.'
+        else if (!watch) inv.result.summary = (inv.a.target && watchElsewhere(inv.p,inv.c,inv.a.target)) || 'No watch matched'
+        else if (inv.a.action === 'report') inv.result.summary = 'confirmation' in data ? String(data.confirmation) : 'Babysitting outcome recorded.'
         else if (watch.status === 'watching') {
           const next = new Date(watch.next!).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
           inv.result.summary = 'Watch active. Next check at ' + next + ' while Wolfpack is running.'
         } else if (watch.status === 'finished') inv.result.summary = 'Watch complete · ' + watch.summary
-        else inv.result.summary = 'Watch ' + watch.status
+        else inv.result.summary = (inv.a.action === 'start' && inv.a.target && watchElsewhere(inv.p,inv.c,inv.a.target)) || 'Watch ' + watch.status
       }
     }
 

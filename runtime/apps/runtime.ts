@@ -1,3 +1,4 @@
+import { byOwner, forgetAgentStop, recordStop } from '../watch-stops.ts'
 import { leadLimitText } from '../lead-brief.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { randomUUID } from 'node:crypto'
@@ -1115,6 +1116,8 @@ function dispatch(v: View, a: Row) {
         r.watchId,
         r.member,
       )
+      if (a.action !== 'Resume') recordStop(p, r.watchId, byOwner)
+      else forgetAgentStop(p, r.watchId)
       record(v, app, version, a.action + ' · ' + r.title)
       return receipt(v, app, version, a.requestId, op, { status })
     }

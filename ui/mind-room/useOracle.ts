@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Goal, Idea } from '../../runtime/oracle/map.ts'
+import type { Backdrop } from '../../runtime/oracle/backdrops.ts'
 import { api } from '../cards'
 import type { Link, Need } from './layout'
 
@@ -7,6 +8,7 @@ export type Setting = {
   on: boolean
   exists: boolean
   name?: string
+  backdrop?: Backdrop
   seenBy?: string[]
   lastWeek?: { calls: number; tokens: number; cost: number }
 }

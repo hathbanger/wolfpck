@@ -7,7 +7,10 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { applyLegacySchema } from '../runtime/legacy-schema.ts'
 import { applyMigrations, migrationOrder, migrations, type Migration } from '../runtime/migrations.ts'
+import { enableWatchMerge } from '../runtime/apps/watch-merge.ts'
+import { stopWatch } from '../runtime/github-watches.ts'
 import { Pack } from '../runtime/store.ts'
+import { standingStop } from '../runtime/watch-stops.ts'
 
 function fixture(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-migrations-'))
@@ -90,6 +93,55 @@ test('only repositories a review bot already reviewed keep waiting for that bot'
   const p = f.reopen()
   assert.deepEqual(p.rows('select repository,reviewers from repository_merge_reviewers').map((row) => ({ ...row })),
     [{ repository: 'example/reviewed', reviewers: '["Sentinel","Sentry"]' }])
+})
+
+test('the version before watch_stops can still use a Pack that was opened by this one', (t) => {
+  const f = fixture(t)
+  f.p.db.exec(`drop table watch_stops; drop table merge_waits; drop table side_feedback;
+    alter table watch_repair_rounds drop column queued_at;
+    alter table watch_repair_rounds drop column must_run;
+    delete from schema_migrations where name in ('watch-stops','merge-waits')`)
+  const thread = f.p.agent('Triage', 'PR care', 'T', { provider: 'ollama', model: 'fixture' })
+  const owner = f.p.one('select owner from threads where id=?', thread).owner
+  const watch = (number: number, status: string, error: string | null = null) => {
+    const id = randomUUID()
+    f.p.run(`insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at,error,generation)
+      values(?,?,?,'org/repo',?,?,'[]','{}',?,0,1000,?,2)`, id, owner, thread, number, `https://github.com/org/repo/pull/${number}`, status, error)
+    return id
+  }
+  const [byAgent, unknown, unread, live] = [watch(1, 'stopped'), watch(2, 'stopped'), watch(3, 'stopped', 'Access changed.'), watch(4, 'watching')]
+  // These are the previous version's own statements.
+  const write = (id: string, root: string) =>
+    f.p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?', root, id)
+  const read = (id: string, generation: number, root: string) =>
+    f.p.rows('select 1 from watch_agent_stops where watch=? and generation=? and root=?', id, generation, root).length
+  write(byAgent, 'work')
+
+  f.reopen()
+  assert.deepEqual(f.p.rows('select watch,by,root,at from watch_stops order by at,rowid').map((row) => ({ ...row })), [
+    { watch: byAgent, by: 'agent', root: 'work', at: 3601000 },
+    { watch: unknown, by: 'unknown', root: null, at: 3601000 },
+    { watch: unread, by: 'wolfpack', root: null, at: 3601000 },
+  ])
+  assert.equal(read(byAgent, 2, 'work'), 1, 'its rows are still there')
+
+  enableWatchMerge(f.p, live, 'main', false)
+  stopWatch(f.p, live, { by: 'agent', root: 'later' })
+  assert.equal(read(live, 3, 'later'), 1, 'a stop made by this version is there too')
+
+  const job = f.p.message(thread, 'Repair it')
+  f.p.run('insert into watch_care_jobs values(?,?,?)', job, live, '')
+  f.p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency) values(?,?,?,?,?,?,?)',
+    job, 'a'.repeat(40), 'repair', null, null, 1, null)
+
+  // It goes back, the owner starts and stops the watch there, and this version opens the Pack again.
+  f.p.run('update github_watches set generation=generation+2 where id=?', unknown)
+  f.reopen()
+  const approval = f.p.event(thread, null, 'owner', 'message', { text: 'Merge it' })
+  const stop = standingStop(f.p, 'org/repo', 2, approval)
+  assert.deepEqual([stop?.generation, stop?.at], [4, null], 'a stop this version did not see is not taken for the old one')
+  write(unknown, 'work')
+  assert.equal(read(unknown, 4, 'work'), 1)
 })
 
 test('a named migration runs once per Pack and survives reopening', (t) => {

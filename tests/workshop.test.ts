@@ -1,3 +1,5 @@
+import { sideHolding } from '../runtime/side-holds.ts'
+import { setSideSessions } from '../runtime/side-sessions.ts'
 import { packQuery, packSchema } from '../runtime/pack-query.ts'
 import {
   dispatchMemoryReviews, finishMemoryReview, installMemoryReviews, learnedGuidance, memoryReviewForTask,
@@ -1076,7 +1078,15 @@ for (const archived of [false, true]) test(`Dexter hands a runner defect to one 
   const {observeCare}=await import('../runtime/apps/watch-care.ts')
   const {compareTrial,repairRounds}=await import('../runtime/apps/repair-outcomes.ts')
   const saved=source.one('select * from github_watches where id=?',watch)
+  setSideSessions(source,true)
+  const root=source.one('select root from tasks where id=?',original).root
+  source.run(`insert into side_sessions(id,thread,member,parent,origin,root,goal,subject,brief,forked_at,seen_owner,ready,created)
+    values('side',?,?,?,?,?,'Merged','private-url','',0,0,0,0)`,thread,member,thread,original,root)
+  assert.ok(sideHolding(source,saved.url))
   const retry=observeCare(source,saved,JSON.parse(saved.snapshot))!
+  observeCare(source,saved,JSON.parse(saved.snapshot))
+  assert.equal(source.one('select state from tasks where id=?',retry).state,'queued','only this job repeats the tests')
+  assert.equal(sideHolding(source,saved.url),undefined,'so the side quest lets it run')
   const input=source.one('select input from tasks where id=?',retry).input
   assert.match(input,/Workshop engineering has finished/)
   assert.doesNotMatch(input,/Earlier isolated checks/)

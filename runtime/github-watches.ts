@@ -22,6 +22,11 @@ import { watchPolicy, configureWatch, assistBlocker, pollDelay, watchMinutes } f
 import { createHash, randomUUID } from 'node:crypto'
 import { allowedSources } from './toolkit/sources.ts'
 import { agentPrincipal, invoke, access, ownerPrincipal } from './toolkit/host.ts'
+import { noteTold, settleHeldFeedback } from './apps/merge-queue.ts'
+import { askToRestart } from './apps/watch-restart.ts'
+import { byOwner, forgetAgentStop, offWatch, recordStop, standingStop, takeBackStops } from './watch-stops.ts'
+import { sideRepair } from './side-repair.ts'
+import { sideHolding } from './side-holds.ts'
 import { askToMerge } from './authority/ask.ts'
 import { mergeAuthority, namedCommit, recordedMergeAuthority, stateFinished, type PullTarget } from './authority/merge.ts'
 import { ownerRequest } from './authority/owner-request.ts'
@@ -427,14 +432,20 @@ export function setPullRequestWatchPaused(p: Pack, id: string, revision: string,
     const {snapshot: observed} = watchObservation(p,watch)
     if (observed.state !== 'OPEN') return false
     changeWatchPause(p,id,paused,now)
+    if (paused) recordStop(p,id,byOwner,now)
+    else forgetAgentStop(p,id)
     return true
   })
 }
 
-export function stopWatch(p: Pack, id: string): void {
-  if (!p.db.isTransaction) return p.tx(() => stopWatch(p,id))
+export function stopWatch(p: Pack, id: string, who = byOwner): void {
+  if (!p.db.isTransaction) return p.tx(() => stopWatch(p,id,who))
+  const merging = p.rows('select 1 from watch_merge where watch=?',id).length>0
   suspendCare(p,id)
   p.run("update github_watches set status='stopped',generation=generation+1,error=null where id=? and status in ('watching','paused')",id)
+  recordStop(p,id,who)
+  // Only the previous version reads this. It can go once nobody would go back to that one.
+  if (merging && who.by==='agent') p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?',who.root,id)
 }
 
 export type ChatMergeRow = {
@@ -491,12 +502,6 @@ export function chatMergeStatuses(p: Pack, watch: string | null = null) {
 
 type MergeOrder = {ownerEvent: string; target: PullTarget; url: string; head?: string; saved: SavedMergeSource}
 
-// An agent that stopped its own watch, and so its merge, may turn both back on for the same request.
-// A stop by the owner, or one another request asked for, is final. Any later change to the watch ends this.
-function agentStopped(p: Pack, w: Row, root: string) {
-  return w.status==='stopped' && p.rows('select 1 from watch_agent_stops where watch=? and generation=? and root=?',w.id,w.generation,root).length>0
-}
-
 function personalMergeWatches(p: Pack, task: Row, number: number, repo: string | null) {
   return p.rows(`select * from github_watches w where ((thread=? and member=?) or (status='watching' and exists(select 1 from watch_subscribers u where u.watch=w.id and u.thread=?))) and number=?
     and (? is null or repository=? collate nocase) and status!='consolidated'`,task.thread,task.owner,task.thread,number,repo,repo)
@@ -517,16 +522,12 @@ function confirmWatchedMerge(p: Pack, task: Row, order: MergeOrder) {
 // An approved order can register a missing watch and turn on its merge.
 // The poller still owns all review, check and GitHub write decisions.
 async function enableOrderedMerge(p: Pack, task: Row, order: MergeOrder, signal: AbortSignal, lookupProject: typeof projectLookup,
-  current: () => boolean, alive: () => void) {
+  current: () => boolean, alive: () => void, restart?: Row) {
   const watched = confirmWatchedMerge(p,task,order)
   if (watched) return watched
   const ref = order.target
   const own = personalMergeWatches(p,task,ref.number,ref.repo)
-  const restart = own.length===1 && own[0].member===task.owner && agentStopped(p,own[0],task.root) ? own[0] : undefined
-  if (!restart && own.length===1 && ['stopped','paused'].includes(own[0].status))
-    throw new KitError('failed','The owner did approve this merge, but the watch on PR #'+ref.number+' is '+own[0].status+
-      ', so merging is off. Ask the owner whether to turn it back on.')
-  if (own.length && !restart) throw new KitError('stale','The watch on PR #'+ref.number+' has not caught up with GitHub yet. Try again in a minute.')
+  if (own.some(w=>w.id!==restart?.id)) throw new KitError('stale','The watch on PR #'+ref.number+' has not caught up with GitHub yet. Try again in a minute.')
 
   const homebase = storedWorkspace(p).homebase
   const c = ownerPrincipal(p,task.owner)
@@ -560,7 +561,7 @@ async function enableOrderedMerge(p: Pack, task: Row, order: MergeOrder, signal:
       throw new KitError('failed','GitHub did not verify the identity and revision of this pull request.')
     if (order.head && state.head.toLowerCase() !== order.head)
       throw new KitError('stale','PR #'+number+(state.state === 'MERGED' ? ' was merged at ' : ' is at ')+state.head.slice(0,12)+', not '+order.head.slice(0,12)+' from the merge instruction. Recheck the PR and ask the owner to confirm the current head.')
-    if (personalMergeWatches(p,task,number,verified.repo).some(w=>w.id!==restart?.id || !agentStopped(p,w,task.root)))
+    if (personalMergeWatches(p,task,number,verified.repo).some(w=>w.id!==restart?.id || w.generation!==restart?.generation))
       throw new KitError('stale','A watch was configured while GitHub was checked. Recheck its current merge setting.')
     return current
   },guard,Date.now(),resources,(watch, state) => p.tx(() => {
@@ -572,11 +573,19 @@ async function enableOrderedMerge(p: Pack, task: Row, order: MergeOrder, signal:
     } else {
       const isNotification = watch.status === 'watching' && !careRecord(p,watch.id) &&
         !watchPolicy(p,watch.id).assist && !p.rows('select 1 from watch_merge where watch=?',watch.id).length
-      if (!isNotification) {
+      const back = restart?.id===watch.id && restart?.generation===watch.generation
+      const gone = back && !p.rows('select 1 from active_agents where id=?',watch.member).length
+      if (back) {
+        // The old receipt says merging was turned off since. This request turns it back on.
+        p.run('delete from watch_events where watch=? and stamp=?',watch.id,'owner-merge:'+order.ownerEvent)
+        p.run("update github_watches set status='watching',generation=generation+1,error=null where id=?",watch.id)
+        watch = p.one('select * from github_watches where id=?',watch.id)
+      }
+      if (!isNotification && !gone) {
         // A teammate already looks after this PR. The owner's approval turns on merging in that watch, which keeps
         // its holder, repairs and checks. A paused watch or an existing merge setting is never changed here.
         if (watch.status !== 'watching')
-          throw new KitError('failed','This PR’s watch is paused. Resume it before requesting a merge.')
+          throw new KitError('stale','The watch on this pull request is '+watch.status+' now. Try this merge again.')
         if (p.rows('select 1 from watch_merge where watch=?',watch.id).length)
           throw new KitError('failed','Merge when ready is already set on this PR’s watch. Use its existing merge workflow.')
         if (JSON.parse(watch.snapshot).providerId !== state.providerId)
@@ -682,8 +691,11 @@ export async function requestOwnerMerge(p: Pack, c: Principal, a: {target: strin
     return {card:askToMerge(p,c,running,read.request,pull,authority),text:'The owner has a card with the exact pull request, branch and commit. This job continues when they answer.'}
   }
   const {event,expires,gate,head} = authority
+  // The owner's newest word on this pull request counts, whether it was the approval or the stop.
+  const stop = standingStop(p,pull.repo,pull.number,event,[lead.lead.root,running.root])
+  if (stop) return {card:askToRestart(p,c,running,stop,pull),text:'The owner approved this merge, but its watch was stopped after that. They have a card asking once whether to turn it back on. This job continues when they answer.'}
   return enableOrderedMerge(p,read.request.lead,{ownerEvent:event,target:pull,url:link.url,head,saved:{task:String(running.id),event,expires,gate}},signal,lookupProject,
-    () => { const now = recordedMergeAuthority(p,running,pull); return now?.state==='approved' && now.event===event },() => p.guard(running))
+    () => { const now = recordedMergeAuthority(p,running,pull); return now?.state==='approved' && now.event===event },() => p.guard(running),offWatch(p,pull.repo,pull.number))
 }
 
 // Lets toolkit.check give a refusal merge_when_ready would give, without starting a watch, asking a model or reading GitHub.
@@ -710,6 +722,9 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   const stamp = 'owner-merge:'+ownerEvent
   const previous = p.rows('select detail from watch_events where watch=? and stamp=?',w.id,stamp)[0]
   if (!state.baseBranch) throw new KitError('stale','GitHub did not verify the target branch.')
+  const roots = [task.root,...(saved ? p.rows('select root from tasks where id=?',saved.task).map(row=>row.root) : [])]
+  if (standingStop(p,w.repository,w.number,ownerEvent,roots))
+    throw new KitError('failed','The watch on this pull request was stopped after the owner’s request to merge it.')
   // The owner's latest decision stands, even after the merge is turned off. An older order that arrives late cannot replace it.
   if (saved && !previous && mergeDecidedAfter(p,w.id,saved.event))
     throw new KitError('failed','The owner has since made a newer decision about merging this PR. Check its current watch.')
@@ -724,6 +739,7 @@ function confirmChatWatchMerge(p: Pack, task: Row, w: Row, ownerEvent: string, h
   }
   if (previous) return {id:w.id,ids:[w.id],text:p.rows('select 1 from watch_merge where watch=?',w.id).length ? previous.detail : 'Merge when ready has since been turned off for '+label+'.',...pinned}
   enableWatchMerge(p,w.id,state.baseBranch,state.draft)
+  takeBackStops(p,w.repository,w.number)
   if (saved) saveMergeApproval(p,w,state.baseBranch,saved)
   // The owner named this pull request, so the rules for landing it unasked no longer apply.
   ownerSetsMerge(p,w.id,true)
@@ -817,6 +833,8 @@ export async function authorizeIssueBatchMerge(
       p.run('delete from watch_merge where watch=? and consent=?',watch.id,policy.consent)
       p.run('delete from watch_events where watch=? and stamp=?',watch.id,stamp)
     }
+    if (standingStop(p,watch.repository,watch.number,source.id,[lead.root]))
+      return 'Its watch was stopped after this backlog was requested. Merging waits for the owner.'
     const confirmation = confirmChatWatchMerge(p,lead,watch,source.id).text
     if (!policy || expired) {
       p.run(`insert or replace into serial_issue_batch_watches(batch,watch,consent)
@@ -838,6 +856,50 @@ const stopped = (p: Pack, r: Row) => ({
   next: null,
   error: null,
 })
+
+const threadsRead = (w: Row, item: Row, state: Snapshot) =>
+  item.url?.toLowerCase() === w.url.toLowerCase() && state.kind === 'pull_request' && /^[a-f0-9]{40}$/.test(state.head ?? '') &&
+  Number.isInteger(state.threads) && !!state.coverage?.split(' · ').includes('Threads complete')
+
+/** A side quest reports the feedback on the pull request it has, under the same proof as a repair job. */
+async function reportHeldFeedback(p: Pack, c: Principal, a: Row, lookup: Lookup, guard: () => void, now: number) {
+  if (a.disposition !== 'handled' || !a.note?.trim() || !a.target)
+    throw new KitError('failed','A side quest reports only feedback it has dealt with: target the pull request, use disposition handled and note what you did. If you cannot, wait with work.side and say what is missing.')
+  const ref = target(a.target)
+  const find = () => {
+    const side = p.rows(`select w.* from github_watches w where w.status='watching' and w.number=? and (? is null or w.repository=? collate nocase)`,
+      ref.number,ref.repository ?? null,ref.repository ?? null).flatMap(w => {
+      const mine = sideRepair(p,c,w.url)
+      return mine?.watch===w.id && careRecord(p,w.id) ? [{w,task:mine!.task,id:sideHolding(p,w.url)!.id}] : []
+    })
+    if (side.length !== 1) throw new KitError('denied','This side quest does not have that pull request, so its follow-up reports the feedback.')
+    return side[0]
+  }
+  const {w} = find()
+  const {item,state} = snapshot(await lookup(w.number,w.repository),w.number)
+  guard()
+  if (!threadsRead(w,item,state)) throw new KitError('failed','GitHub has not confirmed the full review conversation list. Try again in a minute.')
+  if (state.threads !== 0) throw new KitError('failed',`GitHub still shows ${state.threads} unresolved review conversation(s). Deal with each and resolve its thread, then report.`)
+  return p.tx(() => {
+    const held = find()
+    const later = settleHeldFeedback(p,held.id,held.w,state,held.task,scrub(a.note).trim(),now)
+    if (later.length) noteTold(p,held.id,later.map(link=>({watch:held.w.id,link})),now)
+    return {watches:[view(currentWatch(p,held.w.id))],truncated:false,
+      confirmation:later.length ? 'Saved. Newer feedback is still open: '+later.join(' ') : 'Saved. No feedback is left on this pull request.'}
+  })
+}
+
+/** Who has the watch a request did not reach, and what brings it back. */
+export function watchElsewhere(p: Pack, c: Principal, wanted: string) {
+  const ref = target(wanted)
+  const w = p.rows(`select w.url,w.status,w.member,a.name from github_watches w join agents a on a.id=w.member
+    where w.number=? and (? is null or w.repository=? collate nocase) and w.status!='consolidated' order by (w.status='watching') desc,w.checked desc limit 1`,
+    ref.number,ref.repository ?? null,ref.repository ?? null)[0]
+  if (!w) return
+  const off = ['stopped','paused'].includes(w.status)
+  return (w.member===c.member ? 'Your watch on ' : w.name+' has the watch on ')+w.url+(w.member===c.member ? ' is ' : ', and it is ')+w.status+'.'+
+    (off ? ' If the owner approved merging it, merge_when_ready turns the watch back on, or asks them once when it was stopped after that.' : '')
+}
 
 export async function manageWatches(
   p: Pack,
@@ -873,6 +935,7 @@ export async function manageWatches(
       truncated: rows.length > 100,
     }
   }
+  if (a.action === 'report' && !c.care && c.side === 'side') return reportHeldFeedback(p,c,a,lookup,guard,now)
   if (a.action === 'report') {
     if (!c.care) throw new KitError('denied','Only the assigned watch task can record this outcome. Return your findings to the task that asked; leave the watch report to the assigned watcher.')
     if (!a.note || !['handled','waiting','critical','needs_decision'].includes(a.disposition)) throw new KitError('denied','Supply a short factual note and a disposition: handled, waiting, needs_decision or critical.')
@@ -892,8 +955,7 @@ export async function manageWatches(
       const observed = await lookup(w.number,w.repository)
       guard()
       const {item,state} = snapshot(observed,w.number)
-      if (item.url?.toLowerCase() !== w.url.toLowerCase() || state.kind !== 'pull_request' ||
-          !/^[a-f0-9]{40}$/.test(state.head ?? '') || !Number.isInteger(state.threads) || !state.coverage?.split(' · ').includes('Threads complete'))
+      if (!threadsRead(w,item,state))
         throw new KitError('failed','GitHub has not confirmed the full review conversation list. Recheck this PR and report waiting if the list is unavailable.')
       if (state.threads !== 0) throw new KitError('failed',`GitHub still shows ${state.threads} unresolved review conversation(s). Address each finding, reply with the verification, resolve its thread, then report. Use waiting for a specific remaining blocker.`)
     }
@@ -975,9 +1037,7 @@ export async function manageWatches(
       if (new Set(rows.map(r=>String(r.repository).toLowerCase())).size > 1)
         throw new KitError('failed','This number is watched in multiple repositories. Use the full URL.')
       for (const row of rows) {
-        const merging = c.actor==='agent' && p.rows('select 1 from watch_merge where watch=?',row.id).length>0
-        stopWatch(p,row.id)
-        if (merging) p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?',c.root,row.id)
+        stopWatch(p,row.id,c.actor==='agent' ? {by:'agent',root:c.root} : byOwner)
       }
       return {watches:rows.map(r=>stopped(p,r)),truncated:false}
     }
@@ -998,13 +1058,15 @@ export async function manageWatches(
     if (matches.length){
       const row=matches[0]
       if(a.action==='stop'){
-        const merging = c.actor==='agent' && p.rows('select 1 from watch_merge where watch=?',row.id).length>0
-        stopWatch(p,row.id)
-        if (merging) p.run('insert or replace into watch_agent_stops select id,generation,? from github_watches where id=?',c.root,row.id)
+        stopWatch(p,row.id,c.actor==='agent' ? {by:'agent',root:c.root} : byOwner)
       }
       else if(a.action==='pause'||a.action==='resume'){
         if(!['MERGED','CLOSED'].includes(JSON.parse(row.snapshot).state))
-          p.tx(() => changeWatchPause(p,row.id,a.action==='pause',now))
+          p.tx(() => {
+            changeWatchPause(p,row.id,a.action==='pause',now)
+            if (a.action==='pause') recordStop(p,row.id,c.actor==='agent' ? {by:'agent',root:c.root} : byOwner,now)
+            else forgetAgentStop(p,row.id)
+          })
       }
       configureWatch(p,row.id,a,now)
       if (a.action==='configure' && a.care !== undefined) p.tx(() => setCare(p,row,JSON.parse(row.snapshot),a.care,now))
@@ -1094,6 +1156,7 @@ export async function manageWatches(
     watchMinutes,
   )
   const saved = p.one('select * from github_watches where member=? and repository=? and number=?',member,result.configuredRepository,ref.number)
+  forgetAgentStop(p,saved.id)
   // Starting a notification watch again cannot downgrade an existing babysitter,
   // its cadence, or its merge consent. Explicit changes belong to configure.
   const alreadyManaged = !!careRecord(p,saved.id)
@@ -1116,7 +1179,10 @@ export function pollSlotOpensAt(p: Pack, now: number, priority: boolean): number
 }
 export function dispatchWatch(p: Pack, now = Date.now(), id?: string) {
   if (p.one('select paused from pack').paused) return
-  p.run("update github_watches set status='paused',generation=generation+1 where status='watching' and member not in(select id from active_agents)")
+  for (const {id: orphan} of p.rows("select id from github_watches where status='watching' and member not in(select id from active_agents)")) {
+    p.run("update github_watches set status='paused',generation=generation+1 where id=?",orphan)
+    recordStop(p,orphan,{by:'wolfpack'},now)
+  }
   const w = p.rows(
     `select w.*,h.root,${approvedMerge} merging from github_watches w join active_threads h on h.id=w.thread,pack
     where pack.paused=0 and w.status='watching' and ${id ? 'w.id=?' : 'w.next_at<=?'} and not exists

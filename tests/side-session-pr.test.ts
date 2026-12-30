@@ -343,6 +343,74 @@ test('while a side session has the pull request no repair starts, and a queued o
   assert.equal(p.claim()?.id, queued)
 })
 
+test('a repair starts beside an open side session that went to sleep on feedback it was told about', async (t) => {
+  const { f, hub, id, watch } = await asleep(t)
+  const { p } = f
+  const w = () => p.one('select * from github_watches where id=?', watch)
+  const state = () => JSON.parse(w().snapshot)
+  setCare(p, w(), state(), true)
+  await hub.poll(watch)
+  p.run('update side_waits set stuck=1 where side=?', id)
+  observeCare(p, w(), state())
+  const queued = p.one('select task from watch_care where watch=?', watch).task as string
+  assert.ok(queued)
+  p.run('update side_waits set stuck=0 where side=?', id)
+  p.run("update tasks set state='completed' where id!=? and state='queued'", queued)
+  assert.equal(p.claim(), undefined, 'the side session holds the pull request')
+  p.run('insert into side_feedback(side,watch,link,at,passed) values(?,?,?,?,1)', id, watch, url + '#r1', Date.now())
+  assert.equal(f.state(id), 'sleeping')
+  assert.equal(p.claim()?.id, queued)
+})
+
+test("a repair the owner asked for starts after the side session's turn, and before other repairs", async (t) => {
+  const { f, hub, id, watch } = await asleep(t)
+  const { p } = f
+  const w = () => p.one('select * from github_watches where id=?', watch)
+  const state = () => JSON.parse(w().snapshot)
+  setCare(p, w(), state(), true)
+  await hub.poll(watch)
+  p.run('update side_waits set stuck=1 where side=?', id)
+  observeCare(p, w(), state())
+  const asked = p.one('select task from watch_care where watch=?', watch).task as string
+  assert.ok(asked)
+  p.run('update side_waits set stuck=0 where side=?', id)
+  p.run("update tasks set state='completed' where id!=? and state='queued'", asked)
+  // An older repair on another pull request, which nobody asked for.
+  const other = randomUUID()
+  const root = randomUUID()
+  p.run(
+    `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+      select ?,member,thread,repository,8,'https://github.com/org/repo/pull/8',resources,snapshot,'watching',checked,next_at
+      from github_watches where id=?`,
+    other,
+    watch,
+  )
+  p.run('insert into roots(id,objective) values(?,?)', root, 'Repair #8')
+  const older = p.task(root, w().member, p.one('select thread from tasks where id=?', asked).thread, 'Repair #8')
+  p.run('insert into watch_care_jobs values(?,?,?)', older, other, '')
+  p.run('update tasks set rowid=(select min(rowid) from tasks)-1 where id=?', older)
+
+  const turn = p.one(
+    'select id from tasks where thread=(select thread from side_sessions where id=?) order by rowid desc limit 1',
+    id,
+  ).id
+  p.run("update tasks set state='running' where id=?", turn)
+  p.run(
+    "insert into app_requests(app,version,thread,id,operation,task,at) values('babysitting','1',?,?,?,?,?)",
+    w().thread,
+    randomUUID(),
+    JSON.stringify({ id: 'watch:' + watch, action: 'Fix failing checks' }),
+    asked,
+    Date.now(),
+  )
+  const before = p.claim()
+  assert.equal(before?.id, older, 'the side session is in the middle of its turn')
+  p.run("update tasks set state='queued' where id=?", older)
+  p.run('update tasks set epoch=0 where id=?', older)
+  p.run("update tasks set state='completed' where id=?", turn)
+  assert.equal(p.claim()?.id, asked)
+})
+
 test('a side session that follows a pull request leaves the care it already had', async (t) => {
   const f = sideFixture(t)
   const hub = github(f)
@@ -412,7 +480,9 @@ test('a teammate’s review from the owner’s account wakes the session that ha
   assert.equal(p.rows('select 1 from watch_care_jobs where watch=?', watch).length, 0, 'the session has it, no repair')
   await f.run(async (call, prompt, side) => {
     assert.match(prompt, /The pull request changed: review\./)
-    const waiting = await call('work.side', wait(await hub.follow(side), 'Another review'))
+    const again = wait(await hub.follow(side), 'Another review')
+    assert.match((await call('work.side', again)).summary, /yours to deal with: .*pullrequestreview-2/, 'reminded once')
+    const waiting = await call('work.side', again)
     assert.match(JSON.stringify(waiting.data), /Iris.*changes.*pullrequestreview-2/)
     return 'Waiting.'
   })

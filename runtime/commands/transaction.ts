@@ -1,3 +1,4 @@
+import { byOwner, recordStop } from '../watch-stops.ts'
 import { setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
 import { ownerToSide } from '../side-work.ts'
 import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone, sideOnlyMessage } from '../side-owner.ts'
@@ -645,6 +646,7 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           const {watch} = p.one('select watch from watch_care where task=?',c.task)
           suspendCare(p,watch)
           p.run("update github_watches set status='paused',generation=generation+1 where id=?",watch)
+          recordStop(p,watch,byOwner)
         }
         p.run("update cards set state='cancelled' where id=? or task=? and state='queued'", a.id, c.task)
         p.run("update tasks set state='cancelled' where id=?", c.task)

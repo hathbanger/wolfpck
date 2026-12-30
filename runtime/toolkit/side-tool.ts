@@ -1,3 +1,4 @@
+import { feedbackNote, remindFeedback } from '../apps/merge-queue.ts'
 import { sharedBy, sharedName, takeTurn, type Shared } from '../side-turns.ts'
 import { pausedBy } from '../paused-jobs.ts'
 import { holdChange } from '../side-calls.ts'
@@ -6,6 +7,8 @@ import { readSide } from '../side-read.ts'
 import { checkGoal } from '../side-goal.ts'
 import { bringBack, checkedEnough, checkEvidence, inheritSide, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
+import { repairRunning } from '../side-holds.ts'
+import { githubItemLink } from './evidence-url.ts'
 import type { WaitCondition } from '../side-waits.ts'
 import { currentFacts, endSide, setWait, steerSide, unansweredThere, handOverWords } from '../side-work.ts'
 import { KitError, type Row } from './contracts.ts'
@@ -24,11 +27,36 @@ export function holdForSide(inv: InvokeState): boolean | Promise<boolean> {
   const held = holdChange(p, c, tool, a, key)
   if (held) Object.assign(inv.result, held)
   if (held) return true
+  const pushesTo = tool === 'github.pull_request' && a.action === 'update' && githubItemLink(a.target)?.url
+  if (pushesTo) claimPush(inv, pushesTo)
   // Nothing reads the owner's "wait" before a message leaves an app on the screen either.
   if (c.side === 'side' && tool === 'desktop.app' && a.action === 'send')
     throw new KitError('denied', 'Your main session sends messages. Give it the text in your return.', 'context')
   const what = sharedBy(tool)
   return what ? refusedTurn(inv, what) : false
+}
+
+/**
+ * An agent's own job and a repair can run at once, and only one of them changes a pull request at a time. While the
+ * repair works on it, only the repair pushes there. A push that was under way when the repair started finishes first.
+ * Call it right before a push, with the pull request's address. It refuses, or holds the place until the call ends.
+ * One call can hold several pull requests.
+ */
+export function claimPush({ p, c, key }: Pick<InvokeState, 'p' | 'c' | 'key'>, target: string) {
+  const url = target.toLowerCase()
+  const mine = p.rows('select task from segments where id=?', c.run)[0]?.task
+  if (repairRunning(p, url, mine))
+    throw new KitError(
+      'conflict',
+      'Nothing was pushed. A repair is working on this pull request now. Do your other work and look at the pull request again when it has changed.',
+    )
+  if ([...running].some(([other, call]) => other !== key && call.p === p && call.pushes?.has(url)))
+    throw new KitError(
+      'conflict',
+      'Nothing was pushed. Another job is pushing to this pull request now. Inspect it again before you push.',
+    )
+  const call = running.get(key)
+  if (call) call.pushes = new Set(call.pushes).add(url)
 }
 
 /** Edits, pushes and window calls are short and always finish. A terminal command can run for minutes. */
@@ -245,6 +273,12 @@ async function fromSide(inv: InvokeState): Promise<[Row, string]> {
   if (a.action === 'wait') {
     const missing = need(a.missing, 'missing')
     const wanted = conditionsOf(need(a.conditions as Row[] | undefined, 'conditions'))
+    const left = p.tx(() => remindFeedback(p, side.id))
+    if (left.length)
+      throw new KitError(
+        'stale',
+        `Nothing was saved yet. ${feedbackNote(left)} If you wait without dealing with it, a follow-up takes the pull request over for that. To do so, make this call again.`,
+      )
     const { stuck } = p.tx(() => setWait(p, side, task as never, wanted, missing, Date.now(), true))
     return [
       { now: currentFacts(p, side) },

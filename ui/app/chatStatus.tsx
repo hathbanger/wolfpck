@@ -1,6 +1,7 @@
 import { operatorLaneLabel } from '../operator-lane'
 import { latestFollowUps } from '../work-follow-ups'
 import { Face } from '../Chrome'
+import { currentTask as currentTaskOf } from './current-task'
 import { ActivityPhrase } from '../ConversationTask'
 import type { ChatEventsState } from './chatEvents'
 import type { ShellState } from './useShell'
@@ -34,11 +35,7 @@ export function chatStatus({
   // An earlier task can finish after newer messages, for example when an agent replies.
   const activityTaskIds = new Set(threadTasks.map((t) => t.id))
   const latestActivity = events.findLast((e) => activityTaskIds.has(e.task))
-  const currentTask =
-    threadTasks.find((t) => t.state === 'running') ??
-    threadTasks.find((t) => t.state === 'queued') ??
-    threadTasks.find((t) => t.id === latestActivity?.task) ??
-    threadTasks.at(-1)
+  const currentTask = currentTaskOf(threadTasks, latestActivity?.task)
   const latestBlockedError =
     currentTask?.state === 'blocked'
       ? events.findLast((e) => e.task === currentTask.id && e.kind === 'error' && !duplicateNotices.has(e.id))

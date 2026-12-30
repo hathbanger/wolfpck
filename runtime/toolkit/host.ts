@@ -177,6 +177,8 @@ export const running = new Map<
     clock: PausableTimeout
     /** Readings of the owner's words it is waiting for. Its place is free and its clock stopped meanwhile. */
     reading?: number
+    /** The pull requests it pushes to. */
+    pushes?: Set<string>
   }
 >()
 export const queued = new Map<string,{

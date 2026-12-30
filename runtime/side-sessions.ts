@@ -256,7 +256,7 @@ export function stopSide(p: Pack, side: SideSession, why: string, now = Date.now
     // Somebody asked for repairs on it, so they go on from the main chat.
     if (p.rows('select 1 from watch_care where watch=?', id).length)
       p.run('update github_watches set thread=? where id=?', side.parent, id)
-    else stopWatch(p, id)
+    else stopWatch(p, id, { by: 'wolfpack' })
   p.event(side.thread, null, 'system', 'outcome', { text: why, side: side.id })
   p.event(side.parent, null, 'system', 'outcome', {
     text: `${side.kind === 'idea' ? 'Stopped' : endedAs(0)}: ${side.goal}. ${why}`,

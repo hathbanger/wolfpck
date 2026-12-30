@@ -62,6 +62,8 @@ function startMerge(p: Pack, watch: Row, finished = false) {
     ).length
   )
     return false
+  // So is stopping its watch, which an agent may have started again since.
+  if (p.rows("select 1 from watch_stops where watch=? and by in ('owner','unknown')", watch.id).length) return false
   enableWatchMerge(p, watch.id, state.baseBranch, state.draft === true)
   const { consent } = p.one('select consent from watch_merge where watch=?', watch.id)
   p.run('update pr_finish_watches set consent=? where watch=?', consent, watch.id)

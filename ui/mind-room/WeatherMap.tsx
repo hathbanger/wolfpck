@@ -1,3 +1,5 @@
+import type { Backdrop as Kind } from '../../runtime/oracle/backdrops.ts'
+import { Backdrop } from './Backdrop'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Goal, Idea, LinkKind, NeedLevel } from '../../runtime/oracle/map.ts'
 import {
@@ -102,6 +104,7 @@ export function LinkKey({ off, toggle }: { off: Set<LinkKind>; toggle: (kind: Li
 const controls = { top: 58, bottom: 52 }
 
 export function WeatherMap({
+  backdrop,
   goals,
   ideas,
   needs,
@@ -114,6 +117,7 @@ export function WeatherMap({
   openGoal,
   move,
 }: {
+  backdrop: Kind
   goals: Goal[]
   ideas: Idea[]
   needs: Need[]
@@ -274,6 +278,7 @@ export function WeatherMap({
   }, [outer, layout.core])
   return (
     <div className="mind-map">
+      <Backdrop kind={backdrop} view={view} rest={fitted} ideas={ideas.length} working={working.size} />
       <svg ref={frame} onPointerDown={pan} role="group" aria-label="Idea map" data-focus={focus ? '' : undefined}>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
           <g aria-hidden="true">

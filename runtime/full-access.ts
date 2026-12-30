@@ -44,6 +44,12 @@ export function fullAccessRun(p: Pack, c: { actor: string; run: string; session:
 
 export const ownerDirectories = () => ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin')]
 
+/**
+ * Every project on the Mac shares one folder of Playwright browsers. An install otherwise first deletes each build that
+ * no registered project uses, even when another project still runs it.
+ */
+export const keepBrowsers = { PLAYWRIGHT_SKIP_BROWSER_GC: '1' }
+
 // The owner's login, without copying the server's own environment (which can hold its secrets).
 export function fullAccessEnv(directories: string[], scratch: string): Record<string, string> {
   const user = process.env.USER || basename(homedir())
@@ -62,5 +68,6 @@ export function fullAccessEnv(directories: string[], scratch: string): Record<st
     ),
     NO_COLOR: '1',
     GIT_TERMINAL_PROMPT: '0',
+    ...keepBrowsers,
   }
 }

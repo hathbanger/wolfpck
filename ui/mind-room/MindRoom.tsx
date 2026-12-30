@@ -1,9 +1,11 @@
 import { Search, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Backdrop } from '../../runtime/oracle/backdrops.ts'
 import type { Idea, LinkKind, NeedLevel } from '../../runtime/oracle/map.ts'
 import { packChatStyle } from '../appearance'
 import { Button } from '../Button'
 import { api, type Row } from '../cards'
+import { BackdropButton, BackdropList } from './Backdrop'
 import { GoalPanel } from './GoalPanel'
 import { IdeaPanel, type Change } from './IdeaPanel'
 import { needsAfterMove } from './layout'
@@ -133,6 +135,9 @@ function Room({
   const [said, setSaid] = useState<{ text: string; undo?: () => Promise<unknown> }>()
   const [failed, setFailed] = useState('')
   const [what, setWhat] = useState('')
+  // The one just picked shows at once. The saved one takes over when it arrives.
+  const [picked, setPicked] = useState<Backdrop>()
+  const backdrop = picked ?? map.backdrop ?? 'plain'
   const find = useRef<HTMLInputElement>(null)
   const goals = useMemo(() => map.goals.filter((goal) => goal.state !== 'retired'), [map.goals])
   const shown = useMemo(() => map.ideas.filter((idea) => ['open', 'made_real'].includes(idea.state)), [map.ideas])
@@ -203,6 +208,19 @@ function Room({
       setFailed((failure as Error).message)
     }
   }
+  async function decorate(kind: Backdrop) {
+    setPicked(kind)
+    setFailed('')
+    try {
+      await api.command('oracleSetting', { pack, backdrop: kind })
+      await again()
+    } catch (failure) {
+      setFailed((failure as Error).message)
+    } finally {
+      // Unless another one was picked meanwhile.
+      setPicked((now) => (now === kind ? undefined : now))
+    }
+  }
   async function ask(text: string) {
     setFailed('')
     try {
@@ -216,7 +234,11 @@ function Room({
   }
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || document.querySelector('dialog[open], [role="menu"], .popover[open]')) return
+      if (
+        event.defaultPrevented ||
+        document.querySelector('dialog[open], [role="menu"], .popover[open], .mind-looks:popover-open')
+      )
+        return
       const typing = (event.target as Element).closest?.('input, textarea, select, [contenteditable]')
       if (event.key === 'Escape' && panel) {
         event.preventDefault()
@@ -234,7 +256,7 @@ function Room({
   const many = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
   return (
     <div className="mind-floor" data-panel={panel ? '' : undefined}>
-      <section className="mind-stage" aria-label="Idea map">
+      <section className="mind-stage" data-backdrop={backdrop} aria-label="Idea map">
         <div className="mind-top">
           <button type="button" className="mind-name" onClick={() => setPanel({ kind: 'about' })}>
             <strong>{name}</strong>
@@ -259,8 +281,10 @@ function Room({
               }}
             />
           </label>
+          <BackdropButton />
         </div>
         <WeatherMap
+          backdrop={backdrop}
           goals={goals}
           ideas={shown}
           needs={map.needs}
@@ -295,6 +319,7 @@ function Room({
         )}
         <Away ideas={away} goals={dropped} open={openIdea} back={(input) => void send(input)} />
       </section>
+      <BackdropList chosen={backdrop} choose={(kind) => void decorate(kind)} />
       <div className="mind-bar">
         <p role="status">
           {failed || error ? (

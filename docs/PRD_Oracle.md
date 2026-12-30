@@ -103,3 +103,5 @@ A page of each Pack in the desktop app (`ui/mind-room/`), shown only to the comp
 - The page reads the map every 10 seconds, or every 3 while anyone is thinking. The store's changes are not pushed to clients, so they cannot show up in another view.
 
 Check it with `npm run build && node scripts/mind-room-desktop-proof.ts [folder for screenshots]`. `node scripts/harness-eval/oracle.ts` has a real talk on a throwaway server, then restarts it twice while an answer is being written.
+
+**Backgrounds:** the owner picks one per Oracle with the palette button: Plain, Paper, Chalkboard, Drafting table, Night sky, Mind sphere or Ink in water. The choice is kept in the Oracle's store, so it is the same on each admin device. Chalkboard, Night sky and Mind sphere are dark in a light window too. The last three move, on a canvas drawn 8 to 14 times a second (`ui/mind-room/scenes.ts`). They stop while the window is hidden and stand still under reduced motion. The pictures and their licence are in `ui/mind-room/textures/README.md`.

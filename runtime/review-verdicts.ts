@@ -61,6 +61,14 @@ export const changesToRepair = (p: Pack, w: Row, head: unknown) =>
     w.id,
   )
 
+/** Change requests on this commit that no job has worked on, also when one is queued for them. */
+export const changesLeft = (p: Pack, w: Row, head: unknown) =>
+  find(p, w, head, " and (seen.task is null or job.state='interrupted' or job.epoch=0)")
+
+/** Hands back the requests of a job that never started. */
+export const returnChangeRequests = (p: Pack, task: string) =>
+  p.run('update watch_change_requests set task=null where task=?', task)
+
 /** Change requests a watch without repairs has not reported yet. */
 export const changesToReport = (p: Pack, w: Row, head: unknown) => find(p, w, head, ' and seen.review is null')
 

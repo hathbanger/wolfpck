@@ -2,11 +2,12 @@ import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engi
 import { repairAdvice, trialVersion } from './repair-learning.ts'
 import { heldRepairNeed, repairRestart, restartReason, sortingBrief } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
-import { mainChatOf, sideHolding } from '../side-holds.ts'
+import { mainChatOf, repairActions, sideHolding } from '../side-holds.ts'
+import { feedbackLeft, nameMergeWait, returnHold } from './merge-queue.ts'
 import { managedPRScope, recordManagedPRWait } from './managed-pr-wait.ts'
 import { missingActionsCheck, pendingCheck, pendingSentinelApproval, requiredEntries, requirementMet, workflowGuidance } from './required-checks.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import { changesToRepair, noteChangeRequests } from '../review-verdicts.ts'
+import { changesToRepair, noteChangeRequests, returnChangeRequests } from '../review-verdicts.ts'
 import type { Pack } from '../store.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import type { WatchThread } from './watch-threads.ts'
@@ -118,6 +119,15 @@ function returningRepairs(p: Pack, watch: string, s: Row) {
   return candidate
 }
 
+// Unknown is not nothing: a list that was cut short, a pending required check or an unsettled conflict keeps the job.
+function nothingLeft(p: Pack, w: Row, s: Row, merging: boolean) {
+  const required = requiredEntries(s.requiredChecks)
+  return !!s.coverage?.split(' · ').includes('Threads complete') && s.threads === 0 && s.review !== 'CHANGES_REQUESTED' &&
+    s.mergeable === 'MERGEABLE' && !!s.requiredChecks?.complete && s.requiredChecks.head === s.head &&
+    required.every(requirementMet) && (merging || s.ci === 'SUCCESS' && !s.failed?.length) &&
+    !reviewBots.some(name => s.reviewers?.[name]?.open > 0) && !verificationTests(p,w.id).length && !feedbackLeft(p,w,s).length
+}
+
 function conflictRepairBuilder(p: Pack, w: Row, s: Row) {
   if (s.mergeable !== 'CONFLICTING' || s.draft || s.recurringReviewFiles?.length) return
   return p.rows(`select builder.id member,chat.id thread
@@ -176,16 +186,31 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
     care.state='cancelled'
     care.disposition=null
   }
-  if (care.state==='queued' && /^[a-f0-9]{40}$/.test(s.head ?? '') &&
-      p.rows(`select 1 from tasks worker join watch_repair_rounds r on r.task=worker.id
-        where worker.id=? and worker.epoch=0 and r.head!=?
+  const waiting = care.state!=='queued' || !/^[a-f0-9]{40}$/.test(s.head ?? '') ? undefined :
+    p.rows(`select r.head from tasks worker join watch_repair_rounds r on r.task=worker.id
+        where worker.id=? and worker.epoch=0
         and not exists(select 1 from app_requests where task=worker.id)
         and not exists(select 1 from segments where task=worker.id)
-        and not exists(select 1 from events where task=worker.id)`,care.task,s.head).length) {
-    // Reassess the current head before spending a worker turn on an old one.
+        and not exists(select 1 from events where task=worker.id)`,care.task)[0]
+  // Nobody else repeats tests for the Workshop, so this one keeps its turn.
+  const verifies = !!waiting && verificationTests(p,w.id).length > 0
+  if (verifies) p.run('update watch_repair_rounds set must_run=1 where task=?',care.task)
+  const why = !waiting ? undefined : waiting.head !== s.head ? 'The pull request moved to a new commit' :
+    !verifies && sideHolding(p,w.url) ? 'A side quest has this pull request, so it deals with the feedback' :
+    nothingLeft(p,w,s,!!care.merge_enabled) ? 'Nothing is left to do: no open thread or unanswered feedback, no conflict, and the required checks passed' : undefined
+  if (waiting && why) {
+    // Reassess the pull request before spending a worker turn on it.
     p.cancel(care.root)
     care.state='cancelled'
+    returnChangeRequests(p,care.task)
+    p.run('insert or ignore into watch_events(watch,stamp,detail,at) values(?,?,?,?)',w.id,'withdrawn:'+care.task,'Closed a follow-up that had not started. '+why+'.',Date.now())
+    if (waiting.head === s.head) {
+      // It never ran, so it is no attempt, and what is left later can start at once.
+      p.run('update watch_care set attempts=max(attempts-1,0),next_work=0 where watch=?',w.id)
+      Object.assign(care,{attempts:Math.max(care.attempts-1,0),next_work:0})
+    }
   }
+  if (!care.task || ended.has(care.state)) returnHold(p,w,s)
   const builder = conflictRepairBuilder(p,w,s)
   if (care.task && !ended.has(care.state)) {
     if (care.state==='queued' && care.strategy==='repair') {
@@ -204,7 +229,7 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   if (care.disposition === 'needs_decision' && care.task &&
       (finishBehaviorDecision(p,p.one('select * from tasks where id=?',care.task)) ||
         p.rows("select 1 from watch_care where watch=? and disposition='waiting'",w.id).length)) return
-  if (sideHolding(p, w.url)) return
+  if (sideHolding(p, w.url) && !verificationTests(p,w.id).length) return
   const open: WatchThread[] = s.openThreads ?? []
   const handoffs = open.filter(t => t.disposition === 'access')
   const actionable = open.filter(t => t.disposition !== 'access')
@@ -299,8 +324,8 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   const newRoute = ['formatter','compare','behavior_review','scope_review'].includes(strategy) && strategy !== care.strategy
   if (same && (care.disposition === 'critical' || (!newRoute && Date.now() < care.next_work))) return
   const manual = p.rows(`select t.id,t.root,t.owner,t.thread,t.state from tasks t join app_requests r on r.task=t.id
-    where json_extract(r.operation,'$.id') in (?,?) and json_extract(r.operation,'$.action') in ('Resolve threads','Investigate CI','Fix failing checks','Address feedback')
-    and t.state in ('queued','running') order by (t.state='running') desc,t.rowid limit 1`, 'watch:'+w.id,'github:'+s.providerId)[0]
+    where json_extract(r.operation,'$.id') in (?,?) and json_extract(r.operation,'$.action') in (select value from json_each(?))
+    and t.state in ('queued','running') order by (t.state='running') desc,t.rowid limit 1`, 'watch:'+w.id,'github:'+s.providerId,JSON.stringify(repairActions))[0]
   if (manual && restart==='sort') return
   if (manual && (manual.state === 'running' || manual.owner !== w.member || manual.thread !== w.thread)) {
     p.run("update watch_care set topic=? where watch=?",topic,w.id)
@@ -368,8 +393,12 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
     p.run('update tasks set display_title=? where id=?',('Follow up on PR #'+w.number+': '+topic).slice(0,120),task)
   }
   p.run('insert into watch_care_jobs values(?,?,?)',task,w.id,care.feedback)
+  nameMergeWait(p,w.id,task,s.head)
   noteChangeRequests(p,w.id,asked,task)
-  p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency) values(?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null)
+  // One that is made again because it was withdrawn before it ran keeps its age.
+  const since = p.rows(`select coalesce(r.queued_at,r.started) at from watch_repair_rounds r join tasks t on t.id=r.task
+    where r.task=? and t.epoch=0 and t.state='cancelled'`,care.task)[0]?.at
+  p.run('insert into watch_repair_rounds(task,head,strategy,target,restart,started,dependency,queued_at,must_run) values(?,?,?,?,?,?,?,?,?)',task,s.head,strategy,s.baseTip ?? null,restart ?? null,Date.now(),restart==='sort' ? care.dependency : null,since ?? Date.now(),Number(selectors.length>0))
   p.run('insert into watch_repair_evidence(task,assigned,signature) values(?,?,?)',task,Date.now(),signature)
   // Only an eligible prediction enrolls a PR. Count all later work, including
   // escalations, owner requests and Workshop retests that receive no advice.

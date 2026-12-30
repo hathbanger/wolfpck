@@ -174,3 +174,73 @@
 @media (prefers-reduced-motion: reduce) {
   .mind-room *, .mind-panel { animation: none !important; transition: none !important; }
 }
+
+/* Backdrops. The ones that are dark by nature stay dark in a light window. Everything on them follows. */
+.mind-stage[data-backdrop]:not([data-backdrop='plain']) { background: var(--canvas); color: var(--ink); }
+.mind-stage:is([data-backdrop='chalkboard'], [data-backdrop='night'], [data-backdrop='sphere']) {
+  color-scheme: dark;
+  /* The build settles light-dark() where a variable is set, so the room's own value would stay light here. */
+  --clash: #f0a878;
+  --ink: color-mix(in oklab, #fff 93%, var(--pack-chat-accent));
+  --canvas: color-mix(in oklab, var(--pack-chat-transcript), #000 48%);
+  --surface: color-mix(in oklab, var(--pack-chat-composer), #000 26%);
+  --line: color-mix(in oklab, var(--pack-chat-line), #fff 16%);
+  --quiet: color-mix(in oklab, var(--pack-chat-quiet), #fff 22%);
+}
+.mind-stage[data-backdrop='chalkboard'] { --canvas: color-mix(in oklab, var(--pack-chat-transcript), #1f2725 72%); --surface: color-mix(in oklab, var(--canvas), #000 24%); --line: color-mix(in oklab, var(--canvas), #fff 46%); --quiet: color-mix(in oklab, var(--pack-chat-quiet), #fff 38%); }
+.mind-stage[data-backdrop='paper'] { --canvas: color-mix(in oklab, var(--pack-chat-transcript), light-dark(#f7f0e1, #1f1c17) 72%); }
+.mind-stage[data-backdrop='drafting'] { --canvas: color-mix(in oklab, var(--pack-chat-transcript), var(--pack-chat-accent) 13%); }
+.mind-stage:not([data-backdrop='plain'], :not([data-backdrop])) .band { fill: color-mix(in oklab, transparent, var(--blue) 5%); }
+.mind-stage:not([data-backdrop='plain'], :not([data-backdrop])) .isobar { opacity: 0.2; }
+.mind-stage:not([data-backdrop='plain'], :not([data-backdrop])) .mind-link { opacity: 0.8; }
+.mind-stage:not([data-backdrop='plain'], :not([data-backdrop])) [data-focus] .mind-link:not([data-on]) { opacity: 0.18; }
+/* Stars, threads and grid lines pass behind these. */
+.mind-stage:not([data-backdrop='plain'], :not([data-backdrop])) .mind-goal text { paint-order: stroke; stroke: color-mix(in oklab, transparent, var(--canvas) 82%); stroke-width: 6px; stroke-linejoin: round; }
+.mind-stage[data-backdrop='chalkboard'] :is(.band, .mind-idea .body) { stroke-width: 1.9; stroke-linecap: round; }
+.mind-stage[data-backdrop='chalkboard'] .mind-idea .body { stroke: color-mix(in oklab, var(--ink), transparent 32%); stroke-dasharray: 58 1.5 23 1 71 2.5; }
+.mind-stage[data-backdrop='chalkboard'] .mind-link .line { stroke-width: 2; stroke-linecap: round; }
+.mind-stage:is([data-backdrop='paper'], [data-backdrop='chalkboard'], [data-backdrop='night']) .isobar { display: none; }
+.mind-stage[data-backdrop='chalkboard'] .band { stroke-dasharray: 34 2 60 3 18 2; }
+.mind-backdrop { position: absolute; inset: 0; pointer-events: none; background-color: var(--canvas); }
+/* The pictures are grey around the middle, so they shade the theme's colour and never replace it. */
+/* A sheet that was folded once each way: one side of a fold catches the light, the other loses it. */
+.mind-backdrop[data-kind='paper'] {
+  --lit: light-dark(#fff6, #ffffff08);
+  --shade: light-dark(#6b532a0f, #0003);
+  --grain: light-dark(#4a3a1ce0, #ffffff8c);
+  /* A shadow this faint shows as steps on a dark sheet. */
+  --edge: light-dark(#0000001c, transparent);
+  background-image:
+    linear-gradient(90deg, transparent calc(34% - 16px), var(--shade) 34%, var(--lit) 34%, transparent calc(34% + 18px)),
+    linear-gradient(transparent calc(63% - 16px), var(--shade) 63%, var(--lit) 63%, transparent calc(63% + 18px));
+}
+.mind-backdrop[data-kind='chalkboard'] { --grain: #ffffff66; --edge: #0000001c; }
+/* The pictures hold only the shape of the grain, so it can be dark on a light sheet and light on a dark one. */
+.mind-backdrop:is([data-kind='paper'], [data-kind='chalkboard'])::before { content: ''; position: absolute; inset: 0; background: var(--grain); }
+.mind-backdrop[data-kind='paper']::before { mask: url('./textures/paper.webp') 0 0 / 480px; }
+.mind-backdrop[data-kind='chalkboard']::before { mask: url('./textures/board.webp') 0 0 / 900px; }
+.mind-backdrop[data-kind='paper']::after, .mind-backdrop[data-kind='chalkboard']::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 52%, var(--edge)); }
+.mind-backdrop[data-kind='drafting'] {
+  --minor: color-mix(in oklab, transparent, var(--blue) 13%);
+  --major: color-mix(in oklab, transparent, var(--blue) 30%);
+  background-image: linear-gradient(var(--major) 1px, transparent 1px), linear-gradient(90deg, var(--major) 1px, transparent 1px), linear-gradient(var(--minor) 1px, transparent 1px), linear-gradient(90deg, var(--minor) 1px, transparent 1px);
+}
+.mind-backdrop[data-kind='night'] { background-image: radial-gradient(ellipse 70% 40% at 24% 26%, color-mix(in oklab, transparent, var(--blue) 15%), transparent), radial-gradient(ellipse 60% 46% at 82% 78%, color-mix(in oklab, transparent, var(--blue) 10%), transparent); }
+.mind-backdrop[data-kind='sphere'] { background-image: radial-gradient(ellipse 58% 62% at 50% 50%, transparent 62%, color-mix(in oklab, transparent, var(--blue) 17%) 98%, transparent 128%); }
+/* The outline, never drawn, carries the theme's accent to the painter. */
+.mind-backdrop canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ink); outline: 0 none var(--blue); }
+.mind-backdrop[data-kind='ink'] canvas { background: var(--canvas); }
+
+.mind-room .mind-look { display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--quiet); }
+.mind-room .mind-look:hover { color: var(--ink); }
+.mind-top .mind-find { margin-left: auto; }
+.mind-room .mind-looks { position: fixed; inset: auto; margin: 0; padding: 10px; width: 306px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 14px 40px rgb(0 0 0 / 0.24); }
+.mind-looks:popover-open { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.mind-room .mind-looks > button { display: grid; gap: 5px; justify-items: center; height: auto; min-height: 0; padding: 4px 4px 6px; border: 0; border-radius: 11px; background: none; color: var(--quiet); font-size: 12px; font-weight: 550; }
+.mind-room .mind-looks > button:is(:hover, [aria-pressed='true']) { color: var(--ink); }
+.mind-looks .mind-stage { display: block; width: 100%; height: 58px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
+.mind-looks [aria-pressed='true'] .mind-stage { outline: 2px solid var(--blue); outline-offset: 1px; }
+.mind-looks i { position: absolute; width: 23px; height: 14px; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); }
+.mind-looks i:nth-of-type(1) { left: 14%; top: 24%; }
+.mind-looks i:nth-of-type(2) { left: 43%; top: 54%; }
+.mind-looks i:nth-of-type(3) { left: 66%; top: 18%; }

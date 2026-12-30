@@ -6,16 +6,21 @@ import { trialVersion } from '../runtime/apps/repair-learning.ts'
 import { repairRounds } from '../runtime/apps/repair-outcomes.ts'
 import { Engine } from '../runtime/engine.ts'
 import { manageWatches } from '../runtime/github-watches.ts'
+import { recoverInterruptedWork } from '../runtime/pack-recovery.ts'
 import { pauseForUpdate } from '../runtime/restart-recovery.ts'
-import { buildPackSnapshot, snapshotMain, snapshotWindow } from '../runtime/snapshot-build.ts'
+import { allTasks, buildPackSnapshot, snapshotMain, snapshotWindow } from '../runtime/snapshot-build.ts'
 import { snapshotEvents } from '../runtime/snapshot-events.ts'
-import { ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { ownerPrincipal, running } from '../runtime/toolkit/host.ts'
 import { buildContext } from '../runtime/turn/context.ts'
 import { selectBinding } from '../runtime/turn/select-binding.ts'
 import { runSpecialJob } from '../runtime/turn/special-job.ts'
 import { replay } from '../scripts/harness-replay.ts'
 import { workerReply } from './fixtures/fast-conversation.ts'
 import { fixtureBinding, tempPack } from './fixtures/pack.ts'
+import { currentTask } from '../ui/app/current-task.ts'
+import { repairPatience, repairPlaces } from '../runtime/repair-places.ts'
+import { limits, type Pack } from '../runtime/store.ts'
+import { claimPush, holdForSide } from '../runtime/toolkit/side-tool.ts'
 
 const url = 'https://github.com/example/demo/pull/8'
 const head = 'a'.repeat(40)
@@ -414,4 +419,267 @@ test('an ordinary chat still resumes its own session and history', async (t) => 
   assert.equal(context.file, d.chatFile)
   assert.equal('prJob' in context.manifest, false)
   assert.ok(context.recent.some((event) => event.body.includes(secret)))
+})
+
+const pull = (number: number) => 'https://github.com/example/demo/pull/' + number
+
+// Watched pull requests whose failing check needs a repair, all queued for one agent.
+async function repairQueue(t: TestContext, numbers: number[]) {
+  const { p, threads } = tempPack(t, { agents: ['Tally', 'Bolt'] })
+  const memberOf = (name: string): string => p.one('select owner from threads where id=?', threads[name]).owner
+  const owner = ownerPrincipal(p, memberOf('Tally'))
+  const repairs: string[] = []
+  for (const number of numbers) {
+    const tracking = {
+      head,
+      ci: 'FAILURE',
+      failed: ['unit'],
+      threads: 1,
+      review: '',
+      reviews: 0,
+      comments: 0,
+      latestComment: null,
+      assignees: [],
+      linked: [],
+      mergeable: 'MERGEABLE',
+    }
+    const issue = {
+      url: pull(number),
+      number,
+      kind: 'pull_request',
+      title: 'Fix ' + number,
+      state: 'OPEN',
+      labels: [],
+      tracking,
+    }
+    await manageWatches(
+      p,
+      owner,
+      { action: 'start', target: pull(number), care: true },
+      async () => ({ configuredRepository: 'example/demo', issues: [issue] }),
+      owner.guard,
+    )
+    repairs.push(
+      p.one('select j.task from watch_care_jobs j join github_watches w on w.id=j.watch where w.number=?', number).task,
+    )
+  }
+  // What a teammate or a routine hands over: nothing in it was typed by the owner.
+  const handOff = (text: string, name = 'Tally') => {
+    const root = randomUUID()
+    p.run('insert into roots(id,objective) values(?,?)', root, text)
+    return p.task(root, memberOf(name), threads[name]!, text)
+  }
+  const draft = (task: string, number: number, edits = '[{"path":"a.ts"}]') =>
+    p.run(
+      "insert or replace into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,'example/demo',?,'fix',?,'',?)",
+      task,
+      pull(number),
+      head,
+      edits,
+    )
+  return { p, threads, repairs, handOff, draft, claim: () => p.claim()?.id as string | undefined }
+}
+
+test('work from the owner or a teammate starts before repairs that were queued earlier, and repairs run beside it', async (t) => {
+  const { p, threads, repairs, handOff, claim } = await repairQueue(t, [8, 9])
+  const handed = handOff('Review the release notes.')
+  assert.equal(claim(), handed)
+  const asked = p.message(threads.Bolt!, 'Are you there?')
+  assert.equal(claim(), asked)
+  assert.deepEqual([claim(), claim()], repairs, 'they do not wait for the agent they belong to')
+  assert.equal(claim(), undefined)
+})
+
+test('a repair does not keep its agent from starting other work', async (t) => {
+  const { p, threads, repairs, claim } = await repairQueue(t, [8])
+  assert.equal(claim(), repairs[0])
+  const asked = p.message(threads.Tally!, 'Are you there?')
+  assert.equal(claim(), asked)
+  p.message(threads.Tally!, 'And now?')
+  assert.equal(claim(), undefined, 'its own chat still takes one message at a time')
+})
+
+test('a repair that has waited long enough goes before newer work', async (t) => {
+  const { p, repairs, handOff, claim } = await repairQueue(t, [8, 9])
+  handOff('Review the release notes.')
+  p.run('update watch_repair_rounds set queued_at=? where task=?', Date.now() - repairPatience - 1_000, repairs[1]!)
+  assert.equal(claim(), repairs[1])
+  assert.notEqual(claim(), repairs[0], 'one that has not waited long still follows')
+})
+
+test('a repair that alone holds up an approved merge goes before other repairs, and after requested work', async (t) => {
+  const { p, repairs, handOff, claim } = await repairQueue(t, [8, 9, 10])
+  const handed = handOff('Review the release notes.')
+  const watch = p.one('select watch from watch_care_jobs where task=?', repairs[2]).watch
+  p.run("insert into watch_merge(watch,consent,base,detail) values(?,'yes','main','Waiting')", watch)
+  p.run(
+    "insert into merge_waits(watch,consent,task,head,at) values(?,'yes',?,?,?)",
+    watch,
+    repairs[2]!,
+    head,
+    Date.now(),
+  )
+  p.run('update watch_repair_rounds set queued_at=? where task=?', Date.now() - repairPatience - 1_000, repairs[1]!)
+  assert.equal(claim(), repairs[1], 'the one that has waited too long')
+  assert.deepEqual([claim(), claim(), claim()], [handed, repairs[2], repairs[0]])
+})
+
+test('repairs leave places in the Pack for other work', async (t) => {
+  const { p, threads, claim } = await repairQueue(t, [8, 9, 10, 11, 12, 13, 14, 15])
+  let started = 0
+  while (claim()) started++
+  assert.equal(started, limits.pack - limits.ownerPlaces)
+  const asked = p.message(threads.Tally!, 'Are you there?')
+  assert.equal(claim(), asked)
+})
+
+test('a repair waits while another job is changing its pull request', async (t) => {
+  const { p, repairs, handOff, draft, claim } = await repairQueue(t, [8, 9])
+  const own = handOff('Fix the importer in #8.')
+  assert.equal(claim(), own)
+  draft(own, 8)
+  assert.equal(claim(), repairs[1], 'the other pull request is free')
+  assert.equal(claim(), undefined)
+  draft(own, 8, '[]')
+  p.run(
+    'insert into pr_push_tests(head,url,root,passed,left_to_ci,at) select ?,?,root,1,0,? from tasks where id=?',
+    head,
+    pull(8),
+    Date.now(),
+    own,
+  )
+  assert.equal(claim(), undefined, 'it has pushed there')
+  p.finish(p.one('select * from tasks where id=?', own), 'completed')
+  assert.equal(claim(), repairs[0])
+})
+
+// A push as the host sees it: in the list of running calls until it ends.
+function pusher(p: Pack, task: string, number: number, action = 'update') {
+  const key = randomUUID()
+  const run = randomUUID()
+  const row = p.one('select * from tasks where id=?', task)
+  p.run('insert into segments(id,thread,task) values(?,?,?)', run, row.thread, task)
+  const c = { run, session: row.thread, member: row.owner, root: row.root, actor: 'agent' }
+  running.set(key, { p, c, tool: 'github.pull_request', abort: new AbortController() } as never)
+  const a = { action, target: pull(number) }
+  return {
+    begin: () => holdForSide({ p, c, tool: 'github.pull_request', a, key, result: {} } as never),
+    end: () => void running.delete(key),
+  }
+}
+
+test('while a repair works on a pull request only the repair pushes to it', async (t) => {
+  const { p, repairs, handOff, claim } = await repairQueue(t, [8])
+  const own = handOff('Fix the importer in #8.')
+  assert.deepEqual([claim(), claim()], [own, repairs[0]])
+  const push = (task: string, number: number, action?: string) => {
+    const call = pusher(p, task, number, action)
+    try {
+      return call.begin()
+    } finally {
+      call.end()
+    }
+  }
+  assert.throws(() => push(own, 8), /A repair is working on this pull request now/)
+  assert.equal(push(own, 8, 'inspect'), false)
+  assert.equal(push(own, 9), false)
+  assert.equal(push(repairs[0]!, 8), false)
+  p.finish(p.one('select * from tasks where id=?', repairs[0]), 'completed')
+  assert.equal(push(own, 8), false)
+})
+
+test('when both start at the same moment only one of them pushes', async (t) => {
+  const { p, repairs, handOff, claim } = await repairQueue(t, [8])
+  const own = handOff('Fix the importer in #8.')
+  assert.equal(claim(), own)
+  const first = pusher(p, own, 8)
+  assert.equal(first.begin(), false)
+  assert.equal(claim(), repairs[0], 'nothing was saved yet that shows what the push is for')
+  const second = pusher(p, repairs[0]!, 8)
+  assert.throws(() => second.begin(), /Another job is pushing to this pull request now/)
+  assert.throws(() => pusher(p, own, 8).begin(), /A repair is working on this pull request now/)
+  first.end()
+  assert.equal(second.begin(), false)
+  second.end()
+})
+
+test('one call can push twice, and to two pull requests, and holds both until it ends', async (t) => {
+  const { p, handOff, claim } = await repairQueue(t, [])
+  const tasks = [handOff('Update both branches.'), handOff('Fix the importer.', 'Bolt')]
+  assert.deepEqual([claim(), claim()], tasks)
+  const calls = tasks.map((task) => {
+    const run = randomUUID()
+    const key = randomUUID()
+    p.run('insert into segments(id,thread,task) values(?,(select thread from tasks where id=?),?)', run, task, task)
+    running.set(key, { p, tool: 'computer.run' } as never)
+    return { p, c: { run }, key } as unknown as Parameters<typeof claimPush>[0]
+  })
+  const [both, other] = calls as [(typeof calls)[0], (typeof calls)[0]]
+  for (const number of [8, 9, 8]) claimPush(both, pull(number))
+  for (const number of [8, 9]) assert.throws(() => claimPush(other, pull(number)), /Another job is pushing/)
+  running.delete(both.key)
+  for (const number of [8, 9]) claimPush(other, pull(number))
+  running.delete(other.key)
+})
+
+for (const crashes of ['repair', 'own'] as const)
+  test(`a crash lets go of the pull request: ${crashes === 'own' ? "the agent's own job" : 'the repair'}`, async (t) => {
+    const { p, repairs, handOff, draft, claim } = await repairQueue(t, [8])
+    const own = handOff('Fix the importer in #8.')
+    assert.equal(claim(), own)
+    if (crashes === 'own') draft(own, 8)
+    assert.equal(claim(), crashes === 'own' ? undefined : repairs[0])
+    // The process ends here, in the middle of both.
+    running.clear()
+    recoverInterruptedWork(p)
+    const state = (task: string) => p.one('select state from tasks where id=?', task).state
+    assert.notEqual(state(own), 'running')
+    if (crashes === 'own') {
+      assert.equal(claim(), repairs[0])
+      return
+    }
+    assert.notEqual(state(repairs[0]!), 'running')
+    assert.equal(pusher(p, own, 8).begin(), false)
+    running.clear()
+  })
+
+test('one Mac runs a limited number of repairs at once, over all its Packs', async (t) => {
+  const packs = [await repairQueue(t, [8, 9, 10]), await repairQueue(t, [11, 12, 13])]
+  const started: string[] = []
+  const engine = new Engine(new Set(packs.map(({ p }) => p)), async () => assert.fail('no model call'))
+  Object.assign(engine, { run: async (_: unknown, task: { id: string }) => void started.push(task.id) })
+  engine.tick()
+  assert.equal(started.length, repairPlaces)
+  const asked = packs[1]!.p.message(packs[1]!.threads.Tally!, 'Are you there?')
+  engine.tick()
+  assert.deepEqual(started.slice(repairPlaces), [asked])
+})
+
+test('a repair the owner asked for starts when automatic ones have taken every place', async (t) => {
+  const { p, repairs } = await repairQueue(t, [8, 9, 10, 11, 12, 13])
+  const started: string[] = []
+  const engine = new Engine(new Set([p]), async () => assert.fail('no model call'))
+  Object.assign(engine, { run: async (_: unknown, task: { id: string }) => void started.push(task.id) })
+  engine.tick()
+  assert.deepEqual(started, repairs.slice(0, repairPlaces))
+  const asked = repairs[5]!
+  p.run(
+    "insert into app_requests(app,version,thread,id,operation,task,at) select 'babysitting','1',thread,?,'{}',id,? from tasks where id=?",
+    randomUUID(),
+    Date.now(),
+    asked,
+  )
+  engine.tick()
+  assert.deepEqual(started.slice(repairPlaces), [asked], 'a fifth automatic one waits')
+})
+
+test("a chat's status line is about the owner's request while a repair runs beside it", async (t) => {
+  const { p, threads, repairs, claim } = await repairQueue(t, [8])
+  const shown = () => currentTask(allTasks(p, false).tasks.filter(({ thread }) => thread === threads.Tally))?.id
+  assert.equal(claim(), repairs[0])
+  assert.equal(shown(), repairs[0])
+  const asked = p.message(threads.Tally!, 'Are you there?')
+  assert.equal(shown(), asked)
+  assert.equal(claim(), asked)
+  assert.equal(shown(), asked)
 })

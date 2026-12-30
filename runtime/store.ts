@@ -1,5 +1,8 @@
+import { recordStop } from './watch-stops.ts'
 import { noteMessageStarts } from './message-starts.ts'
 import { heldRepairs } from './side-holds.ts'
+import { holdsApprovedMerge } from './apps/merge-queue.ts'
+import { changing, waitedLongEnough } from './repair-places.ts'
 import { bindingSchema } from './binding.ts'
 import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
@@ -1735,8 +1738,8 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0, repairs = true): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere,repairs))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
@@ -1776,7 +1779,7 @@ export class Pack {
       join tasks child on child.id=c.child and child.owner=lead.owner and child.parent=worker.id and child.root=worker.root
       where c.answer is null and c.unavailable is null
     ), busy as (
-      select b.id,b.owner,b.thread,case when x.task is null then (select member from side_sessions where thread=b.thread) end side,build.task build,review.task review,x.task poll,
+      select b.id,b.owner,b.thread,case when x.task is null then (select member from side_sessions where thread=b.thread) end side,build.task build,review.task review,x.task poll,j.task care,
         consult.url consultation_issue,
         coalesce(repair.repository,review.repository,poll.repository) repository,
         coalesce(repair.number,review.number,poll.number) number
@@ -1792,7 +1795,7 @@ export class Pack {
       where b.state='running' or b.id in (select id from active_ids)
     )
     select t.*,t.id in builds as issue_build,review.task is not null as scoped_review,
-      consult.task is not null as build_consultation,exists(select 1 from busy b
+      consult.task is not null as build_consultation,care.task is not null as watched_repair,exists(select 1 from busy b
       where (b.repository=poll.repository collate nocase and b.number=poll.number) or
         (b.build is not null and exists(select 1 from consultation_pr_targets pr
           where pr.task=b.id and pr.opened=1 and pr.home_repo=1 and pr.url=poll.url collate nocase)))
@@ -1808,6 +1811,7 @@ export class Pack {
     left join reviews review on review.task=t.id
     left join build_consultations consult on consult.task=t.id
     left join side_sessions side on side.thread=t.thread and x.task is null
+    left join watch_care_jobs care on care.task=t.id left join github_watches cared on cared.id=care.watch
     where t.state='queued' and t.thread in (select id from active_threads) and r.cancelled=0
       and t.id not in (select id from paused_branch) and t.id not in (select id from active_ids)
       and (review.task is not null or not exists(select 1 from issue_batch_reviews original where original.task=t.id))
@@ -1823,6 +1827,7 @@ export class Pack {
       and not exists(select 1 from busy b where (b.owner=t.owner or
         (b.thread=t.thread and t.thread not in (select id from councils))) and
         build.task is null and b.build is null and side.id is null and b.side is null and
+        care.task is null and b.care is null and
         consult.task is null and b.consultation_issue is null and
         (poll.id is null or b.poll is not null)
         and (review.task is null or (b.review is null and b.poll is null and b.repository is null)))
@@ -1830,6 +1835,11 @@ export class Pack {
       and (side.id is null or (side.closed is null and ? and cap.ordinary<${limits.pack - limits.ownerPlaces}-?
         and not exists(select 1 from busy b where b.thread=t.thread)
         and (select count(*) from busy b where b.side=side.member)<${limits.sideSessions}))
+      -- Repairs of watched pull requests run beside it too, one per pull request. How many is a limit of the machine,
+      -- but one the owner asked for doesn't wait behind automatic ones.
+      and (care.task is null or ((? or exists(select 1 from app_requests request where request.task=t.id)) and cap.ordinary<${limits.pack - limits.ownerPlaces}-?
+        and not exists(select 1 from busy b where (b.repository=cared.repository collate nocase and b.number=cared.number)
+          or ${changing('b.id','cared.url')})))
       and not exists(select 1 from busy b where b.owner=t.owner and b.consultation_issue=consult.url collate nocase)
       and not exists(select 1 from busy b where
         (review.repository=b.repository collate nocase and review.number=b.number) or
@@ -1843,21 +1853,10 @@ export class Pack {
         where pending.state='queued' and pending.parent is null and root.cancelled=0
         and json_extract(e.body,'$.ownerHandoff') is null)
       then 2
-      when t.epoch=0 and exists(select 1 from watch_care_jobs care where care.task=t.id)
-      and not exists(select 1 from app_requests request where request.task=t.id)
-      and (exists(select 1 from tasks pending join roots root on root.id=pending.root
-        join active_threads h on h.id=pending.thread and h.owner=pending.owner and h.peer is null
-        join events e on e.task=pending.id and e.thread=pending.thread and e.kind='text' and e.author='owner'
-        where pending.owner=t.owner and pending.state='queued' and pending.parent is null and root.cancelled=0
-        and h.id not in (select id from groups)
-        and not exists(select 1 from switches where thread=pending.thread)
-        and json_extract(e.body,'$.text')=pending.input)
-        or exists(select 1 from reviews pending join tasks reviewer on reviewer.id=pending.task
-          join roots root on root.id=reviewer.root
-          where reviewer.owner=t.owner and reviewer.state='queued' and root.cancelled=0
-          and coalesce(pending.mergeable,'')!='CONFLICTING' and reviewer.thread in (select id from active_threads)
-          and not exists(select 1 from switches where thread=reviewer.thread)))
-      then 1
+      -- One the owner asked for, and one that goes on, keep the place of any other job.
+      when t.epoch=0 and care.task is not null
+        and not exists(select 1 from app_requests request where request.task=t.id)
+      then case when ${waitedLongEnough('t.id')} then 0 when ${holdsApprovedMerge('t.id')} then 3 else 4 end
       -- A message the owner typed goes before this agent's queued hand-offs and automated work.
       when t.epoch=0 and t.parent is null
         and not exists(select 1 from events e where e.task=t.id and e.kind='text' and e.author='owner'
@@ -1870,7 +1869,7 @@ export class Pack {
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
       then 1 else 0 end,coalesce(side.ready,t.rowid),side.woken,t.rowid limit ?`
-    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,admit ? -1 : 1]
+    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,Number(repairs),elsewhere,admit ? -1 : 1]
     const t = admit ? timedSql(this.db,sql,args,() => {
       for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
     }) : this.rows(sql,...args)[0]
@@ -1891,6 +1890,7 @@ export class Pack {
     if (t.observation_during_work) claimed.observationDuringWork = true
     if (t.issue_build) claimed.issueBuild = true
     if (t.scoped_review) claimed.scopedReview = true
+    if (t.watched_repair) claimed.watchedRepair = true
     if (t.build_consultation) claimed.buildConsultation = true
     return claimConversationWork(this,claimed)
   }
@@ -2013,7 +2013,10 @@ export class Pack {
     // A group is kept as a whole conversation. Stop only affected branches of a shared root.
     const affected = this.memberTaskBranches(member)
     const replies = this.stopMemberReplies(member)
-    this.run("update github_watches set status='paused',generation=generation+1 where member=? and status='watching'", member)
+    for (const {id} of this.rows("select id from github_watches where member=? and status='watching'", member)) {
+      this.run("update github_watches set status='paused',generation=generation+1 where id=?", id)
+      recordStop(this,id,{by:'wolfpack'},removed)
+    }
     const ids = JSON.stringify(affected.map((t) => t.id))
     for (const t of affected)
       if (t.state === 'running') this.finish(t, 'cancelled')

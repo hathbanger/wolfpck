@@ -109,6 +109,7 @@ export const taskRow = row({
   criteria: maybe(text),
   slept: int,
   automaticReview: flag.optional(),
+  followUp: flag.optional(),
   sends: z.array(row({ recipient: text, channel: text, text, state: text, at: time })).optional(),
 })
 

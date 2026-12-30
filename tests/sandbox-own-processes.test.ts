@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, globSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { browserCache, commandPolicy, packageTestPolicy, serenaPolicy, testPolicy } from '../runtime/sandbox.ts'
+import { commandPolicy, packageTestPolicy, serenaPolicy, testPolicy } from '../runtime/sandbox.ts'
+import { browserMissing } from '../runtime/toolkit/browser.ts'
+import { runCommand } from '../runtime/toolkit/computer.ts'
 import { tempDir } from './fixtures/pack.ts'
+import { needBrowser, playwrightCore, withoutBrowser } from './fixtures/shared-browser.ts'
 
 // A sandboxed command that never answers must not hold up the whole run.
 const options = { skip: process.platform !== 'darwin', timeout: 90_000 }
@@ -99,7 +101,10 @@ test('a command still sees its own processes, and finds processes by name', opti
     `const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},9000)','${mark}']);` +
     `setTimeout(()=>{console.log(require('child_process').execFileSync('${perl}',['-e',${JSON.stringify(ask)},String(c.pid),'${mark}'])+'');c.kill()},500)`
   assert.equal(f.run(node, ['-e', child]).stdout.trim(), 'read:' + mark)
-  const named = f.run('/bin/bash', ['-c', 'sleep 5 & pgrep -x sleep | grep -qx $! && echo found; kill $!'])
+  // The child carries bash's name until it becomes sleep, so look again for up to 5 seconds.
+  const look =
+    'for i in {1..20}; do pgrep -x sleep | grep -qx $! && echo found && break; perl -e "select undef,undef,undef,.25"; done'
+  const named = f.run('/bin/bash', ['-c', `sleep 30 & ${look}; kill $!`])
   assert.equal(named.stdout.trim(), 'found', named.stderr)
 })
 
@@ -124,23 +129,14 @@ test('node, npm, git and gh work as before', options, (t) => {
   if (shell('command -v gh').status === 0) assert.match(shell('gh --version').stdout, /gh version/)
 })
 
-const require = createRequire(import.meta.url)
-const core = dirname(require.resolve('playwright-core/package.json'))
-// Any installed build will do. The test is about its processes.
-const builds = existsSync(browserCache)
-  ? readdirSync(browserCache).filter((name) => name.startsWith('chromium_headless_shell-'))
-  : []
-const browser = builds
-  .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))
-  .flatMap((build) => globSync(join(browserCache, build, '*', '{chrome-headless-shell,headless_shell}')))[0]
-
 test(
   'Playwright opens a page, closes its browser and leaves none behind',
-  { ...options, skip: options.skip || !browser },
+  { ...options, skip: options.skip || withoutBrowser },
   (t) => {
+    const browser = needBrowser()
     const f = place(t)
     mkdirSync(join(f.root, 'node_modules'))
-    spawnSync('/bin/cp', ['-cR', realpathSync(core), join(f.root, 'node_modules', 'playwright-core')])
+    spawnSync('/bin/cp', ['-cR', realpathSync(playwrightCore), join(f.root, 'node_modules', 'playwright-core')])
     writeFileSync(
       join(f.root, 'open.cjs'),
       `const { chromium } = require('playwright-core')
@@ -166,3 +162,33 @@ chromium.launchServer({ executablePath: process.env.BROWSER_FILE }).then(async (
     assert.equal(opened.stdout.trim(), '{"title":"Made up","left":false}', opened.stderr)
   },
 )
+
+test('a project that installs its browser leaves the ones other projects use', options, async (t) => {
+  for (const full of [false, true]) {
+    const root = realpathSync(tempDir(t))
+    mkdirSync(join(root, 'node_modules'))
+    spawnSync('/bin/cp', ['-cR', realpathSync(playwrightCore), join(root, 'node_modules', 'playwright-core')])
+    // A made-up cache. The other project's build is in it, and nothing on record says who uses it.
+    const other = join(root, 'cache', 'chromium_headless_shell-1')
+    mkdirSync(other, { recursive: true })
+    // Nothing answers there, so the install stops right after the point where Playwright cleans up.
+    const install = `process.env.PLAYWRIGHT_BROWSERS_PATH = process.cwd() + '/cache'
+process.env.PLAYWRIGHT_DOWNLOAD_HOST = 'http://127.0.0.1:9'
+process.argv.push('install', 'webkit')
+require('./node_modules/playwright-core/cli.js')`
+    writeFileSync(join(root, 'install.cjs'), install)
+    const signal = AbortSignal.timeout(60_000)
+    const ran = await runCommand('node', ['install.cjs'], '', signal, [], { root, excluded: [], full })
+    assert.notEqual(ran.exitCode, 0)
+    assert.match(ran.stdout + ran.stderr, /127\.0\.0\.1/, ran.stdout + ran.stderr)
+    assert.equal(existsSync(other), true, full ? 'with full access' : 'in the sandbox')
+  }
+})
+
+test('a missing browser is named together with the command that installs it', () => {
+  const { version } = JSON.parse(readFileSync(join(playwrightCore, 'package.json'), 'utf8'))
+  const missing = browserMissing()
+  assert.match(missing, /neither Playwright’s chromium-\d+ nor Google Chrome/)
+  assert.ok(missing.includes(`PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright-core@${version} install chromium`), missing)
+  assert.match(browserMissing('/nowhere/chrome'), /set in Edit Pack is not at \/nowhere\/chrome/)
+})

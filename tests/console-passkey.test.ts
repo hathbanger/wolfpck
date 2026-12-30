@@ -2,16 +2,17 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from '@playwright/test'
+import { chromium } from 'playwright-core'
+import { needBrowser, withoutBrowser } from './fixtures/shared-browser.ts'
 import { wolfpackd } from './fixtures/wolfpackd.ts'
 
 const built = existsSync(join(import.meta.dirname, '..', 'dist', 'console.html'))
-const browser = built && await chromium.launch().then((b) => b.close().then(() => true), () => false)
 
-test('the owner adds a passkey in the console, then signs a new tab in with it and refreshes its token', { skip: !built ? 'Build the console first' : !browser && 'Chromium is not installed' }, async (t) => {
+test('the owner adds a passkey in the console, then signs a new tab in with it and refreshes its token', { skip: !built && !process.env.CI ? 'Build the console first' : withoutBrowser }, async (t) => {
+  assert.ok(built, 'dist/console.html is missing. Build the console first')
   const s = await wolfpackd(t)
   const origin = s.url.replace('127.0.0.1', 'localhost')
-  const b = await chromium.launch()
+  const b = await chromium.launch({ executablePath: needBrowser() })
   t.after(() => b.close())
   const context = await b.newContext()
   const page = await context.newPage()

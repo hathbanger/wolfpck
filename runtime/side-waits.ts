@@ -1,6 +1,7 @@
 import { repairAbilities } from './apps/repair-restarts.ts'
 import { sharedName, sharedThings, turnTaken, type Shared } from './side-turns.ts'
 import { z } from 'zod'
+import { untoldFeedback } from './apps/merge-queue.ts'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck } from './apps/required-checks.ts'
 import { unreadAnswer } from './side-answers.ts'
@@ -46,6 +47,7 @@ export type Woken =
   | { on: 'access'; gained: string[] }
   | { on: 'ability' }
   | { on: 'alone' }
+  | { on: 'feedback'; watch: string; links: string[] }
 
 /** What the owner or the main session wrote in the side session's own chat. Files can come without a word. */
 export const messageToSide = `(kind='text' and (author='owner' or json_extract(body,'$.sideMessage')=1)
@@ -214,6 +216,14 @@ function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Wok
 /** Every condition that holds now. The first check that returns any of them ends the wait. */
 export const metConditions = (p: Pack, scope: WaitScope, armed: ArmedCondition[], now = Date.now()) =>
   armed.flatMap((condition) => met(p, scope, condition, now) ?? [])
+
+/** Feedback on a pull request it has that it was not told about. It deals with that itself, whatever it waits for. */
+export const feedbackFor = (p: Pack, side: string): Woken[] =>
+  Object.entries(Object.groupBy(untoldFeedback(p, side), ({ watch }) => watch)).map(([watch, some]) => ({
+    on: 'feedback',
+    watch,
+    links: some!.map(({ link }) => link),
+  }))
 
 /** Why nothing it waits for can arrive any more. A time it set always comes. */
 export function nothingComes(p: Pack, armed: ArmedCondition[], quiet: boolean) {

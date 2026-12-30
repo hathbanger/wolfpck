@@ -136,11 +136,14 @@ export function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputVal
   )
 }
 
+// A repair of a watched pull request runs beside the other work of its chat.
+const followUp = 'exists(select 1 from watch_care_jobs c where c.task=t.id) as followUp'
+
 export function referencedTasks(p: Pack, events: Row[], open: boolean, workshop: boolean) {
   const ids = JSON.stringify([...new Set(events.map((event) => event.task).filter(Boolean))])
   const tasks = rows<SnapshotTask>(
     p,
-    `select t.*${workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
+    `select t.*,${followUp}${workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
     where t.thread in (select id from active_threads) and not ${quietWatchCheck}
     and (${open ? `t.state not in ${finishedTask} or ` : ''}t.id in (select value from json_each(?1))
       or t.id in (select parent from tasks where id in (select value from json_each(?1)))
@@ -161,8 +164,8 @@ export function allTasks(p: Pack, workshop: boolean) {
   const tasks = rows<SnapshotTask>(
     p,
     workshop
-      ? `select t.*,exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
-      : `select * from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
+      ? `select t.*,${followUp},exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
+      : `select t.*,${followUp} from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
   )
   const roots = rows<SnapshotRoot>(
     p,

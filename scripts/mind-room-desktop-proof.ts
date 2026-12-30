@@ -248,6 +248,62 @@ try {
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ colorScheme: 'light' })
 
+  // Every background shows at once, the map works on it, and only the moving ones move.
+  await page.keyboard.press('Escape')
+  const looks = page.getByRole('group', { name: 'Backgrounds' })
+  const still = (kind: string) =>
+    page.evaluate(async (on) => {
+      const canvas = document.querySelector<HTMLCanvasElement>(`.mind-map .mind-backdrop[data-kind='${on}'] canvas`)!
+      const before = canvas.toDataURL()
+      await new Promise((done) => setTimeout(done, 1500))
+      return canvas.toDataURL() === before
+    }, kind)
+  for (const [label, kind] of [
+    ['Paper', 'paper'],
+    ['Chalkboard', 'chalkboard'],
+    ['Drafting table', 'drafting'],
+    ['Night sky', 'night'],
+    ['Mind sphere', 'sphere'],
+    ['Ink in water', 'ink'],
+  ] as const) {
+    if (!(await looks.isVisible())) await page.getByRole('button', { name: 'Background', exact: true }).click()
+    await looks.getByRole('button', { name: label }).click()
+    await expect(looks.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator(`.mind-map .mind-backdrop[data-kind='${kind}']`)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(looks).toBeHidden()
+    await shot('look-' + kind)
+    if (['chalkboard', 'night', 'sphere'].includes(kind))
+      assert.equal(
+        await page
+          .locator(".mind-link[data-kind='clashes'] .line")
+          .first()
+          .evaluate((line) => getComputedStyle(line).stroke),
+        'rgb(240, 168, 120)',
+        'a clash stands out on the dark ' + kind,
+      )
+    if (kind === 'chalkboard') assert.ok(await still(kind), 'the board stands still')
+    if (!['night', 'sphere', 'ink'].includes(kind)) continue
+    assert.equal(await still(kind), false, kind + ' moves')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.waitForTimeout(300)
+    assert.ok(await still(kind), kind + ' stands still for someone who asked for less motion')
+    await page.emulateMedia({ reducedMotion: null })
+    const hide = (hidden: boolean) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => value })
+        document.dispatchEvent(new Event('visibilitychange'))
+      }, hidden)
+    await hide(true)
+    assert.ok(await still(kind), kind + ' stops while the window is hidden')
+    await hide(false)
+  }
+  assert.equal((await command('oracleSetting')).backdrop, 'ink')
+  await page.getByRole('button', { name: 'Background', exact: true }).click()
+  await looks.getByRole('button', { name: 'Plain' }).click()
+  await expect(page.locator('.mind-map .mind-backdrop')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
   // 300 ideas still fit.
   for (let at = 0; at < 295; at++) await change({ do: 'add', name: 'Idea number ' + at, summary: 'One of many' })
   await page.keyboard.press('Escape')

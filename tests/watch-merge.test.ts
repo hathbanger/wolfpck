@@ -891,12 +891,17 @@ test('an owner proof handoff reaches the reviewer ahead of queued automatic conf
   const repair=observeCare(p,watch,{...JSON.parse(watch.snapshot),mergeable:'CONFLICTING'})
   assert.ok(repair)
   const handoff=p.message(thread,'Record the passing native proof for PR #42.')
-  assert.equal(p.claim(),undefined,'the existing running reviewer turn finishes first')
+  const noPlace=()=>p.claim([],true,true,undefined,true,0,false)
+  assert.equal(noPlace(),undefined,'the handoff waits for the turn in its chat, and the repair for a place')
   p.finish(running,'completed')
   const claimed=p.claim()!
   assert.equal(claimed.id,handoff)
-  p.finish(claimed,'completed')
-  assert.equal(p.claim()!.id,repair,'the background job resumes from its original queue entry')
+  assert.equal(noPlace(),undefined,'without a place the repair does not start beside the reviewer’s turn')
+  p.run("insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,?,?,'fix',?,'',?)",
+    handoff,slug,url,head,'[{"path":"a.ts"}]')
+  assert.equal(p.claim(),undefined,'nor while that turn is changing the same pull request')
+  p.run('delete from pr_job_drafts')
+  assert.equal(p.claim()!.id,repair,'with a place, and another pull request in that turn, it starts beside it')
 })
 
 test('a newly observed head retires a queued automatic repair for the previous head', async t => {
@@ -1541,7 +1546,12 @@ test('exact-commit backlog reviews start in parallel with the same reviewer on s
     reviews.push({task,watch,root,consent})
   }
 
-  assert.equal(p.claim(),undefined,'regular Tally work retains its exclusive session')
+  assert.equal(p.claim([],true,true,undefined,true,0,false),undefined,
+    'reviews wait for Tally’s regular work, and the repair for a place')
+  p.run("insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,?,?,'fix',?,'',?)",
+    ordinary,slug,'https://github.com/'+slug+'/pull/17',head,'[{"path":"a.ts"}]')
+  assert.equal(p.claim(),undefined,'with a place it still waits while that work is changing the same pull request')
+  p.run('delete from pr_job_drafts')
   p.finish(claimedOrdinary,'completed')
   const [first,second,third,fourth] = reviews
   const competing = p.task(first.root,member,thread,'Review the same PR in the builder phase')

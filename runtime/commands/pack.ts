@@ -1,3 +1,4 @@
+import { ownerTakesBackStop } from '../watch-stops.ts'
 import { finishPolicy, setFinishPolicy } from '../apps/pr-finish.ts'
 import { adoptReviewReadyWatch, reviewReadyPolicy, setReviewReadyPolicy } from '../apps/watch-review-ready.ts'
 import { slackChannelInput } from '../slack-attachments.ts'
@@ -410,9 +411,16 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     }).parse(a)
     return a.explain === true ? explained(p,run.id,'approve_run',() => approvePullRequestRun(p,run)) : approvePullRequestRun(p,run)
   }
-  if (action === 'startPullRequestWatch') return startPullRequestWatch(p,a)
-  if (action === 'setPullRequestWatchPaused') return setPullRequestWatchPaused(p,uid(a.id),
-    watchRevision.parse(a.revision),z.boolean().parse(a.paused))
+  if (action === 'startPullRequestWatch') {
+    const started = await startPullRequestWatch(p,a)
+    if (a.connectedOwner === true) ownerTakesBackStop(p,String(started.watchId))
+    return started
+  }
+  if (action === 'setPullRequestWatchPaused') {
+    const set = setPullRequestWatchPaused(p,uid(a.id),watchRevision.parse(a.revision),z.boolean().parse(a.paused))
+    if (set && a.paused === false && a.connectedOwner === true) ownerTakesBackStop(p,uid(a.id))
+    return set
+  }
   if (action === 'setPullRequestWatchMerge') {
     const id = uid(a.id), revision = z.string().regex(/^[0-9a-f]{64}$/).parse(a.revision), enabled = z.boolean().parse(a.enabled)
     const set = () => setPullRequestWatchMerge(p,id,revision,enabled)

@@ -37,6 +37,7 @@ export function prRepairPath(p: Pack, t: Task): Partial<JobPath> | undefined {
 // A repair started by a pull request watch. Its input is the whole assignment, and it answers to the watch.
 function watchedRepair(p: Pack, t: Task): Partial<JobPath> {
   return {
+    ownAccount: true,
     resumes: false,
     history: false,
     assignmentOnly: true,
