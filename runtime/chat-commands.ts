@@ -1,4 +1,5 @@
 import type { Pack } from './store.ts'
+import { commandCenterPack } from './command-center-id.ts'
 import { skillCatalog } from './workshop/skills.ts'
 import { sideSessionsOn } from './side-sessions.ts'
 import { enabledExtensions } from './extensions/registry.ts'
@@ -52,7 +53,7 @@ export function chatCommands(p: Pack, thread: string): ChatCommand[] {
         if (!spec.allowed && !blocked(audience, id)) add(id, 'extension', spec.description, member)
   }
   const side: ChatCommand[] =
-    !group && members.length && sideSessionsOn(p)
+    !group && members.length && p.id !== commandCenterPack && sideSessionsOn(p)
       ? [{ id: 'side', kind: 'extension', description: 'Start a side session on a goal', members, everyone: true }]
       : []
   return [...found.values()]

@@ -1,3 +1,4 @@
+import { commandCenterPack } from './command-center-id.ts'
 import { bringBack } from './side-returns.ts'
 import { sideSummaries } from './side-prompt.ts'
 import { sideEntries } from './side-read.ts'
@@ -33,6 +34,7 @@ function onlyPull(goal: string) {
 }
 
 export const sideAlone = 'Send /side with its goal and files only, without a reply, a recipient or a selected item.'
+export const sideNotChief = 'Chief doesn’t start side sessions. Send this in the chat of the agent that should do it.'
 export const isSideCommand = (text: string) => typed.test(text)
 
 /**
@@ -48,6 +50,7 @@ export function ownerStartsSide(
 ): string {
   const prior = p.rows('select result from commands where id=?', key)[0]
   if (prior) return prior.result
+  if (p.id === commandCenterPack) throw new SideRefused(sideNotChief)
   if (!sideSessionsOn(p)) throw new SideRefused('Side sessions are off in this Pack.')
   const chat = p.rows(
     'select owner from app_threads where id=? and peer is null and id not in (select id from groups)',

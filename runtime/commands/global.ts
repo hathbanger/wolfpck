@@ -33,6 +33,7 @@ import { messageAppSelection, saveMessageSelection } from '../apps/runtime.ts'
 import { chiefReleaseGoalCommand } from '../chief-release-goals.ts'
 import { chiefTaskAmendment, isChiefTaskAmendment } from '../chief-task-amendments.ts'
 import { isReleaseGoalCommand } from '../release-goals.ts'
+import { SideRefused, isSideCommand, sideNotChief } from '../side-owner.ts'
 import {
   resolveWorkspace,
   workspaceForPack,
@@ -248,6 +249,10 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
         throw Error('Only the authenticated owner can manage a release goal from Chief’s personal chat.')
       if (uid(a.pack) !== center.id) throw Error('Open Chief’s chat from Command Center.')
       return chiefReleaseGoalCommand(center,rt.releaseProjectPacks,thread,uid(a.key),text)
+    }
+    if (isSideCommand(text) && !center.rows('select 1 from commands where id=?',uid(a.key)).length) {
+      if (a.composerSendReceipt !== true) throw new SideRefused(sideNotChief)
+      return { composerSend: 'rejected-before-acceptance', message: sideNotChief, explained: true }
     }
     // Only the synchronous, read-only settings validation can attest that this
     // attempt never reached acceptance. Do not infer this from an RPC error.
