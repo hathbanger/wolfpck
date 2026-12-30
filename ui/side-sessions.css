@@ -14,6 +14,17 @@
 .side-line:is([data-state='stuck'], [data-state='needs you']) > :is(svg, .side-state), .side-now:is([data-state='stuck'], [data-state='needs you']) { color: var(--blue); font-weight: 600; }
 .side-dot { width: 6px; height: 6px; margin: 5px; border-radius: 50%; background: var(--blue); }
 :is([data-state='returned'], [data-state='stopped']) > .side-dot { background: var(--quiet); }
+.side-strip .side-line { --goal: color-mix(in oklab, var(--ink) 45%, var(--quiet)); }
+.side-strip .side-line:is(:hover, [data-state='stuck'], [data-state='needs you']) { --goal: var(--ink); }
+.side-strip .side-goal { color: var(--goal); transition: color .15s; }
+:is([data-state='working'], [data-state='returning'], [data-state='stopping']) > .side-dot { position: relative; overflow: visible; }
+:is([data-state='working'], [data-state='returning'], [data-state='stopping']) > .side-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--blue); opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-state='working'], [data-state='returning'], [data-state='stopping']) > .side-dot::after { animation: side-ripple 2s ease-out infinite; }
+  :is([data-state='working'], [data-state='returning'], [data-state='stopping']) > .side-state { animation: side-breathe 2s ease-in-out infinite; }
+}
+@keyframes side-breathe { 50% { opacity: .65; } }
+@keyframes side-ripple { from { opacity: .6; transform: scale(1); } 80%, to { opacity: 0; transform: scale(3); } }
 .side-more { flex: none; height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; color: var(--quiet); }
 .side-panel > header { display: flex; align-items: center; gap: 6px; height: 65px; flex: none; padding: 0 14px 0 20px; -webkit-app-region: drag; }
 .side-panel > header h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
