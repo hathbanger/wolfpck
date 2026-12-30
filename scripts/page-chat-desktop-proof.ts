@@ -26,7 +26,7 @@ const server = createServer(async (req, res) => {
   if (body.response_format?.type==='json_object') {
     const prompt=JSON.stringify(body.messages)
     received=prompt.includes('Fixture launch is on Tuesday') && prompt.includes('When is launch?')
-    message={role:'assistant',content:JSON.stringify(received ? {action:'reply',text:'Tuesday, according to this page.'} : {action:'work'})}
+    message={role:'assistant',content:JSON.stringify(received ? {action:'reply',text:'Tuesday, according to this page. [Launch checklist](https://github.com/hathbanger/wolfpck/issues/21)'} : {action:'work'})}
   } else {
     message={role:'assistant',content:'# Status report\\n\\nFixture launch is on Tuesday.'}
   }
@@ -50,6 +50,10 @@ const app = await _electron.launch({ args: [resolve('.')], env: {
 } })
 const db = new DatabaseSync(join(profile, 'packs', packId, 'state.sqlite'), { readOnly: true })
 try {
+  await app.evaluate(({ shell }) => {
+    const opened: string[] = []
+    Object.assign(shell, { openExternal: async (url: string) => { opened.push(url) }, opened })
+  })
   const page = await app.firstWindow()
   await page.getByRole('button',{name:'Chat with Rowan',exact:true}).first().click()
   const input = page.getByRole('textbox',{name:'Message',exact:true})
@@ -60,14 +64,37 @@ try {
   await open.click()
   const chat=page.getByRole('region',{name:'Private page chat'})
   await expect(chat).toContainText('Ask Rowan')
-  await chat.getByRole('textbox').fill('When is launch?')
-  await chat.getByRole('button',{name:'Send',exact:true}).click()
-  await expect(chat).toContainText('Tuesday, according to this page.',{timeout:30000})
+  const log = chat.getByRole('log', { name: 'Page comments' })
+  const cards = log.getByRole('article')
+  for (const [index, issue] of [31, 32, 33].entries()) {
+    await chat.getByRole('textbox').fill(`When is launch? [Question ${issue}](https://github.com/hathbanger/wolfpck/issues/${issue})`)
+    await chat.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(cards.nth(index)).toContainText('Tuesday, according to this page.', { timeout: 30000 })
+  }
+  const targets: string[] = []
+  for (const width of [1440, 620]) {
+    await page.setViewportSize({ width, height: 940 })
+    await expect.poll(() => log.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    for (const [index, issue] of [31, 32, 33].entries()) {
+      await cards.nth(index).evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'start' }))
+      const links = cards.nth(index).getByRole('link')
+      await expect(links).toHaveCount(2)
+      for (const [linkIndex, target] of [issue, 21].entries()) {
+        await expect(links.nth(linkIndex)).toBeInViewport()
+        await links.nth(linkIndex).click()
+        targets.push(`https://github.com/hathbanger/wolfpck/issues/${target}`)
+      }
+    }
+    const bounds = (await log.boundingBox())!
+    const composer = (await chat.getByRole('textbox').boundingBox())!
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= composer.y + 1)
+  }
+  await expect.poll(() => app.evaluate(({ shell }) => Reflect.get(shell, 'opened'))).toEqual(targets)
   assert.ok(received)
   await page.getByRole('button',{name:'Close Page'}).click()
   await open.click()
   await expect(chat).toContainText('Tuesday, according to this page.')
-  assert.equal(db.prepare('select * from page_dialogue').all().length,1)
+  assert.equal(db.prepare('select * from page_dialogue').all().length,3)
   assert.equal(db.prepare('select * from pages').all().length,0)
   console.log('Verified private owner Page, isolated question and reply, and reopen.')
 } catch(e) {

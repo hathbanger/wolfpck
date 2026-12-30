@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
 import type { wateringHoleView } from '../runtime/watering-manage'
+import { browser } from './api'
 import { api, type Row } from './cards'
 import { Button } from './Button'
 import { CodeBlock } from './CodeBlock'
@@ -463,6 +464,95 @@ function Topics({ room, current, open }: { room: OpenRoom; current?: string; ope
   )
 }
 
+function TopicReader({
+  room,
+  current,
+  reading,
+  back,
+  select,
+  run,
+  busy,
+  faces,
+  openChats,
+}: {
+  room: OpenRoom
+  current: string
+  reading: boolean
+  back: () => void
+  select: (request: string) => void
+  run: Run
+  busy: boolean
+  faces: Row[]
+  openChats: (thread?: string) => void
+}) {
+  const strip = useRef<HTMLDivElement>(null)
+  const posts = room.messages as Post[]
+  const index = posts.findIndex((post) => post.request === current)
+  useLayoutEffect(() => {
+    const el = strip.current
+    if (!el || !el.clientWidth) return
+    el.scrollLeft = index * el.clientWidth
+  }, [index, reading, room.page])
+
+  const step = (direction: number) => {
+    const post = posts[index + direction]
+    if (post) select(post.request)
+  }
+  return (
+    <div className="hole-reader">
+      <div className="hole-reader-tools">
+        <Button className="hole-back" variant="ghost" onClick={back}>
+          <ArrowLeft aria-hidden="true" /> All topics
+        </Button>
+        {posts.length > 1 && (
+          <div className="hole-reader-nav">
+            <Button variant="ghost" disabled={index === 0} onClick={() => step(-1)}>
+              Previous topic
+            </Button>
+            <span>
+              {index + 1} of {posts.length}
+            </span>
+            <Button variant="ghost" disabled={index === posts.length - 1} onClick={() => step(1)}>
+              Next topic
+            </Button>
+          </div>
+        )}
+      </div>
+      <div
+        ref={strip}
+        className="hole-comment-row"
+        tabIndex={0}
+        role="region"
+        aria-label="Topic comments"
+        onScrollEnd={(event) => {
+          const el = event.currentTarget
+          if (!el.clientWidth) return
+          const visible = posts[Math.round(el.scrollLeft / el.clientWidth)]
+          if (visible && visible.request !== current) select(visible.request)
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+          event.preventDefault()
+          step(event.key === 'ArrowLeft' ? -1 : 1)
+        }}
+      >
+        {posts.map((post) => (
+          <div className="hole-comment-slide" data-current={post.request === current} key={post.request}>
+            <Reader
+              post={post}
+              room={room}
+              run={run}
+              busy={busy}
+              face={faces.find((agent) => agent.name === post.author)}
+            />
+            <Work post={post} room={room} run={run} busy={busy} openHost={openChats} />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Composer({ room, pack, packs, run }: { room: OpenRoom; pack: string; packs: Row[]; run: Run }) {
   const [text, setText] = useState(() => ownerInput(pack, draftKey) ?? '')
   const [guest, setGuest] = useState('')
@@ -850,8 +940,14 @@ export function WateringHole({
           />
         )}
         <main>
-          {post ? (
-            <div className="hole-reader" key={post.request} tabIndex={0} role="region" aria-label="Topic">
+          {post && browser ? (
+            <div
+              className="hole-reader hole-reader--single"
+              key={post.request}
+              tabIndex={0}
+              role="region"
+              aria-label="Topic"
+            >
               <Button className="hole-back" variant="ghost" onClick={() => setReading(false)}>
                 <ArrowLeft aria-hidden="true" /> All topics
               </Button>
@@ -864,6 +960,19 @@ export function WateringHole({
               />
               <Work post={post} room={view} run={run} busy={busy} openHost={openChats} />
             </div>
+          ) : post ? (
+            <TopicReader
+              key={view.page}
+              room={view}
+              current={post.request}
+              reading={reading}
+              back={() => setReading(false)}
+              select={setSelected}
+              run={run}
+              busy={busy}
+              faces={faces}
+              openChats={openChats}
+            />
           ) : (
             <div className="hole-empty">
               <strong>The room is quiet</strong>

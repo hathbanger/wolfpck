@@ -26,7 +26,32 @@
 :is(.hole-meta em, .hole-status)[data-state='active']::before { background: var(--blue); animation: hole-breathe 1.6s ease-in-out infinite; }
 :is(.hole-meta em, .hole-status)[data-state='done']::before { background: #3a9a62; }
 .hole main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.hole-reader { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 32cqi, 520px); grid-template-rows: auto; align-items: start; }
+.hole-reader { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.hole-reader--single { overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 32cqi, 520px); grid-template-rows: auto; align-items: start; }
+.hole-reader-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.hole-reader-nav { margin-inline-start: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; }
+.hole-reader-nav span { font-size: 12px; color: var(--quiet); }
+.hole-comment-row {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x mandatory;
+}
+.hole-comment-slide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 32cqi, 520px);
+  align-items: start;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-snap-align: start;
+}
 .hole .hole-back { display: none; }
 .hole-topic { padding: 20px 32px 32px; overflow-wrap: anywhere; }
 .hole-topic > header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 32px; }
@@ -95,7 +120,7 @@
 .hole-panel > section { display: grid; justify-items: start; gap: 16px; }
 .hole-panel .hole-alert { margin: 0 0 12px !important; }
 @container hole (max-width: 1150px) {
-  .hole-reader { display: block; }
+  .hole-comment-slide, .hole-reader--single { display: block; }
   .hole-work { position: static; min-height: 0; margin: 0 32px 24px; padding: 20px 0 0; border-left: 0; border-top: 1px solid var(--line); }
 }
 @container hole (max-width: 700px) {
@@ -103,7 +128,8 @@
   .hole-topics { border-right: 0; }
   .hole main { display: contents; }
   .hole-reader, [data-reading='true'] .hole-topics { display: none; }
-  [data-reading='true'] .hole-reader { display: block; }
+  [data-reading='true'] .hole-reader { display: flex; }
+  [data-reading='true'] .hole-reader--single { display: block; }
   .hole .hole-back { display: inline-flex; margin: 10px 0 0 12px; }
   .hole-topic { padding: 8px 20px 24px; }
   .hole-work { margin-inline: 20px; }

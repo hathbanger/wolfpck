@@ -6,6 +6,7 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { KeyRound } from 'lucide-react'
 import { externalEvidenceUrl } from '../runtime/toolkit/evidence-url'
+import { browser } from './api'
 import { api, type Row } from './cards'
 import { linkMemoryReferences, replyPreview } from './reply-preview'
 import { useCouncilReadOnly } from './council-read-only'
@@ -28,6 +29,18 @@ export function revealOwnerPage(node: HTMLElement | null) {
   node?.focus({ preventScroll: true })
 }
 
+const pageCommentMarkup: Components = {
+  pre: CodeBlock,
+  a: ({ href, children }) => {
+    if (!externalEvidenceUrl(href)) return <>{children}</>
+    return <a href={href} rel="noopener noreferrer nofollow" onClick={event => {
+      event.preventDefault()
+      void api.command('openEvidenceLink', { url: href }).catch(() => undefined)
+    }}>{children}</a>
+  },
+  img: () => null,
+}
+
 function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
   const [page,setPage] = useState(initial)
   const [question,setQuestion] = useState('')
@@ -38,9 +51,16 @@ function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
   return <section className="page-dialogue" aria-label="Private page chat">
     <strong>Ask {page.lead}</strong>
     <small>Private to this page</small>
-    <div role="log">{page.messages?.map((row,i)=><div key={i}>
+    {browser ? <div className="page-comments-plain" role="log">{page.messages?.map((row, i) => <div key={i}>
       <p><b>You</b> {row.question}</p><p><b>{row.author}</b> {row.answer}</p>
-    </div>)}</div>
+    </div>)}</div> : <div className="page-comments" role="log" aria-label="Page comments" tabIndex={page.messages?.length ? 0 : undefined}>
+      {page.messages?.map((row, i) => <article key={i}>
+        <b>You</b>
+        <Markdown skipHtml remarkPlugins={[remarkGfm]} components={pageCommentMarkup}>{row.question}</Markdown>
+        <b>{row.author}</b>
+        <Markdown skipHtml remarkPlugins={[remarkGfm]} components={pageCommentMarkup}>{row.answer}</Markdown>
+      </article>)}
+    </div>}
     <form onSubmit={async event=>{
       event.preventDefault()
       const text=question.trim()

@@ -1346,10 +1346,30 @@ a.link-preview:is(:hover, :focus-visible) {
 .page-dialogue small { display: block; margin-top: 4px }
 .page-dialogue form { display: flex; align-items: flex-end; gap: 8px; margin-top: 10px }
 .page-dialogue textarea { flex: 1; min-width: 0; padding: 10px; border-radius: 10px; border: 1px solid var(--line); font: inherit; color: inherit; background: transparent; resize: vertical }
-.page-dialogue button { padding: 9px 14px; background: #245c9e; color: white; border-radius: 10px }
-.page-dialogue button:disabled { opacity: .55 }
+.page-dialogue form button { padding: 9px 14px; background: #245c9e; color: white; border-radius: 10px }
+.page-dialogue form button:disabled { opacity: .55 }
 .page-dialogue b { display: block; color: var(--quiet); font-size: 12px }
-.page-dialogue [role=log] { overflow-wrap: anywhere }
+.page-comments-plain { overflow-wrap: anywhere }
+.page-comments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: min(100%, 28rem);
+  gap: 12px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.page-comments article {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.page-comments article > b:not(:first-child) { margin-top: 10px }
+.page-comments :is(pre, table) { max-width: 100%; overflow-x: auto }
+.page-comments table { display: block }
+.page-comments a { color: var(--blue); text-decoration: underline }
 .reply-memory-detail p {
   margin-top: 7px;
   white-space: pre-wrap;
