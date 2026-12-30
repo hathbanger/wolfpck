@@ -1,7 +1,15 @@
 import { atTranscriptEnd, captureReadingPosition } from '../transcript-scroll'
 import { addHistoryPage, mergeSnapshotHistory, olderHistoryCursor } from '../snapshot-history'
 import { type Row, api } from '../cards'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
+import type { PackHistoryPage } from '../../runtime/pack-snapshot'
+import {
+  HistoryPreload,
+  historyPreloadReads,
+  historyWarmSize,
+  recentChatThreads,
+  shouldRevealEarlier,
+} from './historyPreload'
 import type { FoldHandoffsState } from './foldHandoffs'
 import type { HistoryWindowState } from './historyWindow'
 import type { TranscriptViewState } from './useTranscriptView'
@@ -27,7 +35,7 @@ export function useTranscriptHistory({
   folding: FoldHandoffsState
   pages: HistoryWindowState
 }) {
-  const { pack, active, D, thread, E, page } = shell
+  const { pack, active, data, D, thread, E, page } = shell
   const {
     historyStarts,
     historyKey,
@@ -39,6 +47,8 @@ export function useTranscriptHistory({
     setJumpingToLatest,
     transcriptMotion,
     displayed,
+    follow,
+    chatJump,
     prependReading,
   } = view
   const { rawSnapshot, packHistory, historyLoads, histories } = feed
@@ -46,6 +56,10 @@ export function useTranscriptHistory({
   const { orchestration } = lineup
   const { chatTimeline } = folding
   const { visibleStart, historyPageSize, olderHistory } = pages
+  const preload = useRef(new HistoryPreload()).current
+  const [, pageReady] = useReducer((generation: number) => generation + 1, 0)
+  const snapshot = rawSnapshot.current?.pack?.id === pack ? rawSnapshot.current : undefined
+  const recent = useMemo(() => (snapshot ? recentChatThreads(snapshot) : []), [snapshot])
   function pinHistory() {
     const first = chatTimeline[visibleStart]
     if (first && !historyStarts[historyKey]) setHistoryStarts((starts) => ({ ...starts, [historyKey]: first.id }))
@@ -70,29 +84,40 @@ export function useTranscriptHistory({
     transcriptMotion.follow(viewport)
     if (atTranscriptEnd(viewport)) finishTranscriptJump()
   }
+  function applyHistory(target: string, cursor: string, response: PackHistoryPage, reveal = false) {
+    const current = rawSnapshot.current
+    if (!current || current.pack?.id !== pack || active.current !== pack || response.thread !== target) return false
+    const history = packHistory(pack)
+    if (olderHistoryCursor(current, history, target) !== cursor || !addHistoryPage(history, cursor, response))
+      return false
+    const viewport = scroll.current
+    if (viewport && displayed.current === target && !follow.current)
+      prependReading.current = captureReadingPosition(viewport)
+    if (reveal) setHistoryStarts((starts) => ({ ...starts, [pack + ':' + target]: '' }))
+    // The newest messages always come from the live snapshot, not the speculative page.
+    D(mergeSnapshotHistory(current, history))
+    return true
+  }
   async function loadHistory(target: string, o: { through?: string; reveal?: boolean } = {}) {
-    const id = pack
-    const snapshot = rawSnapshot.current
-    const history = packHistory(id)
-    const cursor = olderHistoryCursor(snapshot, history, target)
-    const key = id + ':' + target
-    if (!snapshot || !cursor || historyLoads.current.has(key)) return false
+    const history = packHistory(pack)
+    const cursor = olderHistoryCursor(rawSnapshot.current, history, target)
+    const key = pack + ':' + target
+    if (rawSnapshot.current?.pack?.id !== pack || !cursor || historyLoads.current.has(key)) return false
+    const query = { pack, thread: target, before: cursor, limit: historyPageSize }
     historyLoads.current.add(key)
     try {
-      const page = await api.command('history', {
-        pack: id,
-        thread: target,
-        before: cursor,
-        through: o.through,
-        limit: historyPageSize,
-      })
-      if (active.current !== id || histories.current.get(id) !== history || !addHistoryPage(history, cursor, page))
+      const buffered = o.through ? undefined : preload.get(query)
+      let response = buffered?.page
+      if (!response && buffered) response = await buffered.pending
+      if (
+        active.current !== pack ||
+        histories.current.get(pack) !== history ||
+        olderHistoryCursor(rawSnapshot.current, history, target) !== cursor
+      )
         return false
-      const viewport = scroll.current
-      if (viewport && displayed.current === target) prependReading.current = captureReadingPosition(viewport)
-      if (o.reveal) setHistoryStarts((starts) => ({ ...starts, [id + ':' + target]: '' }))
-      D(mergeSnapshotHistory(rawSnapshot.current ?? snapshot, history))
-      return true
+      response ??= await api.command('history', { ...query, through: o.through })
+      if (!response || histories.current.get(pack) !== history) return false
+      return applyHistory(target, cursor, response, o.reveal)
     } finally {
       historyLoads.current.delete(key)
     }
@@ -110,11 +135,37 @@ export function useTranscriptHistory({
     const earlier = chatTimeline[Math.max(0, visibleStart - historyPageSize)]
     setHistoryStarts((starts) => ({ ...starts, [historyKey]: earlier.id }))
   }
+  function revealEarlierNearStart(viewport: HTMLElement) {
+    if (shouldRevealEarlier(viewport, !follow.current, jumpPending.current || chatJump?.key === historyKey))
+      loadEarlierMessages()
+  }
   useEffect(() => {
-    if (page !== 'Chats' || !thread || !olderHistory || visibleStart > 0 || chatTimeline.length >= historyPageSize)
+    const open =
+      page === 'Chats' && thread && olderHistory ? { thread, before: olderHistory, limit: historyPageSize } : undefined
+    const queries =
+      snapshot && active.current === pack ? historyPreloadReads(snapshot, pack, recent, packHistory(pack), open) : []
+    preload.retain(
+      queries,
+      (query) => api.command('history', query),
+      (query) => {
+        // Inactive chats consume warmed pages on navigation. Wake the open chat to apply its initial fill.
+        if (query.limit === historyWarmSize && active.current === query.pack && displayed.current === query.thread)
+          pageReady()
+      },
+    )
+  }, [data, snapshot, recent, pack, thread, page, olderHistory, historyPageSize, preload])
+  useLayoutEffect(() => {
+    if (
+      page !== 'Chats' ||
+      !thread ||
+      !olderHistory ||
+      chatJump?.key === historyKey ||
+      historyLoads.current.has(historyKey)
+    )
       return
-    void loadHistory(thread).catch(() => {})
-  }, [pack, thread, page, olderHistory, visibleStart, chatTimeline.length])
+    const buffered = preload.get({ pack, thread, before: olderHistory })
+    if (buffered?.query.limit === historyWarmSize && buffered.page) applyHistory(thread, olderHistory, buffered.page)
+  })
   const previousTimeline = useRef({ thread: '', ids: new Set<string>() })
   useLayoutEffect(() => {
     previousTimeline.current = {
@@ -122,7 +173,15 @@ export function useTranscriptHistory({
       ids: new Set([...events.map((e) => e.id), ...(orchestration?.receipts ?? []).map((receipt: Row) => receipt.id)]),
     }
   }, [thread, events, orchestration])
-  return { loadHistory, jumpToLatest, pinHistory, finishTranscriptJump, loadEarlierMessages, previousTimeline }
+  return {
+    loadHistory,
+    jumpToLatest,
+    pinHistory,
+    finishTranscriptJump,
+    loadEarlierMessages,
+    revealEarlierNearStart,
+    previousTimeline,
+  }
 }
 
 export type TranscriptHistoryState = ReturnType<typeof useTranscriptHistory>

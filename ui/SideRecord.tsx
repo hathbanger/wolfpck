@@ -9,8 +9,8 @@ import { ChatAttachments } from './FileUploads'
 import { SentQuote } from './SentQuote'
 import { HistoryRow, useTaskFeed } from './ConversationTask'
 import { displayTime } from './display-time'
-import { StateMark, useReading } from './side-reading'
-import { shortTime, sideLabel, sideWait } from './side-lines'
+import { StateMark, useReading, useSideLabel } from './side-reading'
+import { shortTime, sideWait } from './side-lines'
 import { sideBlocks, type SideStep } from './side-record'
 import { publicReplyProgress, taskFeedLabel } from './task-feed-activity'
 
@@ -232,6 +232,7 @@ function SideChat({
     return !!block && 'entry' in block && block.entry.from === 'owner' && !block.entry.event
   }
   // The card below asks it in full.
+  const label = useSideLabel(value)
   const now = value.state === 'needs you' ? '' : sideWait(value)
   const active = value.open && !['returning', 'stopping'].includes(value.state)
   return (
@@ -240,7 +241,7 @@ function SideChat({
         <h3>{value.goal}</h3>
         <p className="side-now" data-state={value.state} role="status">
           <StateMark state={value.state} />
-          <span className="side-state">{sideLabel(value)}</span>
+          <span className="side-state">{label}</span>
           {now && (
             <span className="side-wait">
               {now}

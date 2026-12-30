@@ -81,6 +81,7 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
         evidenceId +
         '/before.png?raw=true)',
     }
+    let fixtureBranchEndpoint: string | undefined
     let created = 0,
       pr: Record<string, any> | undefined
     const commands = async (file: string, args: string[], cwd: string) => {
@@ -162,7 +163,8 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
           head: { ...pr.head, sha: staleHead || (await git(['--git-dir', remote, 'rev-parse', pr.head.ref])) },
         })
       }
-      if (target.endsWith('/branches/staging')) return JSON.stringify({ commit: { sha: observedBase } })
+      if (target === fixtureBranchEndpoint || target.endsWith('/branches/staging'))
+        return JSON.stringify({ commit: { sha: observedBase } })
       if (target.includes('/pulls?')) return JSON.stringify(pr ? [pr] : [])
       if (target.endsWith('/pulls') && args.includes('POST')) {
         const head = args.find((v) => v.startsWith('head='))!.slice(5)
@@ -211,6 +213,48 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
         new Set(),
         data.desktopProof ? proof : undefined,
       )
+    const ordinaryCheck = { ...input, action: 'check', desktopProof: undefined, draft: true, tests: ['sum.test.mjs'] }
+    await assert.rejects(call({ ...ordinaryCheck, hostedFixtureFallback: true }), {
+      outcome: 'denied',
+      message: /registered for this repository and base branch.*omit hostedFixtureFallback/,
+    })
+    p.run("update pack_workspace set homebase=''")
+    try {
+      await assert.rejects(call(ordinaryCheck), {
+        outcome: 'setup_required',
+        message: /owner to select the repository checkout as the Pack homebase/,
+      })
+    } finally {
+      p.run('update pack_workspace set homebase=?', repo)
+    }
+    const registry = new URL('../private/hosted-fixtures.ts', import.meta.url)
+    if ((await import('node:fs')).existsSync(registry)) {
+      const contract = (await import(registry.href)).registry[0]
+      if (contract?.fixtures.length) {
+        await git(['remote', 'set-url', 'origin', 'https://github.com/' + contract.repository + '.git'])
+        try {
+          fixtureBranchEndpoint = 'repos/' + contract.repository + '/branches/' + contract.base
+          const registered = {
+            ...ordinaryCheck,
+            hostedFixtureFallback: true,
+            base: contract.base,
+            tests: [contract.fixtures[0].path],
+          }
+          await assert.rejects(call({ ...registered, draft: false }), {
+            outcome: 'denied',
+            message: /requires draft=true.*report no local pass and that hosted CI is still needed/,
+          })
+          await assert.rejects(call({ ...registered, edits: [] }), {
+            outcome: 'denied',
+            message: /this job or these request options.*Do not change the PR to qualify/,
+          })
+          assert.equal(created, 0)
+        } finally {
+          fixtureBranchEndpoint = undefined
+          await git(['remote', 'set-url', 'origin', 'https://github.com/fixture/project.git'])
+        }
+      }
+    }
     await assert.rejects(call({ ...input, revision: '0'.repeat(40) }), /revision|base changed/i)
     if (process.platform === 'darwin')
       await assert.rejects(

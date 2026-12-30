@@ -102,7 +102,16 @@ export type SideSession = {
   watches: string | null
 }
 export type SideState =
-  'working' | 'sleeping' | 'stuck' | 'needs you' | 'returning' | 'stopping' | 'returned' | 'stopped' | 'resting'
+  | 'working'
+  | 'waiting'
+  | 'sleeping'
+  | 'stuck'
+  | 'needs you'
+  | 'returning'
+  | 'stopping'
+  | 'returned'
+  | 'stopped'
+  | 'resting'
 
 /** Work that takes longer than this should not hold up a chat. Two of three jobs that reach it run 5 minutes more. */
 export const longJobMs = 5 * 60_000
@@ -148,6 +157,7 @@ export function sideState(p: Pack, side: SideSession): SideState {
   if (side.kind === 'idea' && side.stage === 'returned') return 'resting'
   if (side.stage !== 'open') return side.stage
   const { state } = sideTask(p, side)
+  if (state === 'waiting_for_teammate') return 'waiting'
   if (state === 'waiting_for_event' && asksOwner(p, side)) return 'needs you'
   if (state === 'waiting_for_event') return currentWait(p, side.id)?.stuck ? 'stuck' : 'sleeping'
   if (state === 'waiting_for_input' || state === 'waiting_for_approval') return 'needs you'

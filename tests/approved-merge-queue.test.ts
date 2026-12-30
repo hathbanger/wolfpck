@@ -9,6 +9,7 @@ import { recordReviewVerdict } from '../runtime/review-verdicts.ts'
 import { sideHolding } from '../runtime/side-holds.ts'
 import { stopSide } from '../runtime/side-sessions.ts'
 import { wakeSides } from '../runtime/side-work.ts'
+import { claimPush } from '../runtime/toolkit/side-tool.ts'
 import { ownerPrincipal } from '../runtime/toolkit/host.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
 import { sideFixture } from './fixtures/side-session.ts'
@@ -385,4 +386,71 @@ test('a follow-up holds up an approved merge only while it is the last thing the
   assert.equal(alone().length, 1)
   f.p.run('delete from watch_merge')
   assert.deepEqual(alone(), [], 'merging was turned off')
+})
+
+test('a side quest waiting on the watcher resumes to resolve its own feedback, including after a poll withdrew the repair', async (t) => {
+  const f = armed(t)
+  f.observe(remark)
+  const repair = f.care().task
+  const side = await f.take()
+  const lead = await f.run(async (call) => {
+    const ask = await call('team.consult', {
+      member: 'Porter',
+      mode: 'ask',
+      focus: 'fact',
+      note: 'What does the review need?',
+    })
+    assert.equal(ask.outcome, 'ok', ask.summary)
+    return ''
+  })
+  f.deliver()
+  assert.equal(f.task(lead.id).state, 'waiting_for_teammate')
+  f.observe()
+  assert.equal(f.task(repair).state, 'cancelled')
+  assert.equal((await f.merge()).merged, false)
+  assert.equal(wakeSides(f.p), 1)
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.task(lead.id).state, 'queued')
+  const child = f.p.one('select child from consultations where continuation=?', lead.id).child
+  // The teammate may get a turn before the resumed side quest.
+  f.p.run('update side_sessions set ready=(select max(rowid)+1 from tasks) where id=?', side)
+  const reply = await f.run(async (_call, _prompt, c) => {
+    assert.throws(() => claimPush({ p: f.p, c, key: randomUUID() }, url), /side quest is working/)
+    claimPush({ p: f.p, c, key: randomUUID() }, url + '0')
+    return 'No open threads.'
+  })
+  assert.equal(reply.id, child)
+  await f.run(async (call, prompt, c) => {
+    assert.match(prompt, /pullrequestreview-65/)
+    assert.equal(sideHolding(f.p, url)?.id, side)
+    await f.report(c)
+    assert.equal((await call('work.side', f.wait)).outcome, 'ok')
+    return 'Handled the feedback.'
+  })
+  f.deliver()
+  assert.equal(f.task(child).state, 'completed')
+  assert.equal((await f.merge()).merged, true)
+  assert.equal(f.writes.length, 1)
+})
+
+test('a busy watcher is not a cycle, and neither is a repair the owner requested', async (t) => {
+  for (const requested of [false, true]) {
+    const f = armed(t)
+    if (requested) f.observe(remark)
+    await f.take()
+    const lead = await f.run(async (call) => {
+      const ask = await call('team.consult', {
+        member: 'Porter',
+        mode: 'ask',
+        focus: 'fact',
+        note: 'How is the review going?',
+      })
+      assert.equal(ask.outcome, 'ok', ask.summary)
+      return ''
+    })
+    f.deliver()
+    if (requested) ownerAsked(f, f.care().task)
+    assert.equal(wakeSides(f.p), 0)
+    assert.equal(f.task(lead.id).state, 'waiting_for_teammate')
+  }
 })

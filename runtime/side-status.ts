@@ -2,6 +2,7 @@ import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance, jobToolkitCalls } from './job-budget-renewals.ts'
 import { pausedBy } from './paused-jobs.ts'
 import { currentWait, sideState, sideTask, sideWakeTimes, type SideSession } from './side-sessions.ts'
+import { waitingFor } from './side-teammates.ts'
 import { limits, type Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 
@@ -45,6 +46,7 @@ type SideStatus = {
   note?: string
   waits?: ReturnType<typeof ownerWaits>
   since?: string
+  waitingOn?: { name: string; state: string; at: number | null }[]
   question?: string
   restart?: string
   heldBy?: string
@@ -52,6 +54,14 @@ type SideStatus = {
 
 export function sideStatus(p: Pack, side: SideSession): SideStatus {
   const state = sideState(p, side)
+  if (state === 'waiting')
+    return {
+      waitingOn: waitingFor(p, sideTask(p, side).id).map(({ name, state, at, child }) => ({
+        name,
+        at,
+        state: pausedBy(p, child) ? 'paused' : state,
+      })),
+    }
   const wait = ['sleeping', 'stuck'].includes(state) && currentWait(p, side.id)
   const asked =
     state === 'needs you' &&

@@ -46,6 +46,7 @@ struct WolfpackRootView: View {
     @State private var archiveFeedback: String?
     @State private var agentToEdit: Agent?
     @State private var agentNote: AgentNoteTarget?
+    @State private var sideDrafts = SideDrafts()
     @State private var modelTarget: AgentModelTarget?
     @State private var setup: PackSetupRoute?
     @State private var workspaceEditor: WorkspaceTarget?
@@ -1261,6 +1262,57 @@ struct WolfpackRootView: View {
         openChat(member: target.owner, thread: target.id, entry: destination.entry, quoteTrail: trail)
     }
 
+    private func sideActions(pack: String, thread: String, revision: Int) -> SideSessionActions {
+        let client = model.client
+        let drafts = sideDrafts
+        let maySend = session.device.role != "viewer"
+        func current<T>(_ work: () async throws -> T) async throws -> T {
+            guard selectedPack?.id == pack else { throw WolfpackError.invalidResponse }
+            return try await workspaceCommand(work)
+        }
+        let start: SideSessionActions.Start = { text, draft in
+            try await current { try await startSide(text, draft, pack: pack, thread: thread) }
+            Task { try? await refresh(pack) }
+        }
+        let send: SideSessionActions.Send = { record, text in
+            try await current {
+                try await drafts.send(to: record.id, [text]) { key in
+                    _ = try await client.sendMessage(pack: pack, thread: record.thread, text: text, key: key)
+                }
+            }
+        }
+        let end: SideSessionActions.End = { id, how in
+            try await current { try await client.endSideSession(pack: pack, id: id, how: how) }
+            Task { try? await refresh(pack) }
+        }
+        return .init(
+            chat: pack + "/" + thread, revision: revision, drafts: drafts,
+            list: { try await current { try await client.sideSessions(pack: pack, thread: thread) } },
+            read: { id, from in try await current { try await client.sideRecord(pack: pack, id: id, from: from) } },
+            start: maySend && pack != chiefPack?.id ? start : nil, send: maySend ? send : nil, end: maySend ? end : nil
+        )
+    }
+
+    private func startSide(_ text: String, _ draft: WolfpackChatDraft, pack: String, thread: String) async throws {
+        let client = model.client
+        let quote = draft.quote?.id
+        let mentions = AgentMentions.trimmed(draft.mentions, in: draft.text)
+        let files = draft.attachments.compactMap { file in
+            file.data.map { WolfpackClient.Upload(name: file.name, data: $0) }
+        }
+        var content = [text, quote ?? ""]
+        content += mentions.map(\.member)
+        content += draft.attachments.map(\.id)
+        try await sideDrafts.send(to: thread, content) { key in
+            if files.isEmpty {
+                _ = try await client.sendMessage(pack: pack, thread: thread, text: text, replyTo: quote, key: key, mentions: mentions)
+            } else {
+                _ = try await client.sendAttachments(pack: pack, thread: thread, key: key, caption: text, replyTo: quote,
+                                                     files: files, mentions: mentions)
+            }
+        }
+    }
+
     private func chatActions(pack: WolfpackKit.Pack, timeline: PackTimeline, isGroup: Bool) -> WolfpackChat.Actions {
         let maySend = session.device.role != "viewer"
         let personal = personalThreads(in: timeline.snapshot)
@@ -1283,6 +1335,8 @@ struct WolfpackRootView: View {
                 return try await workspaceCommand { try await model.client.chatCommands(pack: pack.id, thread: thread) }
             }
         } else { commands = nil }
+        let sides = isGroup || showingChatPreview || source?.peer != nil || source?.surface != nil ? nil
+            : source.map { sideActions(pack: pack.id, thread: $0.id, revision: timeline.snapshot.rev) }
         let askPage: WolfpackChat.Actions.AskPage?
         let ownerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         if session.device.role == "admin", !isGroup, let source, source.peer == nil, source.surface == nil {
@@ -1467,7 +1521,8 @@ struct WolfpackRootView: View {
                 } : nil,
             groupRoom: isGroup && !showingChatPreview ? groupRoomActions(pack: pack.id, thread: timeline.thread?.id) : nil,
             tagging: tagging,
-            commands: commands
+            commands: commands,
+            sides: sides
         )
     }
 
@@ -3305,6 +3360,12 @@ private struct PackTimeline {
             }
             if event.kind == "contact" {
                 if let receipt = contacts[event.id] { rows.append(receipt) }
+                continue
+            }
+            if event.kind == "outcome" {
+                if let text = event.text, !text.isEmpty, let side = event.body["side"]?.string {
+                    rows.append(.init(id: event.id, content: .sideOutcome(text, side: side), timestamp: event.date))
+                }
                 continue
             }
             guard event.kind == "text", let text = event.text, !text.isEmpty else { continue }

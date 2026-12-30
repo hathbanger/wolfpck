@@ -62,7 +62,7 @@ export function Transcript({
   const { chatTimeline } = folding
   const { operatorLaneSlot } = lanes
   const { visibleStart, olderHistory } = pages
-  const { pinHistory, finishTranscriptJump, loadEarlierMessages } = paging
+  const { pinHistory, finishTranscriptJump, loadEarlierMessages, revealEarlierNearStart } = paging
   return (
     <div
       key={thread}
@@ -70,6 +70,7 @@ export function Transcript({
       ref={scroll}
       style={followingLatest ? { overflowAnchor: 'none' } : undefined}
       onWheel={(e) => {
+        if (!e.ctrlKey && e.deltaY < 0 && e.currentTarget.scrollTop <= 0) revealEarlierNearStart(e.currentTarget)
         if (
           !e.ctrlKey &&
           e.deltaY < 0 &&
@@ -82,6 +83,7 @@ export function Transcript({
       }}
       onScroll={(e) => {
         const el = e.currentTarget
+        const movingUp = el.scrollTop < previousTop.current
         const wasFollowing = follow.current
         const next = followsAfterScroll(el, previousTop.current, wasFollowing)
         if (next !== wasFollowing) {
@@ -90,6 +92,7 @@ export function Transcript({
         }
         if (next && atTranscriptEnd(el)) finishTranscriptJump()
         previousTop.current = el.scrollTop
+        if (movingUp) revealEarlierNearStart(el)
       }}
     >
       {timeline.length === 0 &&

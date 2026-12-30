@@ -319,3 +319,100 @@ test('a session that stopped over a refusal shows the owner why, and the exact r
   assert.doesNotMatch(stop.text, /team\.consult/)
   assert.ok(stop.detail)
 })
+
+test('a direct message wakes the same side quest without losing a late answer or repeating the ask', async (t) => {
+  const f = team(t)
+  const id = await f.open()
+  const lead = await f.run(async (call) => {
+    const ask = await f.consult(call, { mode: 'ask', focus: 'fact', note: 'Which build has the fix?' })
+    assert.equal(ask.outcome, 'ok', ask.summary)
+    return ''
+  })
+  f.deliver()
+  const child = f.p.one('select child from consultations where continuation=?', lead.id).child
+  assert.equal(f.task(lead.id).state, 'waiting_for_teammate')
+  assert.equal(wakeSides(f.p), 0)
+  const status = showSide(f.p, id)
+  assert.equal(status.state, 'waiting')
+  assert.equal(status.waitingOn?.[0].name, 'Proof')
+  assert.equal(status.waitingOn?.[0].state, 'queued')
+  assert.ok(status.waitingOn?.[0].at)
+  f.p.run('insert into task_pauses values(?)', child)
+  const send = () =>
+    f.p.tx(() => ownerToSide(f.p, f.side(id), 'new-word', 'Handle the docs first', { peopleOwner: true }))
+  send()
+  send()
+  tickSides(f.p)
+  assert.equal(f.task(lead.id).state, 'queued')
+  assert.equal(f.task(child).state, 'queued')
+  const resumed = await f.run(async (call, prompt) => {
+    assert.match(prompt, /Handle the docs first/)
+    await f.sleep(call)
+    return 'Working on the docs.'
+  })
+  assert.equal(resumed.id, lead.id)
+  assert.equal(wakeSides(f.p), 0)
+  f.p.run('delete from task_pauses where task=?', child)
+  assert.equal((await f.answer('Build 17.')).id, child)
+  assert.equal(wakeSides(f.p), 1)
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /Build 17/)
+    await f.sleep(call)
+    return 'Got the build.'
+  })
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.p.one('select count(*) n from consultations where continuation=?', lead.id).n, 1)
+})
+
+test('a saved message waits out a pause and a second message can retry an interrupted wake', async (t) => {
+  const f = team(t)
+  const id = await f.open()
+  const lead = await f.run(async (call) => {
+    assert.equal((await f.consult(call, { mode: 'ask', focus: 'fact', note: 'Which build?' })).outcome, 'ok')
+    return ''
+  })
+  f.deliver()
+  const send = (key: string) => f.p.tx(() => ownerToSide(f.p, f.side(id), key, key, { peopleOwner: true }))
+  f.p.run('insert into task_pauses values(?)', lead.id)
+  send('first')
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.task(lead.id).state, 'waiting_for_teammate')
+  f.p.run('delete from task_pauses where task=?', lead.id)
+  assert.equal(wakeSides(f.p), 1)
+  f.p.run("update tasks set state='interrupted' where id=?", lead.id)
+  send('second')
+  assert.equal(f.task(lead.id).state, 'queued')
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(
+    f.p.one(
+      'select count(*) n from consultations where continuation=? and answer is null and unavailable is null',
+      lead.id,
+    ).n,
+    1,
+  )
+  stopSide(f.p, f.side(id), 'Done')
+  assert.equal(wakeSides(f.p), 0)
+})
+
+test('an answer and an owner update arriving together queue one step with both', async (t) => {
+  const f = team(t)
+  const id = await f.open()
+  const lead = await f.run(async (call) => {
+    assert.equal((await f.consult(call, { mode: 'ask', focus: 'fact', note: 'Which build?' })).outcome, 'ok')
+    return ''
+  })
+  f.deliver()
+  await f.run(async () => 'The build is 1319.')
+  f.p.tx(() => ownerToSide(f.p, f.side(id), 'query', 'Check the version too', { peopleOwner: true }))
+  f.deliver()
+  assert.equal(wakeSides(f.p), 0)
+  const resumed = await f.run(async (call, prompt) => {
+    assert.match(prompt, /The build is 1319/)
+    assert.match(prompt, /Check the version too/)
+    await f.sleep(call)
+    return 'Got both.'
+  })
+  assert.equal(resumed.id, lead.id)
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.p.claim(), undefined)
+})

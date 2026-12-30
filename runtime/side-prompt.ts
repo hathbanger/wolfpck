@@ -1,5 +1,6 @@
 import { bodyOfReturn, changedBy, lastWords, returnsPrompt } from './side-returns.ts'
 import { runRevoked, toolRevoked } from './side-calls.ts'
+import { teamUpdate } from './side-teammates.ts'
 import { owedAnswer } from './side-answered.ts'
 import { giveNews, meaning, readBefore, unreadMessages } from './side-news.ts'
 import {
@@ -110,6 +111,7 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: 
       ...(side.subject && { subject: side.subject }),
       ...(side.brief && { broughtAlong: side.brief }),
       ...memory(p, side),
+      openQuestions: teamUpdate(p, side, t.id),
       ...(teammates.length && { teammates }),
       changedSoFar: changedBy(p, side, 20).map(({ id, tool, summary, outcome }) => ({ id, tool, summary, outcome })),
       alreadyRead: readBefore(p, side),

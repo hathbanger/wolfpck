@@ -4,8 +4,8 @@ import { api, type Row } from './cards'
 import { RightSidebar } from './RightSidebar'
 import { SideRecord } from './SideRecord'
 import type { SideHost } from './app/useSideComposer'
-import { StateMark, useReading } from './side-reading'
-import { needsAttention, openSides, sideLabel, sideWait, stripLines } from './side-lines'
+import { StateMark, useReading, useSideLabel } from './side-reading'
+import { needsAttention, openSides, sideWait, stripLines } from './side-lines'
 import './side-sessions.css'
 
 function useSides(pack: string, thread: string, version: unknown) {
@@ -17,18 +17,19 @@ function useSides(pack: string, thread: string, version: unknown) {
 }
 
 function SideLine({ side, open }: { side: Row; open: (id: string) => void }) {
+  const label = useSideLabel(side)
   const wait = sideWait(side)
   return (
     <button
       type="button"
       className="side-line"
       data-state={side.state}
-      title={[side.goal, sideLabel(side), wait].filter(Boolean).join('\n')}
+      title={[side.goal, label, wait].filter(Boolean).join('\n')}
       onClick={() => open(side.id)}
     >
       <StateMark state={side.state} />
       <span className="side-goal">{side.goal}</span>
-      <span className="side-state">{sideLabel(side)}</span>
+      <span className="side-state">{label}</span>
       {wait && <span className="side-wait">{wait}</span>}
     </button>
   )

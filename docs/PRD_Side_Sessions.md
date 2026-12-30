@@ -157,7 +157,7 @@ Members of the Pack may start, message, bring back and stop them. What a member 
 
 `/side <goal>` in the chat's command picker, on desktop and iPhone, starts one directly. The owner typed that goal, so it is an owner message and can approve what it plainly asks for, unlike a goal an agent writes. `/side` alone lists the open ones. If a session cannot start, nothing is saved, and the typed text stays in the chat box with the reason. The same goes for attached files. Files sent with `/side <goal>`, or with the message an agent started the session from, are shown to the session at every step until the owner hides them. A goal with one pull request link gets that pull request as its subject. Chief has no side sessions: its chat refuses `/side` and says to use the chat of the agent that should do it.
 
-The commands are `sideList`, `sideRead` and `sideEnd`. Starting and writing use `message`, like any chat. With the setting off, open ones can still be read, brought back and stopped. The iPhone follows separately: until then `/side <goal>` works there and the list does not.
+The commands are `sideList`, `sideRead` and `sideEnd`. Starting and writing use `message`, like any chat. With the setting off, open ones can still be read, brought back and stopped. The iPhone uses the same commands: the strip sits above the chat box, at most three lines, or one at accessibility text sizes, where it hides while the keyboard is open, and the list and the record open as a sheet. A `/side` typed there is sent at once instead of joining the queue for messages written offline, so a refused or unconfirmed start keeps the text and files in the chat box. Sending the same text again after a lost connection reuses its key, so it starts one session.
 
 ## Agent's tool
 

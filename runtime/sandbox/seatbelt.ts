@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 type Command<T> = {
   argv: string[]
@@ -27,6 +27,17 @@ export const ownProcessesOnly =
 type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
 
 export const browserCache = join(userInfo().homedir, 'Library', 'Caches', 'ms-playwright')
+
+// Node looks for the nearest package.json in every folder above a script, and from 24.21 on it stops when it may not read
+// one it finds. Only that exact file opens: the kernel compares the resolved path, so a link to another file stays shut,
+// and a folder with this name cannot be listed. Later rules that keep a path out win only over file-read*.
+function parentPackages(root: string) {
+  const files: string[] = []
+  for (let dir = dirname(root); ; dir = dirname(dir)) {
+    files.push('(literal ' + JSON.stringify(join(dir, 'package.json')) + ')')
+    if (dir === dirname(dir)) return '(allow file-read* (require-all (vnode-type REGULAR-FILE) (require-any ' + files.join(' ') + ')))'
+  }
+}
 
 export function commandPolicy(
   file: string,
@@ -72,6 +83,7 @@ export function commandPolicy(
       ') ' +
       [root, ...(workspace?.gitDirs ?? []), scratch].map(tree).join(' ') +
       ')',
+    ...(workspace ? [parentPackages(root)] : []),
     '(allow file-write* ' + (workspace?.readOnly ? '' : [root, ...(workspace?.gitDirs ?? [])].map(tree).join(' ') + ' ') + tree(scratch) + ')',
     ...(online
       ? [

@@ -1,4 +1,5 @@
 import { feedbackNote, noteTold, passFeedback } from './apps/merge-queue.ts'
+import { continueWithQuestions } from './side-teammates.ts'
 import { continuesItself } from './run-stops.ts'
 import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
@@ -375,6 +376,15 @@ export function wakeSides(p: Pack, now = Date.now()) {
       wake(p, side, wait, woken, now)
       woke++
     })
+  for (const { id, task } of p.rows(
+    `select s.id,t.id task from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread
+      join roots r on r.id=t.root where s.closed is null and s.stage='open' and s.kind='work'
+      and r.cancelled=0 and t.parent is null and t.state='waiting_for_teammate'`,
+  ))
+    p.tx(() => {
+      const side = sideById(p, id)!
+      if (continueWithQuestions(p, side, task, hasNews(p, side))) woke++
+    })
   // One that waits for an answer reads what else it is told. Its question stays open, and it waits for that again after.
   for (const { id } of p.rows(
     `select s.id from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread and t.parent is null
@@ -618,7 +628,9 @@ export function unansweredThere(p: Pack, side: SideSession, now = Date.now()) {
   )
   if (side.closed || !rows.length) return
   const { id, state } = sideTask(p, side)
-  const able = ['queued', 'running', 'waiting_for_event', 'waiting_for_input'].includes(state) && !pausedBy(p, id)
+  const able =
+    ['queued', 'running', 'waiting_for_event', 'waiting_for_input', 'waiting_for_teammate'].includes(state) &&
+    !pausedBy(p, id)
   const last = rows.at(-1)!.position as number
   return {
     words: rows.map(({ text }) => `“${String(text).slice(0, 500)}”`).join(' '),

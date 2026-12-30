@@ -47,7 +47,7 @@ let app: Awaited<ReturnType<typeof launchDesktop>> | undefined
 const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side quests proof')
 try {
   const thread = p.agent('Bolt', 'Engineer', 'B', { provider: 'ollama', model: 'fixture' })
-  p.agent('Maya', 'Designer', 'M', { provider: 'ollama', model: 'fixture' })
+  const maya = p.agent('Maya', 'Designer', 'M', { provider: 'ollama', model: 'fixture' })
   p.run('update pack set paused=1')
   setSideSessions(p, true)
   p.tx(() => {
@@ -115,6 +115,32 @@ try {
   await expect(page.getByText('No open side quests.', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(composer).toBeFocused()
+
+  const questionSide = await start('Babysit PR #15202 through the staging merge')
+  const lead = p.one('select * from tasks where root=?', questionSide.root)
+  p.tx(() => {
+    const owner = p.one('select owner from threads where id=?', maya).owner
+    const id = p.task(lead.root, owner, maya, 'Private question', 'queued', lead.id)
+    const request = p.event(questionSide.thread, lead.id, lead.owner, 'contact', {})
+    p.run('update events set at=? where id=?', Date.now() - 143 * 60000, p.event(maya, id, lead.owner, 'contact', {}))
+    p.run('insert into consultations(child,request,continuation) values(?,?,?)', id, request, lead.id)
+    p.run("update tasks set state='waiting_for_teammate' where id=?", lead.id)
+  })
+  await expect(strip.getByText('Waiting on Maya · 2h 23m')).toBeVisible({ timeout: 20000 })
+  await expect(strip.getByText('Question queued')).toBeVisible()
+  await shot('waiting')
+  await lines.first().click()
+  const status = page.locator('.side-now')
+  await expect(status).toContainText('Waiting on Maya · 2h 23m')
+  await expect(status).toContainText('Question queued')
+  await expect(page.getByText('Private question')).toHaveCount(0)
+  await shot('waiting-panel')
+  const questionPanel = page.getByRole('complementary', { name: 'Side quest' })
+  await questionPanel.getByRole('button', { name: 'Stop' }).click()
+  await questionPanel.getByRole('group').getByRole('button', { name: 'Stop' }).click()
+  await expect(status).toHaveText('Ended before it was done', { timeout: 20000 })
+  await page.keyboard.press('Escape')
+  await expect(strip).toHaveCount(0, { timeout: 20000 })
 
   const reference = 'a123456789'.repeat(28)
   const parser = await start(
@@ -226,7 +252,8 @@ try {
 
   await strip.getByRole('button', { name: '2 more' }).click()
   const all = page.getByRole('complementary', { name: 'Side quests' })
-  await expect(all.locator('.side-line')).toHaveCount(5)
+  await expect(all.locator('.side-line:visible')).toHaveCount(5)
+  await expect(all.locator('details .side-line')).toHaveCount(1)
   await shot('list')
   await all.locator('.side-line').filter({ hasText: parser.goal }).click()
   await panel.getByRole('button', { name: 'Bring back' }).click()

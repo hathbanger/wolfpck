@@ -62,3 +62,9 @@ test('an ended session says whether its goal was met, and only a proven one', ()
   assert.equal(label('returned'), 'Ended')
   assert.equal(label('sleeping'), 'Asleep')
 })
+
+test('waiting on a teammate shows who, how long and what is happening', () => {
+  const side = { state: 'waiting', waitingOn: [{ name: 'Porter', state: 'queued', at: 100 }] }
+  assert.equal(sideLabel(side, 100 + 143 * 60000), 'Waiting on Porter · 2h 23m')
+  assert.equal(sideWait(side), 'Question queued')
+})

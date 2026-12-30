@@ -159,7 +159,7 @@ export function checkProjectDirectoryScope(
   if (!root)
     throw new KitError(
       'setup_required',
-      'Choose a project directory as the Pack homebase.',
+      'No project directory is set for this Pack. Ask the owner to select the repository checkout as the Pack homebase, then retry. Changing GitHub permissions will not set the homebase.',
     )
   const dir = join(root, input.directory || '.')
   if (dir !== root && !dir.startsWith(root+'/'))

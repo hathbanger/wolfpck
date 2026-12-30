@@ -117,6 +117,12 @@ Tap the chat title to open **Switch chat**. Give a new group an optional name. T
 
 Type `/` at the start of a message to list the skills and extension tools this chat can use. Keep typing to filter by any part of the name, then tap a row to fill in the command. Add your request and send. In a group, a row names the members who can use it when not everyone can. The list is read from the server each time it opens, so it matches desktop. It needs a server with `chatCommands`.
 
+## Side sessions
+
+In an agent's own chat, type `/side` and a goal to start a side session: a copy of the agent that works on that goal beside the chat. Add files if it needs them. If it cannot start, your text and files stay in the chat box with the reason. This also needs a connection, because `/side` does not wait in the queue for messages written offline.
+
+Open side sessions show right above the chat box, the ones that need somebody first. Tap one to read its record, write to it, **Bring back** what it learned or **Stop** it. Type `/side` alone to list all of them, ended ones included. When one starts or ends, the line in the chat has **Open record**. Viewers can read side sessions, not start, write to or end them. Side sessions are off until the Pack's setting is on.
+
 ## Attachments
 
 Tap **+** and choose **View Library** to pick photos and videos without granting access to the rest of your library. **Show Recents** lets you grant access to selected photos or your library for the scrolling preview. Tap thumbnails in order, then **Add**. Use the camera tile for a photo, **Record an Audio Clip** for a voice recording or **Record a Video Clip** for a short video.

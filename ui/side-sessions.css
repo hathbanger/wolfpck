@@ -11,6 +11,11 @@
 .side-line > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-goal { flex: 0 1 auto; min-width: 5rem; color: var(--ink); }
 .side-line > .side-state { flex: none; }
+.side-strip .side-line[data-state='waiting'] > .side-state { max-width: 53%; font-variant-numeric: tabular-nums; }
+.side-strip .side-line[data-state='waiting'] > .side-wait { min-width: 0; flex: 0 0 auto; max-width: 25%; }
+.side-strip .side-line[data-state='waiting'] > .side-goal { min-width: 0; }
+.side-now[data-state='waiting'] { flex-wrap: wrap; overflow-wrap: anywhere; }
+.side-now[data-state='waiting'] > .side-wait { flex-basis: auto; }
 .side-wait { flex: 1 1 0; min-width: 0; }
 .side-wait::before { content: '·\00a0'; }
 /* A long goal gives way, so the line still says what it waits for. */

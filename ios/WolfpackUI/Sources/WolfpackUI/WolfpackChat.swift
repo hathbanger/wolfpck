@@ -129,6 +129,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         case approval(WolfpackMember, WolfpackAssignmentApproval)
         case teammates([WolfpackMember], state: TeammateState)
         case consultation([WolfpackConsultationParticipant])
+        case sideOutcome(String, side: String)
     }
 
     public struct Reaction: Identifiable, Sendable, Equatable {
@@ -317,6 +318,7 @@ public struct WolfpackChat: View {
             }
         }
         let commands: Commands?
+        let sides: SideSessionActions?
 
         public init(
             selectMember: @escaping (WolfpackMember) -> Void,
@@ -370,11 +372,13 @@ public struct WolfpackChat: View {
             sendToGroupMember: ((String, [WolfpackChatAttachment], WolfpackChatEntry.Quote?, WolfpackMember) async throws -> Void)? = nil,
             groupRoom: WolfpackGroupRoomActions? = nil,
             tagging: Tagging? = nil,
-            commands: Commands? = nil
+            commands: Commands? = nil,
+            sides: SideSessionActions? = nil
         ) {
             self.groupRoom = groupRoom
             self.tagging = tagging
             self.commands = commands
+            self.sides = sides
             self.selectMember = selectMember
             self.markRead = markRead
             self.rememberReading = rememberReading
@@ -441,6 +445,7 @@ public struct WolfpackChat: View {
     @State private var showsGroupRoom = false
     @State private var savingDraft = false
     @State private var sendError: String?
+    @State private var sideTarget: SideTarget?
     private let model: String?
     private let entries: [WolfpackChatEntry]
     private let personalWork: [WolfpackChatWorkItem]?
@@ -654,7 +659,7 @@ public struct WolfpackChat: View {
             }
             VStack(spacing: 0) {
                 header(palette)
-                    .fixedSize(horizontal: false, vertical: expandsWork)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let personalWork {
                     workSummary(personalWork, palette: palette)
                 }
@@ -705,12 +710,14 @@ public struct WolfpackChat: View {
                     .padding(.bottom, 7)
                     .frame(maxWidth: 846)
                 } else if isReadOnly {
+                    sideStrip(palette)
                     Text("Read-only access")
                         .font(WolfpackType.font(14, relativeTo: .footnote))
                         .foregroundStyle(palette.quiet)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                 } else {
+                    sideStrip(palette)
                     attachmentStaging(palette)
                     composerDock(palette)
                 }
@@ -797,6 +804,7 @@ public struct WolfpackChat: View {
             searchLocation = nil
             showsSearch = false
             openContent = nil
+            sideTarget = nil
             showsDraftEditor = false
             designReview = nil
             activityID = nil
@@ -865,6 +873,12 @@ public struct WolfpackChat: View {
                 composerDraft = updated
             } catch {
                 if !Task.isCancelled { attachmentError = error.localizedDescription }
+            }
+        }
+        .sheet(item: $sideTarget) { target in
+            if let sides = actions.sides {
+                SideSessionsSheet(actions: sides, agent: member.name, palette: palette,
+                                  close: { sideTarget = nil }, side: target.side)
             }
         }
         .sheet(isPresented: $showsHiddenMessages) {
@@ -2136,6 +2150,8 @@ public struct WolfpackChat: View {
             }
         case .sentMessages(let messages):
             SentMessagesView(messages: messages, palette: palette)
+        case .sideOutcome(let text, let side):
+            SideOutcomeRow(text: text, palette: palette, open: actions.sides == nil ? nil : { openSide(.init(side: side)) })
         case .question(let member, let question):
             VStack(alignment: .leading, spacing: 6) {
                 byline(member, timestamp: entry.timestamp, palette: palette)
@@ -2772,6 +2788,21 @@ public struct WolfpackChat: View {
         }
     }
 
+    @ViewBuilder private func sideStrip(_ palette: WolfpackPalette) -> some View {
+        if let sides = actions.sides {
+            SideSessionStrip(actions: sides, focused: composerFocused, typing: composerFocused && !composerDraft.text.isEmpty,
+                             palette: palette, open: openSide)
+                .id(sides.chat)
+                .padding(.horizontal, sizeClass == .compact ? 12 : 24)
+        }
+    }
+
+    private func openSide(_ target: SideTarget) {
+        restoreComposerFocus = false
+        composerFocused = false
+        sideTarget = target
+    }
+
     private func composerDock(_ palette: WolfpackPalette) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22)
         return VStack(spacing: 3) {
@@ -2863,6 +2894,8 @@ public struct WolfpackChat: View {
             if let sendError {
                 Text(sendError).font(WolfpackType.font(13, relativeTo: .caption))
                     .foregroundStyle(palette.quiet)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : nil)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 4)
             }
         }
@@ -2926,6 +2959,13 @@ public struct WolfpackChat: View {
             Button {
                 let outgoing = composerDraft
                 let recipient = groupRecipient
+                let sideGoal = actions.sides == nil ? nil : SideSessions.goal(in: text)
+                if sideGoal == "", outgoing.attachments.isEmpty {
+                    sendError = nil
+                    composerDraft.text = ""
+                    openSide(.init())
+                    return
+                }
                 savingDraft = true
                 sendError = nil
                 sendFeedback += 1
@@ -2933,7 +2973,10 @@ public struct WolfpackChat: View {
                 Task {
                     defer { savingDraft = false }
                     do {
-                        if !outgoing.mentions.isEmpty {
+                        if sideGoal != nil, let start = actions.sides?.start {
+                            // Not queued: a refused start leaves everything typed in the box, with the reason.
+                            try await start(text, outgoing)
+                        } else if !outgoing.mentions.isEmpty {
                             guard let tagging = actions.tagging else { throw AgentTagsUnavailable() }
                             try await tagging.send(text, AgentMentions.trimmed(outgoing.mentions, in: outgoing.text),
                                                    outgoing.attachments, outgoing.quote, recipient)

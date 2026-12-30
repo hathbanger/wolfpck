@@ -7,7 +7,7 @@ import { readSide } from '../side-read.ts'
 import { checkGoal } from '../side-goal.ts'
 import { bringBack, checkedEnough, checkEvidence, inheritSide, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
-import { repairRunning } from '../side-holds.ts'
+import { repairRunning, sideHolding } from '../side-holds.ts'
 import { githubItemLink } from './evidence-url.ts'
 import type { WaitCondition } from '../side-waits.ts'
 import { currentFacts, endSide, setWait, steerSide, unansweredThere, handOverWords } from '../side-work.ts'
@@ -45,6 +45,20 @@ export function holdForSide(inv: InvokeState): boolean | Promise<boolean> {
 export function claimPush({ p, c, key }: Pick<InvokeState, 'p' | 'c' | 'key'>, target: string) {
   const url = target.toLowerCase()
   const mine = p.rows('select task from segments where id=?', c.run)[0]?.task
+  // The original question can still be answered after its side quest takes back the PR.
+  // Recheck ownership at push time, including if this question only started after the handoff.
+  const question =
+    mine &&
+    p.rows(
+      `select lead.thread from background_assignments b join tasks lead on lead.id=b.lead
+    where b.child=? and b.fingerprint='side-question:'||b.child`,
+      mine,
+    )[0]
+  if (question && sideHolding(p, url)?.thread === question.thread)
+    throw new KitError(
+      'conflict',
+      'The side quest is working on this pull request. Send your findings back to it without pushing.',
+    )
   if (repairRunning(p, url, mine))
     throw new KitError(
       'conflict',

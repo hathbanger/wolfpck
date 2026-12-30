@@ -3,6 +3,7 @@ import { quoteSnippet } from './reply-preview.ts'
 
 export const sideLabels: Record<string, string> = {
   working: 'Working',
+  waiting: 'Waiting for a teammate',
   sleeping: 'Asleep',
   stuck: 'Stuck',
   'needs you': 'Needs you',
@@ -14,10 +15,17 @@ export const sideLabels: Record<string, string> = {
 }
 
 /** An ended one says whether its goal was met, where that is known. */
-export const sideLabel = ({ state, met }: Row): string =>
-  met === undefined || met === null ? sideLabels[state] : met ? 'Done' : 'Ended before it was done'
+export function sideLabel({ state, met, waitingOn }: Row, now = Date.now()): string {
+  if (met !== undefined && met !== null) return met ? 'Done' : 'Ended before it was done'
+  if (state !== 'waiting' || !waitingOn?.length) return sideLabels[state]
+  const { name, at } = waitingOn[0]
+  const who = waitingOn.length > 1 ? `${name} +${waitingOn.length - 1}` : name
+  const minutes = at == null ? 0 : Math.floor((now - at) / 60000)
+  const elapsed = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`
+  return 'Waiting on ' + who + (minutes > 0 ? ' · ' + elapsed : '')
+}
 
-const order = ['needs you', 'stuck', 'working', 'returning', 'stopping', 'sleeping']
+const order = ['needs you', 'stuck', 'waiting', 'working', 'returning', 'stopping', 'sleeping']
 export const needsAttention = (side: Row) => side.state === 'needs you' || side.state === 'stuck'
 
 /** Open sessions, the ones that need somebody first. */
@@ -67,6 +75,21 @@ const restarts: Record<string, (side: Row) => string> = {
 
 /** One short line for the owner. The note it wrote for itself is never part of it. */
 export function sideWait(side: Row): string {
+  if (side.state === 'waiting') {
+    const first = side.waitingOn?.[0]
+    if (!first) return ''
+    const phases: Record<string, string> = {
+      queued: 'Question queued',
+      awaiting_delivery: 'Sending question',
+      running: 'Checking now',
+      waiting_for_approval: 'Needs approval',
+      waiting_for_input: 'Needs an answer',
+      paused: 'Question paused',
+      waiting_for_teammate: 'Waiting for another teammate',
+      completed: 'Returning answer',
+    }
+    return phases[first.state] ?? 'Reply pending'
+  }
   if (side.state === 'needs you') {
     const asked = side.question ?? side.lastSaid
     return asked ? quoteSnippet(asked) : ''

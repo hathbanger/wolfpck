@@ -753,7 +753,11 @@ export async function pullRequest(
     baseline || behavior || syncBase || format || proof || reviewPolicy || c.care || c.issueBuild ||
     c.connectorOperator || c.connectorPublisher || c.batchReview || c.batchRepair ||
     !(c.privateAccess || (c.workHandoff && c.draftRequested))))
-    throw new KitError('denied','Hosted fixture fallback requires an explicitly authorized draft and one registered test at the inspected revision. An existing PR must already be a draft.','context')
+    throw new KitError('denied', (
+      !capability ? 'Hosted fixture fallback needs exactly one test registered for this repository and base branch.' :
+      !fixtureRequestAllowed(action,input.draft,currentPR) ? 'Hosted fixture fallback requires draft=true. An existing PR must already be a draft.' :
+      'Hosted fixture fallback is not available for this job or these request options.'
+    ) + ' For an ordinary local check, omit hostedFixtureFallback and use action=check with the relevant test paths. If that check reports a denied loopback bind, report no local pass and that hosted CI is still needed. Do not change the PR to qualify.', 'context')
   const hostedBaseRevision = capability && currentPR ? await targetRevision(hostedBase) : sha
   let hostedRequired = false
   async function verifyHostedRequirement() {
