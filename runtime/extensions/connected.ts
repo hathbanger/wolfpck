@@ -24,6 +24,7 @@ const remote = z.object({
   annotations: z.object({ readOnlyHint: z.boolean().optional() }).optional(),
 })
 const schemaLimit = 24_000
+const linearEndpoint = 'https://mcp.linear.app/mcp'
 
 export const namespace = (name: string, id: string) =>
   (name
@@ -72,12 +73,14 @@ export function remoteTools(space: string, listed: unknown): RemoteTool[] {
 }
 
 // Reads and changes share this surface. Whether a change may run is decided on each call.
-export function connectedAllowed(c: Principal, readOnly: boolean) {
+export function connectedAllowed(c: Principal, readOnly: boolean, url?: string) {
   if (c.actor === 'owner') return readOnly
+  // Only the paired owner's own turn can discover Linear reads. Never trust a server's display name.
+  const slackRead = !!c.slackOwnerDM && c.privateAccess && !c.scheduled && readOnly && url === linearEndpoint
   return (
     (c.privateAccess || !!c.ownerExecution) &&
     (readOnly || !c.readOnlyRole) &&
-    !c.externalConversation &&
+    (!c.externalConversation || slackRead) &&
     !c.telegramGuestLevel &&
     !c.telegramOwnerRepository &&
     !c.slackNotesOnly &&
@@ -135,11 +138,16 @@ function load(p: Pack) {
         label: row.name + ' (' + host + ')',
         verb: tool.readOnly ? 'read' : 'write',
         description: tool.description,
+        // Put the connected reader ahead of the optional team-key extension and issue-label tools.
+        search:
+          row.url === linearEndpoint && tool.readOnly && tool.name === 'ListIssues'
+            ? ['Linear issues', 'Linear tickets', 'Linear MCP']
+            : undefined,
         input: {},
         output: z.unknown(),
         timeoutMs: 90_000,
         newestRunOnly: true,
-        allowed: (c) => connectedAllowed(c, tool.readOnly),
+        allowed: (c) => connectedAllowed(c, tool.readOnly, row.url),
         run: async () => {
           throw Error('Connected tools run through their server')
         },

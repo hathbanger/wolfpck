@@ -47,8 +47,7 @@ export function slackReplyGuidance(p: Pack, thread: string) {
     : ''
 }
 
-// A paired owner may ask the Pack Librarian in a DM. Recheck the connector
-// and the exact durable incoming turn before reading shared project evidence.
+// Recheck the connector and the exact durable incoming turn before using owner-only tools.
 export function currentSlackOwnerDM(p: Pack,scope: NonNullable<Principal['slackOwnerDM']>) {
   const file = resolve(p.dir,'../../server/slack.json')
   try {
@@ -70,7 +69,9 @@ export function currentSlackOwnerChat(p: Pack, thread: string, origin: string, b
   return !slack || body.slackOwnerDM===1 && currentSlackOwnerDM(p,{team:slack.team,home:slack.home,origin,key:body.requestKey ?? origin})
 }
 
-export const slackOwnerActionGuidance = '\nThe paired Slack DM can check the configured Sentry alert channel and add an emoji to its latest alert. For these requests, use slack.channel in tracked work and report the exact alert link and verified result. To send something to a channel, use slack.post in tracked work and link the post. Use slack.edit or slack.delete on the original bot permalink for requested changes, never a replacement post. Use slack.status for permissions, slack.channels for discovery, slack.read for links, slack.reply for threads, slack.react for reactions and slack.upload for files. When someone cannot open a Page, use pages.access in tracked work: check it, then let in the person the owner named. For project questions, use knowledge.librarian when the owner asks for the Librarian or needs that shared Pack knowledge; cite its source paths.'
+export const slackOwnerActionGuidance =
+  '\nFor Linear and GitHub requests, check the current Pack tools in tracked work, including access questions. For Linear reads, use tools.find for Linear ListIssues or RetrieveEntities on mcp.linear.app and call the matching read with tools.call. A setup error from the separate linear.issues extension says nothing about the connected app. For GitHub, use github.issues for issues and PRs, github.repository for checks and the offered GitHub actions for requested changes. Verify access with a small read before reporting it.' +
+  '\nThe paired Slack DM can check the configured Sentry alert channel and add an emoji to its latest alert. For these requests, use slack.channel in tracked work and report the exact alert link and verified result. To send something to a channel, use slack.post in tracked work and link the post. Use slack.edit or slack.delete on the original bot permalink for requested changes, never a replacement post. Use slack.status for permissions, slack.channels for discovery, slack.read for links, slack.reply for threads, slack.react for reactions and slack.upload for files. When someone cannot open a Page, use pages.access in tracked work: check it, then let in the person the owner named. For project questions, use knowledge.librarian when the owner asks for the Librarian or needs that shared Pack knowledge; cite its source paths.'
 
 /** Only owner messages cross between channels. Keep any assistant response, private note,
  * and draft in the conversation where it was produced. */

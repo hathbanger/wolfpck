@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { currentSlackOwnerDM } from './slack-dm.ts'
 import type { Pack } from './store.ts'
 import {
   connectedTool,
@@ -309,7 +310,12 @@ function content(result: Row) {
 }
 
 export async function callConnected(call: Call & { tool: string; input: Row; writing: (fingerprint: string) => void }) {
-  const { p, c, signal, guard, input } = call
+  const { p, c, signal, input } = call
+  const guard = () => {
+    call.guard()
+    if (c.externalConversation && (!c.slackOwnerDM || !currentSlackOwnerDM(p, c.slackOwnerDM)))
+      throw new KitError('denied', 'The Slack owner pairing changed. Ask again from the paired DM.', 'context')
+  }
   const broker = reached(call.broker)
   guard()
   const current = () => connectedTool(call.tool)?.remote ?? deny()
@@ -366,6 +372,7 @@ export async function callConnected(call: Call & { tool: string; input: Row; wri
     call.writing(hashCodingInput(canonical(action)))
   }
   const reply = await broker('mcpCall', { ...target, tool: remote.tool.name, arguments: input }, signal)
+  if (c.externalConversation) guard()
   if (reply.failure) {
     drop(reply)
     failed(row, reply, write)
