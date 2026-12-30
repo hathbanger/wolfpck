@@ -1,4 +1,5 @@
 import { AccountSignedOut, ProviderStopped } from './account-errors.ts'
+import { automaticResume } from './allowance-notice.ts'
 import { AntigravityQuotaError } from './antigravity.ts'
 import { CodexRpcTimeout } from './codex.ts'
 import { conversationHasUnconfirmedEffects, memberHasUnconfirmedEffects } from './conversation-work.ts'
@@ -118,7 +119,7 @@ export function noteStop(p: Pack, t: Row, cause: StopCause, provider: string | n
   if (waiting(cause)) return waitNotes[cause]
   if (cause !== 'allowance' && cause !== 'provider') return ''
   const over = spent(p, t.root, cause, steps)
-  return over ? over + ' It now waits for you.' : 'Wolfpack will continue it shortly.'
+  return over ? over + ' It now waits for you.' : automaticResume
 }
 
 /** Whether this attempt only checked if a plan works again. The chat already says what the job is waiting for. */

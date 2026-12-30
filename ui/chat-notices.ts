@@ -1,4 +1,44 @@
 import { accountSignInExpired, accountSignInNeeded } from '../runtime/account-errors.ts'
+import { allowanceText, automaticResume, groupToolLimit } from '../runtime/allowance-notice.ts'
+import type { Row } from './cards'
+
+// Operate only on the visible timeline. Raw events remain available in task history.
+export function checkpointNotices(timeline: Row[]) {
+  const checkpoints = new Map<string, { last: Row; count: number }>()
+  const superseded = new Set<Row>()
+  for (const e of timeline) {
+    const checkpoint = e.body?.inputBudgetCheckpoint
+    if (e.kind !== 'status' || e.author !== 'system' || !e.task ||
+      !Number.isFinite(checkpoint?.input) || !Number.isFinite(checkpoint?.budget)) continue
+    const previous = checkpoints.get(e.task)
+    if (previous) superseded.add(previous.last)
+    checkpoints.set(e.task, { last:e, count:(previous?.count ?? 0) + 1 })
+  }
+  if (!checkpoints.size) return timeline
+  return timeline.filter(e => !superseded.has(e)).map(e => {
+    const group = checkpoints.get(e.task)
+    if (group?.last !== e) return e
+    const { input, budget } = e.body.inputBudgetCheckpoint
+    const saved = group.count === 1 ? 'a Codex checkpoint' : group.count+' Codex checkpoints'
+    const text = 'Wolfpack saved '+saved+' for this task. The last checkpoint followed '+
+      Math.round(input/1000)+'K input tokens against a '+Math.round(budget/1000)+'K budget.'
+    return { ...e, body:{ ...e.body, text } }
+  })
+}
+
+export function allowanceNotice(e: Row, tasks: Row[], events: Row[], group = false) {
+  const legacy = e.body.text === 'Root job budget exhausted'
+  if (e.kind !== 'error' || (!e.body.budgetLimit && !e.body.toolBudgetLimit && !legacy)) return
+  const task = tasks.find(t => t.id === e.task && t.thread === e.thread)
+  // Group retries share the allowance and its original notice across attempts.
+  if (group && e.body.toolBudgetLimit)
+    return { text:groupToolLimit, attempt:undefined, automatic:false }
+  const current = task && ['blocked','interrupted'].includes(task.state) &&
+    (e.body.budgetEpoch == null || e.body.budgetEpoch === task.epoch) &&
+    events.findLast(row => row.task === e.task && row.kind === 'error')?.id === e.id
+  const message = legacy ? 'This task reached its model-call or runtime allowance.' : String(e.body.text ?? '')
+  return { text:allowanceText(message, !!current), attempt:current ? task.epoch : undefined, automatic:message.includes(automaticResume) }
+}
 
 // Collapse notices in the transcript, without changing persisted events or turn state.
 export function duplicateSignInNotices(events: readonly {

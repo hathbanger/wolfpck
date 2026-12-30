@@ -319,6 +319,19 @@ test('an agent reads any finished job log with secrets removed, a watch included
   assert.equal(state.logs, reads)
 })
 
+test('agents only see the job evidence available to this assignment', async t => {
+  const {c,read,state} = fixture(t)
+  for (const restricted of [{...c, privateAccess:false}, {...c, externalConversation:true}]) {
+    const offer = toolPresentation(restricted, 'github.repository', catalog['github.repository'])
+    assert.equal(offer.input.safeParse({action:'job_log',job:job.id}).success,false)
+    assert.equal(offer.input.safeParse({action:'job_diagnostics',job:job.id}).success,true)
+    assert.doesNotMatch(offer.description,/job_log/)
+    assert.match(offer.description,/job_diagnostics/)
+    assert.notEqual((await read({action:'job_log',job:job.id},restricted)).outcome,'ok')
+  }
+  assert.equal(state.logs,0)
+})
+
 test('a watch reads another watched repository unless that is more private than its own', async t => {
   const {p,c} = fixture(t)
   const care = {...c,care:{...c.care!,repositories:[repo,'different/repo']}}

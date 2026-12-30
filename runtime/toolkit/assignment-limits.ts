@@ -1,4 +1,5 @@
 import { hasWorkspaceSession, KitError, sessionAllows, type Principal, type Row } from './contracts.ts'
+import { canReadFullJobLog } from './github-job-log.ts'
 
 // Wording for assignments whose host checks refuse part of what a tool generally offers.
 // Nothing here grants or removes access: checkHostAction and checkCommandSource decide every call.
@@ -26,6 +27,8 @@ export function scopedDescription(c: Principal, id: string, description: string)
   }
   if (id === 'github.watch' && c.care)
     return `Report the outcome of ${c.care.url}, or list its watch. report takes target, disposition and note. handled needs a fresh complete thread list, a reply and resolution on each thread, and none left open. waiting names the next dependency and picks what is missing in the missing field. needs_decision asks the owner one question about unresolved behavior. critical also takes impact and evidence.${c.care.reviewOnly ? ' After inspecting a failed Actions run that failed for a passing reason, rerun_failed takes target, revision, runId, attempt and note, once per run and revision.' : ''}`
+  if (id === 'github.repository' && !canReadFullJobLog(c))
+    return 'Read repository files, releases, workflows, runs and jobs. For CI, list jobs by run ID and use job_diagnostics with a job ID for the commit, failed steps and annotations. Full logs are unavailable here. Read files by path with base for a branch or revision for a commit SHA.'
   if (id === 'github.repository' && c.care)
     return `${description} You may read any file, commit, check or job in this repository.${c.care.unreadable?.includes('permissions') ? ' GitHub does not show this account the Actions settings of this repository.' : ''}`
   if (id === 'github.pull_request') {

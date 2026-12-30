@@ -1,5 +1,6 @@
 import { canRetryAccountError, legacyAccountError } from '../../runtime/account-errors'
 import { displayTime } from '../display-time'
+import { allowanceNotice } from '../chat-notices'
 import { Button } from '../Button'
 import type { ShellState } from './useShell'
 import type { ChatEventsState } from './chatEvents'
@@ -29,21 +30,19 @@ export function noticeContent({
   const { tasks } = talk
   const { latestBlockedError, currentTask } = progress
 
+  const allowance = allowanceNotice(e, tasks, talk.events, !!shell.group)
   const text =
-    e.body.text === legacyAccountError
+    allowance?.text ??
+    (e.body.text === legacyAccountError
       ? 'Codex stopped before returning a complete reply.'
-      : e.body.text === 'Root job budget exhausted'
-        ? 'This task reached its model-call or runtime allowance.'
-        : (e.body.text ??
-          (e.kind === 'switch'
-            ? 'Conversation binding changed to ' + e.body.to.provider + ' / ' + e.body.to.model
-            : e.kind === 'decision'
-              ? 'Design decision saved'
-              : ''))
+      : (e.body.text ??
+        (e.kind === 'switch'
+          ? 'Conversation binding changed to ' + e.body.to.provider + ' / ' + e.body.to.model
+          : e.kind === 'decision'
+            ? 'Design decision saved'
+            : '')))
   const repairAgent = e.body.repairAgent && member(e.body.repairAgent)
-  const continueTask =
-    (e.body.budgetLimit || e.body.text === 'Root job budget exhausted') &&
-    tasks.some((t) => t.id === e.task && ['blocked', 'interrupted'].includes(t.state))
+  const continueTask = allowance?.attempt !== undefined
   const recoverTask = latestBlockedError?.id === e.id
   if (
     !String(text).trim() &&
@@ -75,13 +74,17 @@ export function noticeContent({
         </Button>
       )}
       {text}
-      {continueTask && <Button onClick={() => act('retry', { id: e.task })}>Continue task</Button>}
+      {continueTask && (
+        <Button onClick={() => act('retry', { id: e.task, thread, attempt: allowance.attempt })}>
+          {allowance.automatic ? 'Continue now' : 'Continue task'}
+        </Button>
+      )}
       {recoverTask && (
         <span className="chat-next-actions" role="group" aria-label="Task recovery">
           {e.body.providerLimit === 'antigravity' && agent && (
             <Button onClick={() => M('Conversation binding')}>Switch work model</Button>
           )}
-          {!e.body.budgetLimit && e.body.text !== 'Root job budget exhausted' && (
+          {(!allowance || (e.body.toolBudgetLimit && !continueTask)) && (
             <Button onClick={() => act('retry', { id: e.task, thread, attempt: currentTask?.epoch })}>
               {canRetryAccountError(e.body.text) ? 'Retry this message' : 'Retry task'}
             </Button>

@@ -114,6 +114,33 @@ function setup(t: TestContext, replies: Partial<Record<string, (input: Row) => R
 }
 const edit = (after: string) => ({ path: 'src/a.ts', before: 'one', after })
 
+test('PR log uses authorized job diagnostics in a restricted session, including searches', async (t) => {
+  const { pr, sent } = setup(t, {
+    'github.repository': () => ({
+      items: [
+        { step: 3, name: 'Build' },
+        { path: 'check.ts', line: 9, message: 'type mismatch' },
+      ],
+    }),
+  })
+  const result = await pr({ action: 'log', pr: url, find: 'mismatch' }, { privateAccess: false })
+  assert.equal(result.outcome, 'ok')
+  assert.match(result.summary, /diagnostics/i)
+  assert.match((result.data as Row).text, /type mismatch/)
+  assert.doesNotMatch((result.data as Row).text, /Build/)
+  assert.deepEqual(sent('github.repository'), [{ action: 'job_diagnostics', job: 51 }])
+})
+
+test('PR log passes through denied diagnostics without trying the raw log', async (t) => {
+  const { pr, sent } = setup(t, {
+    'github.repository': () => ({ outcome: 'denied', summary: 'Job unavailable' }),
+  })
+  const result = await pr({ action: 'log', pr: url }, { privateAccess: false })
+  assert.equal(result.outcome, 'denied')
+  assert.equal(result.summary, 'Job unavailable')
+  assert.deepEqual(sent('github.repository'), [{ action: 'job_diagnostics', job: 51 }])
+})
+
 test('status says what blocks the merge and numbers what the other actions take', async (t) => {
   const { pr } = setup(t)
   const { data, outcome } = await pr({ action: 'status', pr: url })

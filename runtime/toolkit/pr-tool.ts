@@ -7,6 +7,7 @@ import { prNext, prProblems, type PrFacts } from '../pr-next.ts'
 import type { Pack } from '../store.ts'
 import { KitError, toolSpec, type envelope, type Principal, type Row, type ToolId } from './contracts.ts'
 import { githubItemLink } from './evidence-url.ts'
+import { canReadFullJobLog } from './github-job-log.ts'
 import { describeInputError } from './input-errors.ts'
 import { earlierDraft, savedDraftHint } from './pr-drafts.ts'
 import { pinRevision, pinnedRevision } from './read-pins.ts'
@@ -357,6 +358,23 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       const failing = seen.checks
         .filter((check) => failedCheck(check.state) && (check.job || check.report))
         .sort((a, b) => Number(!!b.job) - Number(!!a.job))
+      if (!canReadFullJobLog(c)) {
+        if (a.more) throw new KitError('failed', 'Job diagnostics have no further pages.')
+        const checks = !a.check && !a.find && failing.length ? failing.slice(0, 3) : [pickCheck(seen, a.check)]
+        const parts = []
+        for (const check of checks) {
+          if (!check.job) {
+            parts.push(check.name + ' has no Actions job. ' + (check.url ?? ''))
+            continue
+          }
+          const page = await step('github.repository', { action: 'job_diagnostics', job: check.job })
+          const lines = [page.text, ...(page.items ?? []).map((item: Row) => JSON.stringify(item))].filter(
+            (line): line is string => !!line && (!a.find || line.toLowerCase().includes(a.find.toLowerCase())),
+          )
+          parts.push(check.name + '\n' + (lines.join('\n').slice(0, 3000) || 'No matching diagnostics.'))
+        }
+        return answer(url, 'Job diagnostics only. Full logs are unavailable in this assignment.', parts.join('\n\n'))
+      }
       if (!a.more && !a.check && !a.find && failing.length > 1) {
         const parts: string[] = []
         let read = 0

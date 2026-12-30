@@ -35,6 +35,8 @@ if (values.remove) {
     'scripts/rsi/run.ts',
     'scripts/rsi/render.ts',
     'scripts/rsi/evaluate.ts',
+    'scripts/rsi/session-signals.ts',
+    'runtime/allowance-notice.ts',
     'scripts/rsi/ledger.ts',
     'runtime/apps/repair-learning.ts',
     'runtime/apps/repair-outcomes.ts',

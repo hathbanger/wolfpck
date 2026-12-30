@@ -30,6 +30,8 @@ export async function packSchemaTool(inv: InvokeState): Promise<void> {
         const out = t === 'pack.schema' ? packSchema(p, inv.a.table) : await packQuery(p, inv.a.sql, inv.a.limit ?? 100)
         inv.result.data = out
         inv.result.summary = 'rows' in out ? out.rows.length + (out.truncated ? '+' : '') + ' rows in ' + out.ms + ' ms' : out.tables.length + ' tables'
+        if ('tables' in out && inv.a.table && out.tables[0]?.table !== inv.a.table)
+          inv.result.summary = 'There is no table named '+inv.a.table+'. Showing the columns of '+out.tables[0].table+'. Use that name in SQL.'
       } catch (e) {
         if (!(e instanceof QueryError)) throw e
         if (t !== 'pack.query' || !e.schemaIssue) throw new KitError('failed', e.message)

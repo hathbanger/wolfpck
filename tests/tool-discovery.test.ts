@@ -336,6 +336,29 @@ test('teammate identity inputs agree across direct tools, exact and ranked disco
   }
 })
 
+test('common schema guesses return the verified table and columns without granting another read', async t => {
+  const {p, principal, close} = setup()
+  t.after(close)
+  for (const [table, actual, column] of [
+    ['tool_invocations', 'kit_activity', 'outcome'], ['tool_calls', 'kit_activity', 'tool'],
+    ['messages', 'events', 'kind'], ['watches', 'github_watches', 'url'], ['members', 'agents', 'name'],
+  ]) {
+    const receipt = await invoke(p, principal, 'pack.schema', {table})
+    assert.equal(receipt.outcome, 'ok', receipt.summary)
+    assert.ok(receipt.summary.includes(actual) && receipt.summary.includes(table))
+    const [found] = (receipt.data as Row).tables
+    assert.equal(found.table, actual)
+    assert.ok(found.columns.some((item: Row) => item.name === column))
+  }
+  for (const table of ['watering_rooms', 'toolkit_failure_inputs', 'a_made_up_table', 'constructor']) {
+    const unknown = await invoke(p, principal, 'pack.schema', {table})
+    assert.equal(unknown.outcome, 'failed')
+    assert.equal(unknown.data, null)
+  }
+  p.run('insert into kit_denials values(?,?)', principal.member, 'pack.schema')
+  assert.equal((await invoke(p, principal, 'pack.schema', {table:'messages'})).outcome, 'denied')
+})
+
 test('the default tool surface is a fraction of the catalog and older native threads are marked for a fresh session', (t) => {
   const { p, close } = setup()
   t.after(close)

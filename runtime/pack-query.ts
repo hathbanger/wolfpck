@@ -109,6 +109,13 @@ export function packQueryRepair(p: Pack, sql: string, issue: SchemaIssue) {
   return {issue, ...(matches.length ? {matchingTables:matches} : {}), next}
 }
 
+// Common names in owner requests. Only schema discovery resolves these hints.
+// SQL still needs the actual table name, and a real table always takes precedence.
+const schemaHints = new Map([
+  ['tool_invocations', 'kit_activity'], ['tool_calls', 'kit_activity'],
+  ['messages', 'events'], ['watches', 'github_watches'], ['members', 'agents'],
+])
+
 export function packSchema(p: Pack, table?: string) {
   const tables = tableNames(p)
   const describe = (name: string) => {
@@ -116,8 +123,9 @@ export function packSchema(p: Pack, table?: string) {
     return { table: name, columns: columns.map((c) => ({ name: c.name, type: c.type, ...(c.pk ? { primaryKey: true } : {}), ...(hiddenColumn.test(c.name) ? { hidden: true } : {}) })) }
   }
   if (table) {
-    if (!tables.includes(table)) throw new QueryError('This table is unavailable. Call pack.schema without a table to list them.')
-    return { tables: [describe(table)] }
+    const name = tables.includes(table) ? table : schemaHints.get(table.toLowerCase())
+    if (!name || !tables.includes(name)) throw new QueryError('This table is unavailable. Call pack.schema without a table to list them.')
+    return { tables: [describe(name)] }
   }
   return {
     tables: tables.map((name) => ({ table: name, columns: (p.rows('select name from pragma_table_info(?)', name) as { name: string }[]).map((c) => c.name).join(', ') })),

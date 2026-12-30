@@ -192,9 +192,11 @@ test('the engine says why a job that got nowhere will not continue', async (t) =
   }
   await f.run(spent)
   assert.match(f.errors()[0].text, /Wolfpack will continue it shortly/)
+  assert.doesNotMatch(f.errors()[0].text, /Continue it with a fresh allowance/)
   assert.equal(f.later(), 1)
   await f.run(spent)
   assert.match(f.errors()[1].text, /finished no further step\. It now waits for you/)
+  assert.match(f.errors()[1].text, /Continue it with a fresh allowance/)
   assert.equal(f.later(5 * hour), 0)
 })
 

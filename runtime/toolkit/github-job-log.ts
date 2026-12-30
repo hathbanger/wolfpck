@@ -1,4 +1,11 @@
-import { scrub, type Row } from './contracts.ts'
+import { scrub, type Principal, type Row } from './contracts.ts'
+
+// Keep discovery and the PR shortcut in sync with the repository handler.
+// The handler still enforces the restriction on every call.
+export function canReadFullJobLog(c: Principal) {
+  return !!c.privateAccess && !c.externalConversation && !c.publicIssueOnly && !c.authenticatedIssue &&
+    !c.slackOperator && !c.telegramGuestLevel && !c.connectorOperator && !c.connectorPublisher
+}
 
 const timestamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s+(.*)$/
 const playwrightCase = /^(?:[✘×●]\s+|\d+\)\s+)(?:\[[^\]\r\n]{1,60}\] › )?[^›\s]+\.[cm]?[jt]sx?:\d{1,7}:\d{1,7} › (.+)$/u

@@ -9,6 +9,12 @@ open "$HOME/.wolfpack/harness-eval/rsi/index.html"
 
 Pass `--out /path/to/private-directory` for a separate report. Keep reports private. They contain Pack names, PR numbers, short revisions and counts. Prompts, repository paths, thread text and test paths stay out of the report. The journal identifies each Pack, watch, revision and path combination by a digest.
 
+## Recurring session issues
+
+Compare the last day or week with the preceding period. The first two rows count tasks with non-watch Codex checkpoints or contradictory budget instructions. The other rows count root jobs with denied full log reads, unknown Pack tables or missing workflow files. Repeats count tasks or jobs with at least two occurrences of the same signal within each period. A checkpoint records the work even when chat groups the notices. Workflow counts require a retained, readable input. The Packs column shows how many databases have the required tables.
+
+Start with the largest repeat count, replay an example and check the same row after the fix has run for a full window. Compare workloads before attributing a change to the fix. Counts can include several builds. These rows do not change permissions, score correctness or enable reminders.
+
 ## Refresh on a Mac
 
 ```sh

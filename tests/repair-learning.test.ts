@@ -19,6 +19,7 @@ import { observePublication } from '../runtime/apps/repair-verification.ts'
 import { day, evaluate, replay } from '../scripts/rsi/evaluate.ts'
 import { record, collect } from '../scripts/rsi/ledger.ts'
 import { render } from '../scripts/rsi/render.ts'
+import { countSignals, signalCounts } from '../scripts/rsi/session-signals.ts'
 
 const head = 'a'.repeat(40)
 const start = 1_000_000_000
@@ -318,5 +319,60 @@ test('a Pack records both trial arms, isolates manual work, retains failures and
   const journal = new DatabaseSync(':memory:')
   const html = render(report, record(journal, evidence, at))
   journal.close()
+  assert.match(html, /Recurring session issues/)
+  assert.match(html, /Missing workflow file/)
   assert.doesNotMatch(html, /<bad & name>|calculator\.test|org\/demo|Run unit tests/)
+})
+
+test('session report counts repeats within a Pack and period and omits text and paths', (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(`create table events(task,author,kind,body,at);
+    create table watch_care_jobs(task);
+    create table kit_activity(id,root,tool,at);
+    create table toolkit_failures(invocation,detail);
+    create table toolkit_failure_inputs(invocation,input);
+    insert into watch_care_jobs values('care');
+    insert into events values
+      ('care','system','status','{"inputBudgetCheckpoint":{}}',10),
+      ('private','system','status','{"inputBudgetCheckpoint":{}}',10),
+      ('private','system','status','{"inputBudgetCheckpoint":{}}',11),
+      ('other','system','status','{"inputBudgetCheckpoint":{}}',12),
+      ('auto','system','error','{"budgetLimit":true,"text":"Wolfpack will continue it shortly."}',10),
+      ('both','system','error','{"toolBudgetLimit":true,"text":"Continue this task to use a fresh allowance. Wolfpack will continue it shortly."}',10);
+    insert into kit_activity values
+      (1,'private','github.repository',10),(2,'private','github.repository',11),
+      (3,'other','github.repository',9),(4,'private','pack.schema',10),
+      (5,'private','github.repository',10),(6,'private','github.repository',11),
+      (7,'other','github.repository',10);
+    insert into toolkit_failures values
+      (1,'Full job logs are not available in this kind of chat. Use job_diagnostics.'),
+      (2,'Full job logs are not available in this kind of chat. Use job_diagnostics.'),
+      (3,'Full job logs are not available in this kind of chat. Use job_diagnostics.'),
+      (4,'This table is unavailable. Call pack.schema.'),
+      (5,'This path does not exist at the selected revision.'),
+      (6,'This path does not exist at the selected revision.'),
+      (7,'This path does not exist at the selected revision.');
+    insert into toolkit_failure_inputs values
+      (5,'{"path":".github/workflows/private.yaml"}'),(6,'{"path":"docs/private.yml"}'),(7,'{"path":');`)
+  const totals = signalCounts()
+  countSignals(db, 10, 12, totals)
+  assert.deepEqual(
+    totals.map(({ key, affected, repeated }) => [key, affected, repeated]),
+    [
+      ['checkpoints', 1, 1],
+      ['allowance', 1, 0],
+      ['logs', 1, 1],
+      ['schema', 1, 0],
+      ['workflow', 1, 0],
+    ],
+  )
+  db.exec('drop table toolkit_failure_inputs; drop table watch_care_jobs')
+  countSignals(db, 10, 12, totals)
+  assert.deepEqual(
+    totals.map(({ sources }) => sources),
+    [1, 2, 2, 2, 1],
+  )
+  assert.equal(totals.find((s) => s.key === 'schema')?.repeated, 0)
+  assert.doesNotMatch(JSON.stringify(totals), /private|continue|\.yaml/)
 })

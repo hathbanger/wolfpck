@@ -9,6 +9,7 @@ import {
   type Check,
 } from '../../runtime/apps/repair-learning.ts'
 import { collect, type Evidence } from './ledger.ts'
+import { countSignals, signalCounts } from './session-signals.ts'
 import { repairRounds, score, compareTrial, hasTrialSchema, type Round } from '../../runtime/apps/repair-outcomes.ts'
 
 export const day = 86400000
@@ -166,6 +167,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
   const windows = [1, 7].map((days) => ({
     days,
     conflictHolds: null as number | null,
+    sessions: [signalCounts(), signalCounts()],
     owners: [
       { jobs: 0, completed: 0, asked: 0 },
       { jobs: 0, completed: 0, asked: 0 },
@@ -212,6 +214,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
         }
         for (const [i, total] of owners.entries()) {
           const to = now - i * days * day
+          countSignals(db, to - days * day, to, window.sessions[i])
           const row = ownerJobs(db, to - days * day, to)
           total.jobs += row.jobs
           total.completed += row.completed
@@ -224,7 +227,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
     }
   }
   if (!sources) throw Error('No Pack databases found.')
-  const periods = windows.map(({ days, owners, conflictHolds }) => {
+  const periods = windows.map(({ days, owners, conflictHolds, sessions }) => {
     const start = now - days * day,
       active = all.filter((r) => r.at >= start)
     const eligible = baseline.filter((x) => x.at >= start)
@@ -237,6 +240,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
       days,
       owners,
       conflictHolds,
+      sessions,
       score: score(active),
       previous: score(all.filter((r) => r.at >= start - days * day && r.at < start)),
       predictions: {

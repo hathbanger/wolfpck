@@ -6,10 +6,17 @@ import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { failTurn } from '../runtime/turn/failure.ts'
 import { tempPack } from './fixtures/pack.ts'
 
-function job(t: TestContext) {
+function job(t: TestContext, group = false) {
   const { p, threads } = tempPack(t, { agents: ['Lead', 'Helper'] })
   p.run('update kit_settings set budget=1')
-  p.message(threads.Lead, 'Build the importer')
+  let thread = threads.Lead
+  if (group) {
+    thread = randomUUID()
+    const members = [threads.Lead, threads.Helper].map((id) => p.one('select owner from threads where id=?', id).owner)
+    p.run('insert into threads(id,owner,peer) values(?,?,null)', thread, members[0])
+    p.run('insert into groups(id,members) values(?,?)', thread, JSON.stringify(members))
+  }
+  p.message(thread, 'Build the importer')
   // A turn for the next queued task, or a named one the test starts itself.
   const turn = (id?: string) => {
     if (id) p.run("update tasks set state='running',epoch=epoch+1 where id=?", id)
@@ -55,6 +62,7 @@ test('a lead run that fails after spending the allowance gives one notice, and C
   f.fail(lead.task)
   assert.equal(f.notices(), 1)
   assert.equal(f.latestError().toolBudgetLimit, true)
+  assert.equal(f.latestError().budgetEpoch, lead.task.epoch)
   assert.equal(noticeToolLimit(f.p, lead.task, lead.run), true)
   assert.equal(f.notices(), 1)
   f.p.retry(lead.task.id, true)
@@ -63,6 +71,23 @@ test('a lead run that fails after spending the allowance gives one notice, and C
   f.fail(lead.task)
   assert.equal(f.notices(), 1)
   assert.equal(f.latestError().toolBudgetLimit, undefined)
+})
+
+test('a group retry keeps one Toolkit notice and does not promise a new allowance', async (t) => {
+  const f = job(t, true)
+  const lead = f.turn()
+  assert.equal(await lead.read(), 'ok')
+  assert.equal(await lead.read(), 'limited')
+  f.fail(lead.task)
+  assert.equal(f.latestError().toolBudgetLimit, true)
+  assert.doesNotMatch(f.latestError().text, /Continue this task/)
+  f.p.retry(lead.task.id, true)
+  const retry = f.turn()
+  assert.equal(retry.task.epoch, lead.task.epoch + 1)
+  assert.equal(await retry.read(), 'limited')
+  assert.equal(noticeToolLimit(f.p, retry.task, retry.run), true)
+  assert.equal(f.notices(), 1)
+  assert.equal(f.p.one('select count(*) n from job_budget_renewals').n, 0)
 })
 
 test('a failure after the settle path already posted the notice adds no second one', async (t) => {

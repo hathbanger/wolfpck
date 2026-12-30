@@ -9,6 +9,7 @@ import { failWorkWatchDelivery } from '../work-watches.ts'
 import { obsoleteConversationAttempt, switchWaitingConversationWork } from '../conversation-work.ts'
 import { recordTaskInbox, supersededReview } from '../task-inbox.ts'
 import { JobBudgetError } from '../store.ts'
+import { allowanceText } from '../allowance-notice.ts'
 import { noticeToolLimit } from '../job-budget-renewals.ts'
 import { goalForTask } from '../durable-goals.ts'
 import { renewSpentWindow, unsettledState } from '../open-questions.ts'
@@ -198,8 +199,8 @@ export function failTurn(turn: Turn, plan: TurnSelection, e: unknown) {
             ? { repairWorkspace: true }
             : {}),
         text: [
-          failure,
-          after,
+          budgetLimit ? allowanceText([failure, after].filter(Boolean).join(' ')) : failure,
+          !budgetLimit && after,
           restoreBinding ? 'Restored ' + JSON.parse(ch.previous_binding).model + ' for this conversation.' : '',
         ]
           .filter(Boolean)

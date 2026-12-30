@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { specialist, teammateMember } from './tools/fields.ts'
+import { canReadFullJobLog } from './github-job-log.ts'
 import { hasWorkspaceSession, prAction, type Principal } from './contracts.ts'
 
 // The dispatcher still checks each request, including its target and revision.
@@ -26,7 +27,7 @@ export const dependencyQuestions = [...buildQuestions, 'recommendation']
 
 export function assignmentOptions(c: Principal, id: string, tool: z.ZodType, readActions?: readonly string[]) {
   if (!(tool instanceof z.ZodObject)) return tool
-  const input = c.care ? without(tool, watchFields[prAction(id) ? 'github.pull_request' : id] ?? []) : tool
+  let input = c.care ? without(tool, watchFields[prAction(id) ? 'github.pull_request' : id] ?? []) : tool
   if (id === 'computer.run' && !hasWorkspaceSession(c)) return input.extend({ location: z.enum(['inputs']).optional() })
 
   if (id === 'team.consult') {
@@ -64,9 +65,14 @@ export function assignmentOptions(c: Principal, id: string, tool: z.ZodType, rea
     if (c.care) restrict(watchIssueActions)
   }
   if (id === 'github.watch' && c.care) restrict(c.care.reviewOnly ? watchActions : watchActions.slice(0, 2))
-  if (id === 'github.repository' && c.care?.unreadable?.length) {
-    const offered: string[] = (input.shape.action as z.ZodOptional<z.ZodEnum>).unwrap().options.map(String)
-    restrict(offered.filter((action) => !c.care!.unreadable!.includes(action)))
+  if (id === 'github.repository') {
+    const unavailable = new Set(c.care?.unreadable)
+    if (!canReadFullJobLog(c)) unavailable.add('job_log')
+    if (unavailable.size) {
+      const offered = (input.shape.action as z.ZodOptional<z.ZodEnum>).unwrap().options.map(String)
+      restrict(offered.filter((action) => !unavailable.has(action)))
+    }
+    if (unavailable.has('job_log')) input = without(input, ['find'])
   }
   if (id === 'github.pull_request') {
     if (c.batchReview) restrict(reviewActions)

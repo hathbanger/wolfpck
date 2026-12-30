@@ -1,5 +1,5 @@
 import { githubItemLink } from './evidence-url.ts'
-import { failedStepExcerpts, jobLogPage } from './github-job-log.ts'
+import { canReadFullJobLog, failedStepExcerpts, jobLogPage } from './github-job-log.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -38,7 +38,7 @@ export const missingPathReason = 'This path does not exist at the selected revis
 /** Names in the last folder that exists, so a wrong path comes back with a path that works. */
 export class MissingPath extends KitError {
   readonly near: string
-  constructor(folder: string, wanted: string, names: string[], elsewhere: string[] = []) {
+  constructor(folder: string, wanted: string, names: string[], elsewhere: string[] = [], workflow = false) {
     const stem = wanted.toLowerCase()
     const close = names
       .map((name) => {
@@ -51,11 +51,21 @@ export class MissingPath extends KitError {
       .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
       .slice(0, 3)
       .map(({ name }) => (folder ? folder + '/' : '') + name)
-    const near = elsewhere.length
+    const workflows = workflow && folder === '.github/workflows'
+      ? names.filter(name => /\.ya?ml$/i.test(name)).sort().slice(0, 5)
+      : []
+    const suggestions = elsewhere.length
       ? ' Same name elsewhere: ' + elsewhere.slice(0, 3).join(', ') + '.'
       : close.length
       ? ' Closest paths: ' + close.join(', ') + '.'
+      : workflows.length
+      ? ' Workflows here include ' + workflows.join(', ') + '.'
+      : workflow
+      ? ''
       : ' List ' + (folder || 'the top folder') + ' to see what is there.'
+    const near = workflow
+      ? suggestions + ' Required workflows can be defined in another repository. Check the source of the required workflow.'
+      : suggestions
     super('failed', missingPathReason + near)
     this.near = near
   }
@@ -399,7 +409,11 @@ export async function inspectPath(
       const folder = components.slice(0, index).join('/')
       const start = folder ? folder.length + 1 : 0
       const names = readableNames(tree.tree, folder).map((name) => name.slice(start))
-      throw new MissingPath(folder, components[index], names, await sameNameElsewhere(api, revision, components, signal))
+      // Actions only discovers workflow files directly under .github/workflows.
+      // A recursive lookup can point at an unrelated file in a different folder.
+      const workflow = /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(path)
+      const elsewhere = workflow ? [] : await sameNameElsewhere(api, revision, components, signal)
+      throw new MissingPath(folder, components[index], names, elsewhere, workflow)
     }
     sha = entry.sha
     if (entry.type === 'tree' && entry.mode === '040000') continue
@@ -778,10 +792,7 @@ export async function inspectRepository(
     ].filter(Boolean).join(' ')
     if (moved) text = [text,moved].filter(Boolean).join(' ')
   } else if (action === 'job_log') {
-    if (
-      c.externalConversation || c.publicIssueOnly || c.authenticatedIssue || c.slackOperator ||
-      c.telegramGuestLevel || c.connectorOperator || c.connectorPublisher || !c.privateAccess
-    )
+    if (!canReadFullJobLog(c))
       throw new KitError('denied', 'Full job logs are not available in this kind of chat. Use job_diagnostics.', 'context')
     if (!Number.isSafeInteger(a.job) || a.job < 1)
       throw new KitError('failed', 'Choose a job ID. List them with action=jobs and the run ID.')

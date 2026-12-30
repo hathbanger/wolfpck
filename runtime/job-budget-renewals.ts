@@ -1,5 +1,6 @@
 import type { Pack } from './store.ts'
 import { noteStop } from './run-stops.ts'
+import { allowanceText, groupToolLimit } from './allowance-notice.ts'
 import { toolCallActivity } from './toolkit/schema.ts'
 
 export function migrateJobBudgetRenewals(p:Pack) {
@@ -66,11 +67,14 @@ export function noticeToolLimit(p:Pack, t:Record<string, any>, segment:string) {
   if (p.rows(`select 1 from events e join tasks x on x.id=e.task
     where ${scope} and e.kind='error' and json_extract(e.body,'$.toolAllowance')=?`,
     t.root,turn,turn,allowance).length) return own
+  const group = p.rows('select 1 from groups where id=?',t.thread).length
+  const message = group ? groupToolLimit : 'Toolkit allowance exhausted. Continue this task to use a fresh allowance.'
   p.event(t.thread, t.id, 'system', 'error', {
     toolBudgetLimit: true,
+    budgetEpoch: t.epoch,
     toolAllowance: allowance,
     cause: 'allowance',
-    text: ['Toolkit allowance exhausted. Continue this task to use a fresh allowance.', noteStop(p, t, 'allowance')].filter(Boolean).join(' '),
+    text: allowanceText([message, noteStop(p, t, 'allowance')].filter(Boolean).join(' ')),
   })
   return true
 }

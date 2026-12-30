@@ -1,4 +1,4 @@
-import { duplicateSignInNotices } from '../chat-notices'
+import { checkpointNotices, duplicateSignInNotices } from '../chat-notices'
 import { liveMessageSlot } from '../live-message-slot'
 import type { Row } from '../cards'
 import { receiptInsertionIndex } from '../receipt-position'
@@ -109,7 +109,7 @@ export function chatTimelineEntries({
         })
     }
   }
-  return { showTeamConsultations, timeline, ownerChat, orchestration, duplicateNotices }
+  return { showTeamConsultations, timeline: checkpointNotices(timeline), ownerChat, orchestration, duplicateNotices }
 }
 
 export type ChatTimelineEntriesState = ReturnType<typeof chatTimelineEntries>

@@ -1,5 +1,6 @@
 import type { Evaluation } from './evaluate.ts'
 import type { Journal } from './ledger.ts'
+import { signals } from './session-signals.ts'
 
 function escape(s: string) {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
@@ -21,7 +22,7 @@ function change(a: number | null, b: number | null) {
   return (d > 0 ? '+' : '') + d.toFixed(1) + ' pp vs prior period'
 }
 
-function period(p: Evaluation['periods'][number]) {
+function period(p: Evaluation['periods'][number], sources: number) {
   const {
     score: s,
     previous: b,
@@ -57,6 +58,20 @@ function period(p: Evaluation['periods'][number]) {
         <hr><h3>Restart interruptions</h3><p>${n(s.pauses)} stopped calls near a recorded pause used ${n(s.pausedInput)} uncached input tokens. Some work may have been reused.</p>
       </article>
     </div>
+    <article>
+      <h3>Recurring session issues</h3>
+      <p>Each row counts tasks for chat notices or jobs for tool failures. A repeat means the same issue happened at least twice in that task or job during the period.</p>
+      <div class="scroll"><table><thead><tr><th>Signal</th><th>Affected</th><th>Prior</th><th>With repeats</th><th>Prior repeats</th><th>Packs</th></tr></thead><tbody>
+      ${p.sessions[0]
+        .map(({ key, affected, repeated, sources: covered }, i) => {
+          const before = p.sessions[1][i]
+          const count = (v: number) => n(covered ? v : null)
+          return `<tr><td>${signals[key]}</td><td>${count(affected)}</td><td>${count(before.affected)}</td><td>${count(repeated)}</td><td>${count(before.repeated)}</td><td>${covered} / ${sources}</td></tr>`
+        })
+        .join('')}
+      </tbody></table></div>
+      <p>Checkpoints count underlying saves outside automated watch care, even when chat groups them. Missing workflows need a recorded path. Counts include older builds and vary with workload.</p>
+    </article>
   </section>`
 }
 
@@ -97,7 +112,7 @@ export function render(report: Evaluation, j: Journal) {
     <div><strong>${trial.control.prs + trial.hint.prs ? trial.control.sustained + trial.hint.sustained : 'No trial yet'}</strong>
     <small>${trial.control.prs + trial.hint.prs ? 'PRs green twice, 24h apart' : 'Effect on repairs unmeasured'}</small></div></div></div>
   <nav><h2>Outcomes &amp; efficiency</h2><div><button data-window="1" aria-pressed="false">24 hours</button><button data-window="7" aria-pressed="true">7 days</button></div></nav>
-  ${report.periods.map(period).join('')}
+  ${report.periods.map((p) => period(p, report.sources)).join('')}
   <div class="grid pair"><article><h2>Repair volume · 14 days</h2><p>Daily rounds in light green. Dark green marks those with a GitHub action.</p>
   <div class="bars">${trend.map((d) => `<div tabindex="0" role="img" aria-label="${short(d.from)}, ${d.actions} actions in ${d.jobs} rounds" title="${short(d.from)} · ${d.actions} / ${d.jobs}" style="height:${(100 * d.jobs) / max}%"><i style="height:${(100 * d.actions) / (d.jobs || 1)}%"></i></div>`).join('')}</div>
   <div class="foot"><span>${short(trend[0].from)}</span><span>Peak ${n(Math.max(...trend.map((d) => d.jobs)))} rounds</span><span>${short(report.at)}</span></div></article>

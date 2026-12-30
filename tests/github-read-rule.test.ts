@@ -188,6 +188,34 @@ test('a wrong path comes back with the closest readable paths', async () => {
   await assert.rejects(repo.read('env'), (error: Error) => !error.message.includes('.env'))
 })
 
+test('a missing workflow names readable local choices and explains organization workflows', async () => {
+  const repo = repository(
+    {
+      '.github/workflows/ci.yml': '',
+      '.github/workflows/build.yaml': '',
+      '.github/workflows/linked.yml': '',
+      '.github/workflows/.env': '',
+      '.github/workflows/README.md': '',
+    },
+    ['.github/workflows/linked.yml'],
+  )
+  await assert.rejects(repo.read('.github/workflows/required-policy-review.yml'), (error: Error) => {
+    assert.match(error.message, /ci\.yml/)
+    assert.match(error.message, /build\.yaml/)
+    assert.match(error.message, /another repository/)
+    assert.doesNotMatch(error.message, /linked|README|\.env/)
+    return true
+  })
+  await assert.rejects(repo.read('.github/workflows/ci.yaml'), /ci\.yml.*another repository/)
+  const empty = repository({ 'docs/ci.yml': '' })
+  await assert.rejects(empty.read('.github/workflows/ci.yml'), /another repository/)
+  assert.equal(empty.fetched.length, 1)
+  assert.equal(
+    repo.fetched.some((route) => route.includes('recursive=1')),
+    false,
+  )
+})
+
 test('files over 2 MB are refused', async () => {
   const repo = repository({ 'docs/huge.md': 'x'.repeat(2 * 1024 * 1024 + 1) })
   await assert.rejects(repo.read('docs/huge.md'), { outcome: 'limited' })
