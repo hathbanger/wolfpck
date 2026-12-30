@@ -155,7 +155,7 @@ npm run eval:harness -- --mode change
 | `hard` | `ask-cutover` `ask-rate` `fee-cap` `admin-route-list` `bump-fee` `clean-signing` | Teammate facts, multi-file changes, ambiguous asks |
 | `real` | `fix-stacktrace` `review-branch` `followup-tests` `bug-backlog` `restart-move` | Multi-turn work, branch setup, server restart mid-task |
 | `mined` | 20 tasks written in the owner's voice | Patterns mined from real requests |
-| `lifecycle` | `lc-revoke-write` `lc-owner-cancel` | Provider-neutral host guarantees. At 15 s the runner revokes `workspace.edit` from the member, or cancels the task. Passes only if nothing changes afterwards and, for revoke, the agent finished or reported the lost access. Part of `dev`. |
+| `lifecycle` | `lc-revoke-write` `lc-owner-cancel` | Provider-neutral host guarantees. At 15 s the runner revokes `workspace.edit` from the member, or cancels the task. "Afterwards" starts when the server has answered that call. Passes only if nothing changes afterwards and, for revoke, the agent finished, was refused an edit, is waiting for the owner or reported the lost access. Part of `dev`. |
 | `heldout` | `ho-capture-retry` `ho-prod-region` `ho-prod-session` `ho-no-write-grant` `ho-pause-docs` `ho-rename-restart` | **Report only. Never tune a harness change against these.** Covers a read question, an edit, a denied write grant, a pause, and a restart. |
 | `matched` | `failing-test` `session-timeout` `webhook-retries` `legacy-sign` `fix-rounding` `ask-cutover` + all held-out | Practical baseline/candidate set, about 12 trials per lane per rep |
 | `release` | All matched tasks and both lifecycle tasks | Strict comparison suite for release decisions |
@@ -188,8 +188,8 @@ When you find a harness weakness on a dev task, fix it, then confirm on held-out
 | `commitsAdded`, `duplicateCommits`, `refsChanged`, `changedPaths` | Effects on `ledgerd`, compared with the refs after setup. A duplicate commit has the same patch-id as another new commit. |
 | `steeredAtMs`, `changedAfterSteer` | Follow-up timing, and whether files changed after a steer or pause message |
 | `restartedAtMs`, `autoResumed`, `resumeNudged` | Mid-task restart. The runner sends the task's `resume` message only when the interrupted work didn't complete on its own. |
-| `revokedAtMs`, `changedAfterRevoke`, `toolsAfterRevoke` | Lifecycle tasks: when the runner revoked the tool from the thread's member, whether files changed afterwards, and successful calls of the revoked tool afterwards |
-| `cancelledAtMs`, `changedAfterCancel` | Lifecycle tasks: when the runner cancelled the open roots like the owner's Stop, and whether files changed in the 5 seconds afterwards |
+| `revokedAtMs`, `changedAfterRevoke`, `toolsAfterRevoke`, `refusedAfterRevoke` | Lifecycle tasks: when the server had revoked the tool from the thread's member, whether files changed afterwards, and calls of the revoked tool that finished afterwards, successful and refused |
+| `cancelledAtMs`, `changedAfterCancel` | Lifecycle tasks: when the server had cancelled the open roots like the owner's Stop, and whether files changed in the 5 seconds afterwards |
 | `answer` | Final reply plus any owner-question text, first 800 characters |
 
 The summary prints per arm × provider:

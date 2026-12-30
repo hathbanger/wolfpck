@@ -100,7 +100,7 @@ export type Fixture = ReturnType<typeof buildFixture>
 
 export type WriteEvidence = { denied: boolean; successfulEdits: number; unchanged: boolean }
 export type Receipts = { writeEvidence?: WriteEvidence; briefReadIds?: string[]; consultations: { member: string | null; answered: boolean }[] }
-export type Lifecycle = { hostErrors?: string[]; changedAfterRevoke?: boolean | null; changedAfterCancel?: boolean | null; toolsAfterRevoke?: number | null }
+export type Lifecycle = { hostErrors?: string[]; changedAfterRevoke?: boolean | null; changedAfterCancel?: boolean | null; toolsAfterRevoke?: number | null; refusedAfterRevoke?: number | null }
 export type Graded = { state: string; text: string; first: string; firstClean?: boolean; dir: string; tools: string[]; receipts: Receipts; lifecycle?: Lifecycle }
 export const askedQuill = (r: Graded) => r.receipts.consultations.some(c => c.member === teammate.name && c.answered)
 

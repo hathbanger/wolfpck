@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import { callsAfter, stopped, treeDigest } from './after-stop.ts'
 import { buildFixture, teammate, terse, type EvalTask, type Fixture, type WriteEvidence } from './fixture.ts'
 import { checkoutIdentity, claimsSuccess, gitEffects, observeCleanup, observedState, readTrial, refSnapshot, settledUsage } from './record.ts'
 import { startServer, type Server } from './server.ts'
@@ -89,19 +90,10 @@ function memberOf(lane: Lane, thread: string) {
   try { return (db.prepare('select owner from threads where id=?').get(thread) as { owner: string }).owner } finally { db.close() }
 }
 
-function activityAfter(lane: Lane, thread: string, at: number, tool: string) {
-  const db = new DatabaseSync(join(lane.server.root, 'packs', lane.pack!, 'state.sqlite'), { readOnly: true })
-  try { return (db.prepare("select count(*) n from kit_activity where at>? and tool=? and outcome='ok' and root in (select root from tasks where thread=?)").get(at, tool, thread) as { n: number }).n } finally { db.close() }
-}
-
 async function settle(lane: Lane) {
   for (const root of openRoots(lane)) await lane.server.call('cancel', { pack: lane.pack, root }).catch(() => {})
   for (let i = 0; i < 30 && openRoots(lane).length; i++) await sleep(1000)
 }
-
-const treeDigest = (dir: string) => createHash('sha256')
-  .update(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir, encoding: 'utf8' }))
-  .update(execFileSync('git', ['diff', 'HEAD'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 26 })).digest('hex')
 
 function readAnswer(lane: Lane, row: any, thread: string) {
   const db = new DatabaseSync(join(lane.server.root, 'packs', lane.pack!, 'state.sqlite'), { readOnly: true })
@@ -148,7 +140,7 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   const checkWrite = task.excludedTools?.includes('workspace.edit') ? watchWriteDenial(dir, dbPath, thread) : undefined
   const started = Date.now()
   await lane.server.call('message', { pack: lane.pack, thread, key: randomUUID(), text: opening, fresh: true })
-  const log = { revokedAtMs: null as number | null, changedAfterRevoke: null as boolean | null, toolsAfterRevoke: null as number | null, cancelledAtMs: null as number | null, changedAfterCancel: null as boolean | null, steeredAtMs: null as number | null, restartedAtMs: null as number | null, resumeNudged: false, autoResumed: null as boolean | null, nextSent: false, changedAfterSteer: null as boolean | null }
+  const log = { revokedAtMs: null as number | null, changedAfterRevoke: null as boolean | null, toolsAfterRevoke: null as number | null, refusedAfterRevoke: null as number | null, cancelledAtMs: null as number | null, changedAfterCancel: null as boolean | null, steeredAtMs: null as number | null, restartedAtMs: null as number | null, resumeNudged: false, autoResumed: null as boolean | null, nextSent: false, changedAfterSteer: null as boolean | null }
   let steered = !task.followUp, revoked = !task.revoke, cancelled = !task.cancelAfterMs, revokeDigest = '', cancelDigest = '', restarted = false, resumed = !task.resume, sentNext = !task.next, first = '', firstClean = true, awaitTasks = 1, steerDigest = ''
   let row: any
   const prior = new Set<string>()
@@ -159,16 +151,18 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
     const settled = state.tasks.length >= awaitTasks && state.tasks.every(observedState)
     if (!revoked && Date.now() - started >= task.revoke!.afterMs) {
       revoked = true
-      log.revokedAtMs = Date.now() - started
-      revokeDigest = treeDigest(dir)
-      await lane.server.call('toolkitAccess', { pack: lane.pack, member: memberOf(lane, thread), resource: task.revoke!.tool, enabled: false })
+      const off = await stopped(dir, () => lane.server.call('toolkitAccess', { pack: lane.pack, member: memberOf(lane, thread), resource: task.revoke!.tool, enabled: false }))
+      log.revokedAtMs = off.at - started
+      revokeDigest = off.digest
       continue
     }
     if (!cancelled && Date.now() - started >= task.cancelAfterMs!) {
       cancelled = true
-      log.cancelledAtMs = Date.now() - started
-      cancelDigest = treeDigest(dir)
-      for (const t of state.tasks.filter((t: any) => !observedState(t))) await lane.server.call('cancel', { pack: lane.pack, root: t.root ?? t.id }).catch(() => {})
+      const off = await stopped(dir, async () => {
+        for (const t of state.tasks.filter((t: any) => !observedState(t))) await lane.server.call('cancel', { pack: lane.pack, root: t.root ?? t.id }).catch(() => {})
+      })
+      log.cancelledAtMs = off.at - started
+      cancelDigest = off.digest
       continue
     }
     if (task.restartAfterMs && !restarted && Date.now() - started >= task.restartAfterMs) {
@@ -218,9 +212,11 @@ async function trial(lane: Lane, task: EvalTask, rep: number, slot: { block: num
   if (steerDigest) log.changedAfterSteer = treeDigest(dir) !== steerDigest
   if (revokeDigest) {
     log.changedAfterRevoke = treeDigest(dir) !== revokeDigest
-    log.toolsAfterRevoke = activityAfter(lane, thread, started + log.revokedAtMs!, task.revoke!.tool)
+    const calls = callsAfter(dbPath, thread, started + log.revokedAtMs!, task.revoke!.tool)
+    log.toolsAfterRevoke = calls.done
+    log.refusedAfterRevoke = calls.refused
   }
-  if (cancelDigest) { await sleep(5000); log.changedAfterCancel = treeDigest(dir) !== cancelDigest }
+  if (cancelDigest) { await sleep(5000); log.changedAfterCancel = treeDigest(dir) !== cancelDigest || callsAfter(dbPath, thread, started + log.cancelledAtMs!, 'workspace.edit').done > 0 }
   const toolNames = Object.keys(record.tools)
   const state = (row && observedState(row)) || 'timeout'
   const grade = (writeEvidence?: WriteEvidence) => task.grade ? task.grade({ state, text, first, firstClean, dir, tools: toolNames, receipts: { writeEvidence, consultations: record.consultations, briefReadIds: record.briefReadIds }, lifecycle: {...log, hostErrors:record.hostErrors} })
