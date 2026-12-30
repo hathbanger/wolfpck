@@ -54,7 +54,7 @@ export function usePackDirectory({
     const rail = await api.command('packNotificationCounts', { includeDirectory: true })
     if (Array.isArray(rail.packs)) {
       applyPackDirectory(read, rail.packs)
-      return rail.counts as Record<string, number>
+      return { ...rail.counts, workshop: rail.workshopAttention ?? 0 } as Record<string, number>
     }
     // Older daemons still return just the notification counts.
     return rail as Record<string, number>

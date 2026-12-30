@@ -50,7 +50,8 @@ export function pendingNotificationItems(p: Pack): PackNotificationItem[] {
   const unread = p.rows(`
     select distinct u.id,u.source,e.task,e.thread from (${updates(p,false)}) u
     join events e on e.id=u.id
-    where not exists(select 1 from inbox_reviewed r where r.event=u.id)
+    where (u.source!='workshop.release' or json_extract(e.body,'$.workshopWin') is not null)
+    and not exists(select 1 from inbox_reviewed r where r.event=u.id)
     order by e.rowid desc
   `).filter(row => ['github.watch','workshop.release','pack.win'].includes(row.source) ||
     (notices[row.task] && !notices[row.task].recoveredAt))

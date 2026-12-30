@@ -1,7 +1,7 @@
 import { branchAuthor, rememberAuthor } from '../apps/pr-finish.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { branchPattern, environment, ghBin, projectDirectory, repository } from './github-repository.ts'
+import { branchPattern, environment, ghBin, projectDirectory, repository, repositoryProvider, type RepositoryProvider } from './github-repository.ts'
 import { KitError, deny, scrub, type Principal, type Row } from './contracts.ts'
 import type { Pack } from '../store.ts'
 
@@ -9,12 +9,20 @@ const exec = promisify(execFile)
 const gitBin = '/usr/bin/git'
 const oid = /^[a-f0-9]{40}$/
 
-export async function pushBranch(p: Pack, c: Principal, input: Row, signal: AbortSignal, guard: () => void, resources: Set<string>) {
+// GitHub decides which branch is the default. Its name proves nothing, so no answer means no push.
+async function defaultBranchOf(repo: string, signal: AbortSignal, provider: Pick<RepositoryProvider, 'connect'>) {
+  const found = await provider.connect(repo, signal).then((api) => api('')).then((r) => r?.default_branch, () => undefined)
+  signal.throwIfAborted()
+  if (typeof found === 'string' && found) return found
+  throw new KitError('failed', 'GitHub did not say which branch is the default in ' + repo + ', so nothing was pushed. Try again shortly.')
+}
+
+export async function pushBranch(p: Pack, c: Principal, input: Row, signal: AbortSignal, guard: () => void, resources: Set<string>, provider: Pick<RepositoryProvider, 'connect' | 'resolveRemotes'> = repositoryProvider) {
   if (c.readOnlyTask || !(c.privateAccess || c.workHandoff)) deny()
   const branch = String(input.branch ?? ''), target = branch
   if (!branchPattern.test(branch))
     throw new KitError('failed', 'Choose a local branch name made of letters, digits, ., _, / and -.')
-  const repo = await repository(p, c, input, signal, resources)
+  const repo = await repository(p, c, input, signal, resources, provider.resolveRemotes)
   const dir = await projectDirectory(p, c, input, resources)
   const env = environment()
   let gh = ''
@@ -37,10 +45,11 @@ export async function pushBranch(p: Pack, c: Principal, input: Row, signal: Abor
   const url = 'https://github.com/' + repo + '.git'
   const remote = (await git('ls-remote', '--heads', url, 'refs/heads/' + target)).split(/\s+/)[0] ?? ''
   const force = input.force === true
-  if (force) {
-    const defaultBranch = JSON.parse(await run(gh, ['api', '--hostname', 'github.com', 'repos/' + repo])).default_branch
-    if (defaultBranch === target) throw new KitError('denied', 'Force pushes to the default branch ' + target + ' are not allowed. Push a new branch and open a pull request.')
-  }
+  const defaultBranch = remote === sha ? '' : await defaultBranchOf(repo, signal, provider)
+  if (remote && remote !== sha && defaultBranch === target)
+    throw new KitError('denied', target + ' is the default branch of ' + repo + ', so nothing was pushed. ' +
+      'Commit on a new branch, push that and open a pull request: pass title to workspace.push. ' +
+      'Direct pushes to the default branch are not available yet, even when the owner asks for one. If they did, tell them this.')
   guard()
   const openPr = async () => {
     if (!input.title) return {}
@@ -58,7 +67,8 @@ export async function pushBranch(p: Pack, c: Principal, input: Row, signal: Abor
   if (remote === sha) return { repo, branch, remoteBranch: target, sha, previous: remote, created: false, forced: false, url: 'https://github.com/' + repo + '/tree/' + target, unchanged: true, ...await openPr() }
   // Recorded first: a push can land even when a later step fails, and its author must not review it.
   rememberAuthor(p, branchAuthor(repo, target), c.member)
-  await git('push', '--porcelain', ...(force ? ['--force-with-lease=refs/heads/' + target + ':' + remote] : []), url, sha + ':refs/heads/' + target)
+  // An empty lease creates the default branch only while GitHub still has none.
+  await git('push', '--porcelain', ...(force || defaultBranch === target ? ['--force-with-lease=refs/heads/' + target + ':' + remote] : []), url, sha + ':refs/heads/' + target)
   const after = (await git('ls-remote', '--heads', url, 'refs/heads/' + target)).split(/\s+/)[0] ?? ''
   if (after !== sha) throw new KitError('unknown', 'GitHub did not report ' + target + ' at ' + sha.slice(0, 12) + ' after the push. Check the branch before retrying.')
   return { repo, branch, remoteBranch: target, sha, previous: remote || null, created: !remote, forced: force && !!remote, url: 'https://github.com/' + repo + '/tree/' + target, unchanged: false, ...await openPr() }

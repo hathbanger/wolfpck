@@ -8,9 +8,14 @@ export const sideLabels: Record<string, string> = {
   'needs you': 'Needs you',
   returning: 'Reporting back',
   stopping: 'Stopping',
-  returned: 'Brought back',
+  returned: 'Ended',
   stopped: 'Stopped',
+  resting: 'Resting',
 }
+
+/** An ended one says whether its goal was met, where that is known. */
+export const sideLabel = ({ state, met }: Row): string =>
+  met === undefined || met === null ? sideLabels[state] : met ? 'Done' : 'Ended before it was done'
 
 const order = ['needs you', 'stuck', 'working', 'returning', 'stopping', 'sleeping']
 export const needsAttention = (side: Row) => side.state === 'needs you' || side.state === 'stuck'

@@ -236,6 +236,7 @@ export class HomebaseAudits {
         text: `${opening}\n\n${summary}${coverage}${cleared}${unchanged}`,
         auditOpening: opening,
         auditReport: true,
+        ...(requested && changed.length && { requestedAuditChange: true }),
         ...(changed.length && { skillRelease:'Homebase audit', releaseDetail:summary + coverage + cleared, auditorUpdate:true }),
       })
       if (changed.length) workshop.run('insert into homebase_audit_updates values(?)', event)

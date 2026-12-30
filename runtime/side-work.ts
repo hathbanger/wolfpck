@@ -1,3 +1,4 @@
+import { continuesItself } from './run-stops.ts'
 import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance } from './job-budget-renewals.ts'
@@ -7,10 +8,13 @@ import { pausedBy } from './paused-jobs.ts'
 import { expireSideCalls } from './side-calls.ts'
 import { unreadMessages } from './side-news.ts'
 import { SideRefused } from './side-origin.ts'
-import { bringBack, closeReturned, noteStuck } from './side-returns.ts'
+import { bringBack, closeReturned, dropReturn, noteStuck, refusedReturn } from './side-returns.ts'
+import { reopenSide } from './side-reopen.ts'
 import {
+  asksOwner,
   currentWait,
   sideById,
+  sideSessionsOn,
   sideSubject,
   sideTask,
   stopOrphanedSides,
@@ -20,10 +24,13 @@ import {
 import {
   armConditions,
   describePull,
+  followable,
   metConditions,
   unopenedFiles,
   nothingComes,
   progressMark,
+  savedPulls,
+  standingConditions,
   type ArmedCondition,
   type WaitCondition,
   type WaitScope,
@@ -39,6 +46,8 @@ const scopeOf = (side: SideSession): WaitScope => ({ member: side.member, parent
 const token = (wait: Row) => 'side-wait/' + wait.id
 /** This many waits in a row with nothing new, and time alone stops waking it. */
 const fruitless = 2
+/** What brings something new by itself. The others are only a reason to look. */
+const news = ['job', 'message', 'turn', 'access', 'ability']
 
 /** Saves what this step will sleep on. It falls asleep when the step ends. */
 export function setWait(
@@ -48,21 +57,28 @@ export function setWait(
   wanted: WaitCondition[],
   missing: string,
   now = Date.now(),
+  asks = false,
 ) {
   if (side.stage !== 'open') throw new KitError('stale', 'This side session is ending. Finish with a return.')
   // Somebody writing to it always wakes it.
   const conditions = armConditions(p, scopeOf(side), [
     ...wanted.filter((condition) => condition.on !== 'message'),
     { on: 'message' },
-  ])
+  ]).concat(standingConditions(p, side.member, wanted))
   p.run('delete from side_waits where side=? and slept is null', side.id)
-  p.run("delete from side_returns where side=? and kind='return'", side.id)
+  dropReturn(p, side)
   const last = p.rows('select * from side_waits where side=? order by id desc limit 1', side.id)[0]
   const progress = progressMark(p, scopeOf(side), conditions)
-  const answered = last && (JSON.parse(last.woken) as Woken[]).some(({ on }) => ['job', 'message', 'turn'].includes(on))
-  const repeats = last && !answered && last.progress === progress ? last.repeats + 1 : 0
+  const answered = last && (JSON.parse(last.woken ?? '[]') as Woken[]).some(({ on }) => news.includes(on))
+  const same = !!last && !answered && last.progress === progress
+  const repeats = same ? last.repeats + 1 : 0
+  const alone = !!last && (last.tried || (JSON.parse(last.woken ?? '[]') as Woken[]).some(({ on }) => on === 'alone'))
+  // It looked for another way and is where it was, or has nothing left to wait for.
+  const tried = alone && !answered && (same || !wanted.length)
+  // Waiting for nothing at all asks the main session for help.
+  const stuck = repeats >= fruitless || (asks && !wanted.length)
   p.run(
-    'insert into side_waits(side,task,epoch,conditions,missing,progress,repeats,stuck,at) values(?,?,?,?,?,?,?,?,?)',
+    'insert into side_waits(side,task,epoch,conditions,missing,progress,repeats,stuck,tried,at) values(?,?,?,?,?,?,?,?,?,?)',
     side.id,
     task.id,
     task.epoch,
@@ -70,10 +86,11 @@ export function setWait(
     missing,
     progress,
     repeats,
-    Number(repeats >= fruitless),
+    Number(stuck),
+    Number(tried),
     now,
   )
-  return { stuck: repeats >= fruitless, repeats }
+  return { stuck, repeats }
 }
 
 function sleepOn(p: Pack, wait: Row, now: number) {
@@ -99,6 +116,22 @@ function resumeWaits(p: Pack, now: number) {
     })
 }
 
+const unreadFor = 15 * 60_000
+
+/** One clear question, once. The answer wakes it, and so does any change in what it waits for. */
+function askOwner(p: Pack, side: SideSession, wait: Row, now: number) {
+  if (!p.run('update side_waits set told=? where id=? and told is null', now, wait.id).changes || asksOwner(p, side))
+    return
+  const card = p.askOwner(
+    sideTask(p, side),
+    `How should I go on with “${side.goal.slice(0, 200)}”? I can’t finish it by myself right now.`,
+    undefined,
+    'I go on with your answer. If what I am missing changes first, I go on without one.',
+    `What is missing: ${wait.missing}`,
+  )
+  p.run('update side_waits set card=? where id=?', card, wait.id)
+}
+
 const hasNews = (p: Pack, side: SideSession) => unreadMessages(p, side).length > 0 || unopenedFiles(p, side.thread)
 
 function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
@@ -110,7 +143,11 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   )[0]
   if (!wait) {
     // It ended its step with neither a wait nor a return. Work it handed out can still finish.
-    const news = hasNews(p, side)
+    const unread = hasNews(p, side)
+    // Its return was refused in this step, so it sleeps on what could change that.
+    const refused = refusedReturn(p, side, t)
+    const asked = asksOwner(p, side)
+    const retry: WaitCondition[] = refused?.unread ? [{ on: 'time', at: now + unreadFor }] : []
     // It was told somebody else has the screen, the browser or the homebase, so that is what it waits for.
     const missed = missedTurns(
       side.thread,
@@ -130,21 +167,51 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
       p,
       side,
       t as { id: string; epoch: number },
-      [...jobs.slice(0, 7 - turns.length).map(({ id }) => ({ on: 'job' as const, task: id as string })), ...turns],
-      news
+      [
+        ...jobs.slice(0, 7 - turns.length).map(({ id }) => ({ on: 'job' as const, task: id as string })),
+        ...turns,
+        ...retry,
+        ...(refused || asked ? followable(p, side) : []),
+      ].slice(0, 7),
+      unread
         ? 'What arrived while the last step was ending.'
         : missed.length
           ? `Its turn with ${missed.map((what) => sharedName[what]).join(' and ')}.`
-          : 'The last step ended without saying what it waits for.',
+          : refused
+            ? refused.missing?.join(' ') || 'Its report could not be checked. It is checked again when it returns next.'
+            : asked
+              ? 'The owner’s answer to its question.'
+              : 'The last step ended without saying what it waits for.',
       now,
     )
-    if (!jobs.length && !news && !missed.length)
+    const awaits = jobs.length || unread || missed.length || asked || retry.length
+    if (!awaits && !(refused && !refused.impossible && followable(p, side).length))
       p.run('update side_waits set stuck=1 where side=? and slept is null', side.id)
     wait = currentWait(p, side.id)!
   }
   p.finish(t, 'queued')
   sleepOn(p, wait, now)
-  if (wait.stuck) p.run('update side_waits set help=? where id=?', noteStuck(p, side, wait.missing, now), wait.id)
+  // A message is already there, and it may be the help.
+  if (!wait.stuck || hasNews(p, side)) return
+  // The main session had its turn on this, and so did the session itself. What is left is the owner.
+  if (wait.tried) askOwner(p, side, wait, now)
+  else p.run('update side_waits set help=? where id=?', noteStuck(p, side, wait.missing, now), wait.id)
+}
+
+const rest = (p: Pack, side: SideSession, now: number) =>
+  p.run("update side_sessions set stage='returned',closed=? where id=? and closed is null", now, side.id)
+
+/**
+ * An idea is open exactly while its job has something to do. A step that was cut off stays open while Wolfpack
+ * is still going to finish its answer. Otherwise it rests, with the error in its chat, until it is retried.
+ */
+export function settleIdeas(p: Pack, now: number) {
+  const ended = "('completed','failed','blocked','interrupted','cancelled')"
+  const ideas = `select s.*,t.id job from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread where s.kind='idea'`
+  for (const side of p.rows(`${ideas} and s.stage='open' and t.state in ${ended}`))
+    if (!continuesItself(p, side.job, now)) rest(p, side as SideSession, now)
+  for (const { id } of p.rows(`${ideas} and s.stage='returned' and t.state not in ${ended}`))
+    p.run("update side_sessions set stage='open',closed=null where id=?", id)
 }
 
 /** Settles a finished step. Call in its transaction, after its reply is recorded. */
@@ -154,11 +221,16 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
   if (current.stage === 'stopping') {
     p.finish(t, 'completed')
     stopSide(p, current, stopped, now)
+  } else if (current.kind === 'idea') {
+    // A message that came while it answered gets one more step. Otherwise it rests.
+    const unread = hasNews(p, current)
+    p.finish(t, unread ? 'queued' : 'completed')
+    if (!unread) rest(p, current, now)
   } else if (current.stage === 'returning') closeReturned(p, current, t, text, now)
   // Something arrived after its last look. It goes on instead of closing over an unread message.
   else if (reported && !hasNews(p, current)) closeReturned(p, current, t, text, now)
   else {
-    if (reported) p.run("delete from side_returns where side=? and kind='return'", side.id)
+    if (reported) dropReturn(p, side)
     fallAsleep(p, current, t, now)
   }
 }
@@ -167,6 +239,11 @@ function describe(woken: Woken) {
   if (woken.on === 'time') return 'The time you set has come.'
   if (woken.on === 'message') return 'There is a message for you.'
   if (woken.on === 'turn') return `It is your turn with ${sharedName[woken.what]}.`
+  if (woken.on === 'access') return `You can now use ${woken.gained.join(', ')}.`
+  if (woken.on === 'ability')
+    return 'Wolfpack was updated and can do more on a pull request now. Try again what it could not do.'
+  if (woken.on === 'alone')
+    return 'Your main session could not help. Do not repeat what your record shows. Find a different approach, or hand the blocked part to a teammate. If only the owner can settle it, ask them one clear question.'
   if (woken.on === 'job') return `Job ${woken.task} ended: ${woken.state}.`
   return 'ended' in woken
     ? 'The watch on the pull request ended.'
@@ -179,27 +256,37 @@ function reasons(p: Pack, side: SideSession, wait: Row, now: number) {
   const met = metConditions(p, scopeOf(side), armed, now)
   if (!met.length || !wait.stuck) return met
   const moved = progressMark(p, scopeOf(side), armed) !== wait.progress
-  return met.filter((woken) => ['job', 'message', 'turn'].includes(woken.on) || (woken.on === 'pull_request' && moved))
+  return met.filter((woken) => news.includes(woken.on) || (woken.on === 'pull_request' && moved))
+}
+
+/** Each time it goes on for a reason, it gets a fresh allowance, like a new job would. */
+export function renewAllowance(p: Pack, side: SideSession, task: string, now: number) {
+  if (conversationHasUnconfirmedEffects(p, side.root)) return
+  const { ms, requests } = p.one('select ms,requests from roots where id=?', side.root)
+  const { epoch } = p.one('select epoch from tasks where id=?', task)
+  p.run(
+    'insert or ignore into job_budget_renewals values(?,?,?,?,?,?,?)',
+    side.root,
+    jobToolAllowance(p, side.root) + 1,
+    task,
+    epoch,
+    now,
+    ms,
+    requests,
+  )
+  renewSpentWindow(p, side.root)
 }
 
 function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number) {
   p.run('update side_waits set ended=?,woken=? where id=? and ended is null', now, JSON.stringify(woken), wait.id)
-  // Each time it wakes for a reason, it gets a fresh allowance, like a new job would.
-  if (!conversationHasUnconfirmedEffects(p, side.root)) {
-    const { ms, requests } = p.one('select ms,requests from roots where id=?', side.root)
-    const { epoch } = p.one('select epoch from tasks where id=?', wait.task)
+  renewAllowance(p, side, wait.task, now)
+  // What it asked for changed by itself, so nobody has to answer any more.
+  if (wait.card)
     p.run(
-      'insert or ignore into job_budget_renewals values(?,?,?,?,?,?,?)',
-      side.root,
-      jobToolAllowance(p, side.root) + 1,
-      wait.task,
-      epoch,
-      now,
-      ms,
-      requests,
+      "update cards set state='cancelled',answer=? where id=? and state='pending'",
+      JSON.stringify({ note: 'What it was missing changed, so it went on.' }),
+      wait.card,
     )
-    renewSpentWindow(p, side.root)
-  }
   p.run("delete from side_returns where side=? and kind='stuck' and state='waiting'", side.id)
   p.run('update side_sessions set woken=?,ready=(select max(rowid) from tasks) where id=?', now, side.id)
   p.continueTaskFromEvent(wait.task, token(wait), woken.map(describe).join(' '), 'system')
@@ -239,18 +326,70 @@ function noteQuiet(p: Pack, now: number) {
   }
 }
 
-/** The main session had its turn to help and the session is still stuck, so the owner is told once. */
-function tellOwner(p: Pack, now: number) {
+/**
+ * The main session had its turn to help and the session is still stuck. It gets one step to find another way itself, and
+ * after that the owner is asked once. One that stopped on an error cannot take that step.
+ */
+function afterHelp(p: Pack, now: number) {
   for (const wait of p.rows(
-    `select w.id,w.missing,s.id side,s.parent,s.goal from side_waits w join side_sessions s on s.id=w.side join tasks t on t.id=w.help
+    `select w.*,job.state job from side_waits w join side_sessions s on s.id=w.side join tasks t on t.id=w.help
       join tasks job on job.id=w.task
-      where w.ended is null and w.told is null and s.closed is null and job.state not in ('queued','running') and t.state in ('completed','blocked','failed','cancelled','interrupted')`,
+      where w.ended is null and w.told is null and s.stage='open' and job.state not in ('queued','running') and t.state in ('completed','blocked','failed','cancelled','interrupted')`,
   ))
     p.tx(() => {
-      p.run('update side_waits set told=? where id=?', now, wait.id)
-      const text = `A side session is stuck: ${wait.goal}\n\nWhat it is missing: ${wait.missing}`
-      p.event(wait.parent, null, 'system', 'text', { text, side: wait.side })
+      const side = sideById(p, wait.side)!
+      if (!wait.tried && wait.slept && wait.job === 'waiting_for_event') wake(p, side, wait, [{ on: 'alone' }], now)
+      else askOwner(p, side, wait, now)
     })
+}
+
+/** Is somebody else working on a pull request this session would take up again? */
+const taken = (p: Pack, url: string) =>
+  p.rows(
+    `select 1 from side_sessions where closed is null and subject=lower(?1) union all
+      select 1 from side_waits w join side_sessions s on s.id=w.side and s.closed is null, json_each(w.conditions) c
+        join github_watches g on g.id=json_extract(c.value,'$.watch') where w.ended is null and g.url=?1 collate nocase union all
+      select 1 from tasks t join github_watches g on g.id in
+        (select watch from watch_care_jobs where task=t.id union select watch from issue_batch_repairs where task=t.id)
+        where t.state in ('queued','running') and g.url=?1 collate nocase limit 1`,
+    url,
+  ).length > 0
+
+const spacing = 60_000
+const carried = new WeakMap<Pack, number>()
+/** Sessions that gave up before this was forbidden go on by themselves, once and one at a time. */
+function carryOn(p: Pack, now: number) {
+  if (now - (carried.get(p) ?? 0) < spacing) return
+  carried.set(p, now)
+  const side = p.rows(
+    'select * from side_sessions where carry_on=1 and closed is not null order by closed limit 1',
+  )[0] as SideSession | undefined
+  if (!side) return
+  p.tx(() => {
+    const pulls = savedPulls(p, side).filter(
+      ({ watch }) =>
+        p.rows(
+          `select 1 from side_waits w, json_each(w.conditions) c where w.side=? and json_extract(c.value,'$.watch')=? limit 1`,
+          side.id,
+          watch,
+        ).length,
+    )
+    const open = pulls.length > 0 && pulls.every(({ state, url }) => state === 'OPEN' && !taken(p, url))
+    try {
+      if (open) {
+        reopenSide(p, side, 'itself', now)
+        steerSide(p, sideById(p, side.id)!, side.member, {
+          text: 'You ended this before its goal was met. Go on until it is. Read the pull request as it is now, and do not repeat what your record shows did not work.',
+        })
+        p.event(side.parent, null, 'system', 'outcome', { text: `Carried on by itself: ${side.goal}`, side: side.id })
+      }
+    } catch (error) {
+      // No room now. It is looked at again later.
+      if (error instanceof KitError && error.outcome === 'limited') return
+      if (!(error instanceof KitError)) throw error
+    }
+    p.run('update side_sessions set carry_on=0 where id=?', side.id)
+  })
 }
 
 /** An end that was asked for while a step ran, when that step never settled. */
@@ -268,7 +407,7 @@ function noteBlocked(p: Pack, now: number) {
   for (const row of p.rows(
     `select s.*,t.id job,t.epoch,(select json_extract(body,'$.text') from events where task=t.id and kind='error' order by rowid desc limit 1) error
       from side_sessions s join tasks t on t.root=s.root and t.thread=s.thread
-      where s.stage='open' and t.state in ('blocked','interrupted','failed')
+      where s.kind='work' and s.stage='open' and t.state in ('blocked','interrupted','failed')
         and coalesce((select max(at) from events where task=t.id),s.created)<?
         and not exists(select 1 from side_waits w where w.side=s.id and w.ended is null and w.task=t.id and w.epoch=t.epoch and (w.slept is not null or w.help is not null))`,
     now - blockedFor,
@@ -295,11 +434,13 @@ export function tickSides(p: Pack, now = Date.now()) {
   if (now - (checked.get(p) ?? 0) < 1000) return
   checked.set(p, now)
   finishEnding(p, now)
+  settleIdeas(p, now)
   resumeWaits(p, now)
   wakeSides(p, now)
   noteBlocked(p, now)
   noteQuiet(p, now)
-  tellOwner(p, now)
+  afterHelp(p, now)
+  if (sideSessionsOn(p)) carryOn(p, now)
   expireSideCalls(p, now)
 }
 
@@ -317,8 +458,11 @@ export type Steer = {
  * gets it with its next tool result, before it can change anything else. It is the agent's own word, never the owner's.
  */
 export function steerSide(p: Pack, side: SideSession, author: string, steer: Steer, now = Date.now()) {
-  if (side.stage !== 'open')
-    throw new KitError('stale', 'This side session is ending or has ended. Read its record or start a new one.')
+  if (side.closed) {
+    reopenSide(p, side, 'main', now, steer.subject)
+    return steerSide(p, sideById(p, side.id)!, author, { ...steer, wake: true }, now)
+  }
+  if (side.stage !== 'open') throw new KitError('stale', 'This side session is ending. Write again once it has ended.')
   const subject = steer.subject ? sideSubject(steer.subject) : side.subject
   if (
     subject !== side.subject &&
@@ -331,9 +475,11 @@ export function steerSide(p: Pack, side: SideSession, author: string, steer: Ste
   const wait = currentWait(p, side.id)
   // Only another thing to wait for: it can go on sleeping.
   if (conditions && wait?.slept && !text && !steer.goal && !steer.subject && !steer.wake) {
-    const armed = armConditions(p, scopeOf(side), [...conditions, { on: 'message' }])
+    const armed = armConditions(p, scopeOf(side), [...conditions, { on: 'message' }]).concat(
+      standingConditions(p, side.member, conditions),
+    )
     p.run(
-      'update side_waits set conditions=?,missing=?,progress=?,repeats=0,stuck=0,help=null,told=null,slept=? where id=?',
+      'update side_waits set conditions=?,missing=?,progress=?,repeats=0,stuck=0,help=null,told=null,tried=0,slept=? where id=?',
       JSON.stringify(armed),
       missing ?? wait.missing,
       progressMark(p, scopeOf(side), armed),
@@ -395,7 +541,12 @@ export function filesToSide(
 function deliverToSide(p: Pack, side: SideSession, key: string, write: (task: string) => string) {
   const prior = p.rows('select result from commands where id=?', key)[0]
   if (prior) return prior.result as string
-  if (side.closed) throw new SideRefused('This side session has ended. Write in the main chat.')
+  if (side.closed)
+    try {
+      reopenSide(p, side, 'owner')
+    } catch (error) {
+      throw error instanceof KitError ? new SideRefused(error.message) : error
+    }
   const event = write(sideTask(p, side).id)
   p.run('insert into commands values(?,?)', key, event)
   restart(p, side)

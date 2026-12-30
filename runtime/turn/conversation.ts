@@ -3,6 +3,7 @@ import { expiredOutsideDocument } from '../document-proposals.ts'
 import { hasLightModel, lightBinding, relayTurn, requestedTier } from '../model-usage.ts'
 import { taskExpired } from '../source-context.ts'
 import { isSideJob, sideOfThread } from '../side-sessions.ts'
+import { savedWork } from '../toolkit/pr-drafts.ts'
 import { readReplyPath } from './job-path.ts'
 import type { Turn, TurnSelection, TurnWorkspace } from './plan.ts'
 type Row = Record<string, any>
@@ -65,6 +66,10 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
   const replies = responses.filter((r) => !unavailable(r))
   const followup = replies.at(-1) ?? responses.at(-1)
   const received = followup?.response && JSON.parse(followup.response)
+  const { savedDrafts } = followup && !unavailable(followup) ? savedWork(p, followup.answerTask) : {}
+  const draftsLeft = savedDrafts
+    ? '\nUnpublished work saved by ' + followup!.teammate + ' (host record): ' + JSON.stringify(savedDrafts)
+    : ''
   const findingFollowup = followup && readReplyPath(p, followup.answerTask).startedByFinding
   const specialistEvidence =
     grouped &&
@@ -76,6 +81,7 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
         ...identity,
         answer: answer.slice(0, 4000),
         ...(answer.length > 4000 && { excerpt: true }),
+        ...savedWork(p, r.answerTask),
       }
     })
   const workFollowup = followup?.goalConsultation || followup?.delegatedWork
@@ -133,6 +139,7 @@ export function readConversation(turn: Turn, plan: TurnSelection & TurnWorkspace
     replies,
     followup,
     received,
+    draftsLeft,
     findingFollowup,
     specialistEvidence,
     workFollowup,

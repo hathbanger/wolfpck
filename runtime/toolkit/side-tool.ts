@@ -3,7 +3,8 @@ import { pausedBy } from '../paused-jobs.ts'
 import { holdChange } from '../side-calls.ts'
 import { sideSummaries } from '../side-prompt.ts'
 import { readSide } from '../side-read.ts'
-import { bringBack, inheritSide, returnSide } from '../side-returns.ts'
+import { checkGoal } from '../side-goal.ts'
+import { bringBack, checkedEnough, checkEvidence, inheritSide, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
 import type { WaitCondition } from '../side-waits.ts'
 import { currentFacts, endSide, setWait, steerSide } from '../side-work.ts'
@@ -93,8 +94,8 @@ const brief = (inv: InvokeState, side: SideSession) => ({
 })
 
 const endings = {
-  returned: 'It returned. Its report comes with your next turn; use read to see it now.',
-  stopped: 'It stopped. Its record stays readable.',
+  returned: 'It ended. Its report comes with your next turn; use read to see it now. A message starts it again.',
+  stopped: 'It stopped. Its record stays readable, and a message starts it again.',
 }
 
 function steer(inv: InvokeState, side: SideSession): [Row, string] {
@@ -174,25 +175,57 @@ function fromMain(inv: InvokeState): [Row, string] {
   throw new KitError('failed', 'wait and return are for a side session. From here use start, list, read or message.')
 }
 
-function fromSide(inv: InvokeState): [Row, string] {
+async function returned(inv: InvokeState, side: SideSession): Promise<[Row, string]> {
+  const { p, a } = inv
+  const report = need(a.report, 'report')
+  checkEvidence(p, side, report)
+  const step = sideTask(p, side)
+  if (checkedEnough(p, side, step))
+    throw new KitError(
+      'limited',
+      'Your report was checked three times in this step and the goal is not met. Set a wait for what is missing and end your step.',
+    )
+  const check = await checkGoal(p, side, report, inv.signal)
+  const refused = p.tx(() => {
+    inv.c.guard()
+    const now = sideById(p, side.id)!
+    if (now.closed || now.goal !== side.goal)
+      throw new KitError('stale', 'The goal changed while your report was checked. Read what is new and go on.')
+    return returnSide(p, now, report, check, step)
+  })
+  if (!refused) return [{ met: true }, 'Saved. End your step now; your main session gets this with its next turn.']
+  if (refused.unread)
+    return [
+      { met: false },
+      'Your report could not be checked now, so this side session stays open. Your report is kept. End your step: you wake in 15 minutes and can return again.',
+    ]
+  return [
+    { met: false, missing: refused.missing },
+    'The goal is not met yet, so this side session stays open. Your report is kept for your main session as progress. ' +
+      (refused.impossible
+        ? 'It can no longer be met as it is: wait with no conditions, so your main session decides.'
+        : 'Do what is missing now if you can. Otherwise wait for what it depends on.'),
+  ]
+}
+
+async function fromSide(inv: InvokeState): Promise<[Row, string]> {
   const { p, c, a } = inv
   const side = sideOfThread(p, c.session)!
   const task = sideTask(p, side)
   if (a.action === 'wait') {
     const missing = need(a.missing, 'missing')
     const wanted = conditionsOf(need(a.conditions as Row[] | undefined, 'conditions'))
-    const { stuck } = p.tx(() => setWait(p, side, task as never, wanted, missing))
+    const { stuck } = p.tx(() => setWait(p, side, task as never, wanted, missing, Date.now(), true))
     return [
       { now: currentFacts(p, side) },
-      stuck
-        ? 'Nothing you wait for has changed in a while, so time alone no longer wakes you. Your main session is told what is missing. End your step now.'
-        : 'Saved. Compare "now" with what you last read: if something you need already happened, go on instead. Otherwise end your step, and you sleep until a condition is met.',
+      !wanted.length
+        ? 'Saved. Your main session is asked to help. End your step now.'
+        : stuck
+          ? 'Nothing you wait for has changed in a while, so time alone no longer wakes you. Your main session is told what is missing. End your step now.'
+          : 'Saved. Compare "now" with what you last read: if something you need already happened, go on instead. Otherwise end your step, and you sleep until a condition is met.',
     ]
   }
-  if (a.action === 'return') {
-    const id = p.tx(() => returnSide(p, side, need(a.report, 'report')))
-    return [{ id }, 'Saved. End your step now; your main session gets this with its next turn.']
-  }
+  if (a.action === 'return') return returned(inv, side)
   throw new KitError(
     'failed',
     'You are in a side session. Use wait or return. Your main session manages side sessions.',
@@ -200,7 +233,7 @@ function fromSide(inv: InvokeState): [Row, string] {
 }
 
 export async function sideTool(inv: InvokeState) {
-  const [data, summary] = inv.c.side === 'side' ? fromSide(inv) : fromMain(inv)
+  const [data, summary] = inv.c.side === 'side' ? await fromSide(inv) : fromMain(inv)
   inv.result.data = data
   inv.result.summary = summary
 }

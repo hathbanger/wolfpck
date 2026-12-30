@@ -1,3 +1,4 @@
+import { Contents, SkillDecision } from './SkillDecision'
 import { startVisibleInterval } from '../visible-interval'
 import { SkillUsage } from './SkillUsage'
 import { SkillPitch } from './SkillPitch'
@@ -37,20 +38,6 @@ const activityLabel: Record<string, string> = {
   'app-published': 'Miniapp updated',
   active: 'Skill activated',
   disabled: 'Skill disabled',
-}
-function Contents({ pkg }: { pkg: Row }) {
-  return (
-    <div className="skill-contents">
-      <strong>SKILL.md</strong>
-      <pre>{pkg.markdown}</pre>
-      {pkg.files?.map((f: Row) => (
-        <details key={f.path}>
-          <summary>{f.path}</summary>
-          <pre>{f.content}</pre>
-        </details>
-      ))}
-    </div>
-  )
 }
 function findingRow(r: Row) {
   const incident = r.snapshot.incident
@@ -328,80 +315,12 @@ export function Improvements({
                 </Button>
               </article>
             )}
-            {requests.map((p: Row) => {
-              const source = data.reviews.find(
-                (r: Row) => r.id === p.review,
-              )?.snapshot
-              const records = [
-                ...(source?.messages ?? []),
-                ...(source?.calls ?? []),
-              ]
-              const decide = (decision: string) =>
-                act(() =>
-                  call('workshopDecide', {
-                    id: p.id,
-                    decision,
-                    note: notes[p.id] ?? '',
-                    ...(p.canary && decision === 'approve' && {canary:JSON.parse(canaries[p.id] || 'null')}),
-                  }),
-                )
-              return (
-                <article key={p.id}>
-                  <small>
-                    {p.scope} skill · {p.packName} / {p.agent}
-                  </small>
-                  <h3>{p.name}</h3>
-                  <p>{p.problem}</p>
-                  {p.canary && <details><summary>Independent canary required</summary><p>{p.canaryReceipt ? 'Gauge’s result reached Dexter.' : p.canaryState ? `Gauge evaluation: ${p.canaryState.replaceAll('_',' ')}.` : 'Waiting for Gauge evaluation.'} Verify the paired fixture readbacks and rollback before attaching the reviewed receipt.</p><pre>{JSON.stringify({proposal:p.id,...p.canary},null,2)}</pre><label>Reviewed canary receipt JSON<textarea maxLength={8192} value={canaries[p.id] ?? ''} onChange={e=>setCanaries({...canaries,[p.id]:e.target.value})}/></label></details>}
-                  <h4>Expected benefit</h4>
-                  <p>{p.benefit}</p>
-                  <h4>Verification</h4>
-                  <p>{p.verification}</p>
-                  <details>
-                    <summary>Source evidence</summary>
-                    <small>Assignment {p.source}</small>
-                    {source?.nomination && <blockquote>{source.nomination.lesson}</blockquote>}
-                    {p.evidence.map((id: string) => {
-                      const r = records.find((r) => r.id === id)
-                      return (
-                        <blockquote key={id}>
-                          {r?.text || [r?.tool, r?.outcome].join(' · ')}
-                        </blockquote>
-                      )
-                    })}
-                  </details>
-                  <details>
-                    <summary>Proposed skill contents</summary>
-                    <Contents pkg={p.package} />
-                  </details>
-                  <label>
-                    Revision notes
-                    <textarea
-                      value={notes[p.id] ?? ''}
-                      onChange={(e) => note(p.id, e.target.value)}
-                    />
-                  </label>
-                  <div className="actions">
-                    <Button
-                      variant="default"
-                      disabled={busy}
-                      onClick={() => decide('approve')}
-                    >
-                      Approve skill
-                    </Button>
-                    <Button
-                      disabled={busy || !notes[p.id]?.trim()}
-                      onClick={() => decide('changes')}
-                    >
-                      Request changes
-                    </Button>
-                    <Button disabled={busy} onClick={() => decide('reject')}>
-                      Reject
-                    </Button>
-                  </div>
-                </article>
-              )
-            })}
+            {requests.map((p: Row) => (
+              <SkillDecision key={p.id} proposal={p} data={data} busy={busy} act={act}
+                submit={args => call('workshopDecide', args)}
+                note={notes[p.id] ?? ''} setNote={value=>note(p.id, value)}
+                canary={canaries[p.id] ?? ''} setCanary={value=>setCanaries({...canaries,[p.id]:value})}/>
+            ))}
             {queued.map((r: Row) => (
               <article key={r.id}>
                 <small>

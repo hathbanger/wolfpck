@@ -32,7 +32,21 @@ function memory(p: Pack, side: SideSession) {
     )
     .reverse()
   const last = waits[0]
+  const report = p.rows(
+    "select body from side_returns where side=? and kind='progress' order by at desc,rowid desc limit 1",
+    side.id,
+  )[0]
+  const { outcome, learned, failed, open, refused } = report ? JSON.parse(report.body) : {}
   return {
+    ...(report && {
+      lastReport: {
+        outcome: clip(outcome, 1000),
+        learned,
+        failed,
+        open,
+        ...(refused?.missing && { stillMissing: refused.missing }),
+      },
+    }),
     ...(last && {
       awakeBecause: JSON.parse(last.woken ?? '[]') as Woken[],
       asleep: { from: time(last.slept), to: time(last.ended ?? Date.now()) },
@@ -80,6 +94,7 @@ export const sideSummaries = (p: Pack, parent: string, limit = 10) =>
       ...(wait && { waitingFor: sideWakeTimes(JSON.parse(wait.conditions)), missing: wait.missing as string }),
       ...(said.outcome && { [returned ? 'outcome' : 'lastSaid']: clip(said.outcome, 300) }),
       ...(side.closed && { ended: time(side.closed) }),
+      ...(side.closed && side.met !== null && { met: side.met === 1 }),
     }
   })
 
@@ -129,7 +144,7 @@ export function sideContext(p: Pack, t: Row, run: string, answers: (p: Pack, t: 
 }
 
 const starting =
-  '\nYou can split off a side session with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. Action list says how they are doing.'
+  '\nYou can split off a side session with work.side (action start; call it through tools.call): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. One goes on by itself until its goal is met. If it asks for your help, give it what it is missing or another way. Bring it back only when its goal no longer matters. A message to one that ended starts it again. Action list says how they are doing.'
 export const sideGuidance = (p: Pack, thread: string) =>
   sideSessionsOn(p) && !sideOfThread(p, thread) && p.rows('select 1 from app_threads where id=?', thread).length
     ? starting

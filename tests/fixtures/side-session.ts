@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
+import { useGoalReader, type GoalRead } from '../../runtime/authority/goal-reader.ts'
 import { Engine } from '../../runtime/engine.ts'
 import { readingTime } from '../../runtime/side-news.ts'
 import { setSideSessions, sideById, sideState } from '../../runtime/side-sessions.ts'
@@ -26,8 +27,14 @@ export function sideFixture(t: TestContext, teammates: readonly string[] = []) {
   const pack = tempPack(t, { agents: ['Bolt', ...teammates] })
   setSideSessions(pack.p, true)
   let offered: string[] = []
+  // How real goals are read is measured against live models by scripts/goal-eval.
+  let read: GoalRead = async () => ({ met: true, missing: [] })
   return {
     pack,
+    /** What the check of a return says from now on. */
+    reads(next: GoalRead) {
+      read = next
+    },
     /** What the last step's model could call, as the engine offered it. */
     offered: () => offered,
     /** Hands over every message between agents, as the relay does. */
@@ -82,6 +89,7 @@ export function sideFixture(t: TestContext, teammates: readonly string[] = []) {
     // The next job runs through the real engine and tools. Only the model is replaced, by the function given.
     async run(step: Step) {
       const { p } = pack
+      useGoalReader(p, read)
       const job = p.claim()
       assert.ok(job, 'a job is ready')
       const { last } = p.one('select max(rowid) last from events')

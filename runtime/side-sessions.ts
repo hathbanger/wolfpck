@@ -43,6 +43,26 @@ create view app_threads as
     and not exists(select 1 from telegram_owner_chats t where t.thread=h.id)
     and not exists(select 1 from side_sessions s where s.thread=h.id);`
 
+export const sideGoalSchema = `
+alter table side_sessions add column met integer;
+alter table side_sessions add column stopped_by text;
+alter table side_sessions add column watches text;
+alter table side_sessions add column carry_on integer not null default 0;
+alter table side_waits add column tried integer not null default 0;
+alter table side_waits add column card text;
+update side_sessions set met=0 where stage='stopped';
+update side_sessions set met=0 where stage='returned' and exists(
+  select 1 from side_returns r, json_each(r.body,'$.open') o where r.side=side_sessions.id and r.kind='return' and json_extract(o.value,'$.next')='main')
+  and exists(select 1 from side_waits w, json_each(w.conditions) c, json_each(c.value,'$.changes') x
+    join github_watches g on g.id=json_extract(c.value,'$.watch')
+    where w.side=side_sessions.id and x.value='merged' and json_extract(g.snapshot,'$.state')='OPEN');
+update side_sessions set carry_on=1 where stage='returned' and met=0 and exists(select 1 from side_calls c
+  where c.side=side_sessions.id and c.tool='work.side' and c.outcome='ok' and json_valid(c.input) and json_extract(c.input,'$.action')='return');`
+
+// 'work' goes on until its goal is met. 'idea' has no goal to meet: it answers, rests, and only a message wakes it.
+export const sideKindSchema = `
+alter table side_sessions add column kind text not null default 'work' check(kind in ('work','idea'));`
+
 const settingKey = 'side-sessions'
 export const sideSessionsOn = (p: Pack) =>
   p.rows("select 1 from owner_inputs where key=? and value='on'", settingKey).length > 0
@@ -56,6 +76,7 @@ export function setSideSessions(p: Pack, on: boolean) {
 
 export type SideSession = {
   id: string
+  kind: 'work' | 'idea'
   thread: string
   member: string
   parent: string
@@ -75,9 +96,15 @@ export type SideSession = {
   woken: number | null
   created: number
   closed: number | null
+  /** Whether its goal was met when it ended. Empty while it is open, and for one that ended before this was checked. */
+  met: 0 | 1 | null
+  /** Who stopped it. Only the owner continues one the owner stopped. */
+  stopped_by: 'owner' | null
+  /** The watches it had in its own chat when it ended. */
+  watches: string | null
 }
 export type SideState =
-  'working' | 'sleeping' | 'stuck' | 'needs you' | 'returning' | 'stopping' | 'returned' | 'stopped'
+  'working' | 'sleeping' | 'stuck' | 'needs you' | 'returning' | 'stopping' | 'returned' | 'stopped' | 'resting'
 
 export const sideOfThread = (p: Pack, thread: string) =>
   p.rows('select * from side_sessions where thread=?', thread)[0] as SideSession | undefined
@@ -92,6 +119,12 @@ export const sideTask = (p: Pack, side: SideSession) =>
 export const isSideJob = (side: SideSession | undefined, task: Row): side is SideSession =>
   side?.root === task.root && side?.member === task.owner
 
+/** Whether this is an idea's own job. It answers and rests, so it neither manages sessions nor asks the owner. */
+export const isIdeaJob = (p: Pack, task: Row) => {
+  const side = sideOfThread(p, task.thread)
+  return side?.kind === 'idea' && isSideJob(side, task)
+}
+
 /** What a job may do with side sessions: manage them from the main chat, or work in one. */
 export function sideRole(p: Pack, task: Row): 'main' | 'side' | undefined {
   const side = sideOfThread(p, task.thread)
@@ -99,12 +132,26 @@ export function sideRole(p: Pack, task: Row): 'main' | 'side' | undefined {
   return !task.parent && sideSessionsOn(p) && p.rows(mainChat, task.thread, task.owner).length ? 'main' : undefined
 }
 
+/** A question of its own that the owner has not answered. It can sleep on other things meanwhile. */
+export const asksOwner = (p: Pack, side: SideSession) =>
+  p.rows(
+    "select 1 from cards c join tasks t on t.id=c.task where t.root=? and t.thread=? and c.kind='input' and c.state='pending' limit 1",
+    side.root,
+    side.thread,
+  ).length > 0
+
+/** How an ended session is named wherever it is shown. */
+export const endedAs = (met: 0 | 1) => (met ? 'Done' : 'Ended before it was done')
+
 export function sideState(p: Pack, side: SideSession): SideState {
+  if (side.kind === 'idea' && side.stage === 'returned') return 'resting'
   if (side.stage !== 'open') return side.stage
   const { state } = sideTask(p, side)
+  if (state === 'waiting_for_event' && asksOwner(p, side)) return 'needs you'
   if (state === 'waiting_for_event') return currentWait(p, side.id)?.stuck ? 'stuck' : 'sleeping'
   if (state === 'waiting_for_input' || state === 'waiting_for_approval') return 'needs you'
-  return ['blocked', 'interrupted', 'failed'].includes(state) ? 'stuck' : 'working'
+  // An idea that was cut off and stays open is about to continue.
+  return side.kind === 'work' && ['blocked', 'interrupted', 'failed'].includes(state) ? 'stuck' : 'working'
 }
 
 export const sideSubject = (text?: string) => {
@@ -113,8 +160,13 @@ export const sideSubject = (text?: string) => {
 }
 
 const mainChat = `select 1 from app_threads where id=? and owner=? and peer is null and id not in (select id from groups)`
+/** An agent's own chat with the owner, shared with nobody else. */
+export const ownerChat = (p: Pack, thread: string, owner: string) => p.rows(mainChat, thread, owner).length > 0
 const openSides = (p: Pack, member: string) =>
-  p.rows('select * from side_sessions where member=? and closed is null order by created', member) as SideSession[]
+  p.rows(
+    "select * from side_sessions where member=? and kind='work' and closed is null order by created",
+    member,
+  ) as SideSession[]
 
 export type StartedSide = { side: SideSession; existing: boolean }
 
@@ -122,7 +174,7 @@ export type StartedSide = { side: SideSession; existing: boolean }
 export function startSide(
   p: Pack,
   origin: { id: string; owner: string; thread: string },
-  wanted: { goal: string; subject?: string; brief?: string },
+  wanted: { goal: string; subject?: string; brief?: string; kind?: SideSession['kind'] },
   now = Date.now(),
 ): StartedSide {
   if (!p.db.isTransaction) return p.tx(() => startSide(p, origin, wanted, now))
@@ -131,12 +183,13 @@ export function startSide(
     throw new KitError('denied', 'A side session cannot start another one. Return and let the main session start it.')
   if (!p.rows(mainChat, origin.thread, origin.owner).length)
     throw new KitError('denied', 'Start a side session from your own chat with the owner.', 'context')
-  const subject = sideSubject(wanted.subject)
+  const kind = wanted.kind ?? 'work'
+  const subject = kind === 'work' ? sideSubject(wanted.subject) : null
   const same =
     subject && (p.rows('select * from side_sessions where subject=? and closed is null', subject)[0] as SideSession)
   if (same) return { side: same, existing: true }
   const open = openSides(p, origin.owner)
-  if (open.length >= limits.openSideSessions)
+  if (kind === 'work' && open.length >= limits.openSideSessions)
     throw new KitError(
       'limited',
       `You already have ${open.length} open side sessions. Bring one back first: ` +
@@ -155,9 +208,10 @@ export function startSide(
   )
   inheritOutside(p, [...read.map((row) => String(row.task)), origin.id], task, now)
   p.run(
-    `insert into side_sessions(id,thread,member,parent,origin,root,goal,subject,brief,forked_at,seen_owner,ready,created)
-      values(?,?,?,?,?,?,?,?,?,?,?,(select max(rowid) from tasks),?)`,
+    `insert into side_sessions(id,kind,thread,member,parent,origin,root,goal,subject,brief,forked_at,seen_owner,ready,created)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,(select max(rowid) from tasks),?)`,
     id,
+    kind,
     thread,
     origin.owner,
     origin.thread,
@@ -179,9 +233,19 @@ export function startSide(
 export const watchesOf = (p: Pack, side: SideSession) =>
   p.rows("select id from github_watches where thread=? and status in ('watching','paused')", side.thread)
 
+/** Its watches go to the main chat or stop when it ends, so a session that goes on finds them here. */
+export const followed = (p: Pack, side: SideSession) => JSON.stringify(watchesOf(p, side).map(({ id }) => id))
+
 /** Ends it without a return. Its record stays readable. */
 export function stopSide(p: Pack, side: SideSession, why: string, now = Date.now()) {
-  if (!p.run("update side_sessions set stage='stopped',closed=? where id=? and closed is null", now, side.id).changes)
+  if (
+    !p.run(
+      "update side_sessions set stage='stopped',met=case kind when 'work' then 0 end,closed=?,watches=? where id=? and closed is null",
+      now,
+      followed(p, side),
+      side.id,
+    ).changes
+  )
     return false
   p.run('update side_waits set ended=? where side=? and ended is null', now, side.id)
   p.cancel(side.root)
@@ -191,12 +255,15 @@ export function stopSide(p: Pack, side: SideSession, why: string, now = Date.now
       p.run('update github_watches set thread=? where id=?', side.parent, id)
     else stopWatch(p, id)
   p.event(side.thread, null, 'system', 'outcome', { text: why, side: side.id })
-  p.event(side.parent, null, 'system', 'outcome', { text: `Side session stopped: ${side.goal}. ${why}`, side: side.id })
+  p.event(side.parent, null, 'system', 'outcome', {
+    text: `${side.kind === 'idea' ? 'Stopped' : endedAs(0)}: ${side.goal}. ${why}`,
+    side: side.id,
+  })
   return true
 }
 
 const orphaned = `select s.* from side_sessions s join tasks t on t.id=s.origin join roots r on r.id=t.root
-  where s.closed is null and (r.cancelled=1 or t.state='cancelled')`
+  where s.kind='work' and s.closed is null and (r.cancelled=1 or t.state='cancelled')`
 
 /** The guard before every step. The next tick then closes the session. */
 export const parentCancelled = (p: Pack, task: string) =>
@@ -210,7 +277,7 @@ export function stopOrphanedSides(p: Pack) {
 /** The conditions of a wait without the facts they are compared with. */
 export const sideWakeTimes = (conditions: Row[]) =>
   conditions.flatMap(({ on, watch, changes, at, task, what }) =>
-    on === 'message'
+    ['message', 'access', 'ability'].includes(on)
       ? []
       : [{ on, watch, changes, task, ...(what && { what }), ...(at && { at: new Date(at).toISOString() }) }],
   )

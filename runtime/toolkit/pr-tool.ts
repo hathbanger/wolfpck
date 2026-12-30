@@ -16,6 +16,7 @@ import { githubItemLink } from './evidence-url.ts'
 import { canReadFullJobLog } from './github-job-log.ts'
 import { describeInputError } from './input-errors.ts'
 import { earlierDraft, savedDraftHint } from './pr-drafts.ts'
+import { asInput, countRows } from './pr-merge-sides.ts'
 import { pinRevision, pinnedRevision } from './read-pins.ts'
 
 type Receipt = z.infer<typeof envelope>
@@ -225,6 +226,16 @@ function dropEdits(p: Pack, c: Principal, seen: Seen, merging: boolean, only?: '
   )
 }
 
+const savedMergeOnly = (p: Pack, c: Principal, seen: Seen) => {
+  const saved = p.rows(
+    `select base_revision merge from pr_job_drafts where task=? and target=? and revision=? and json_array_length(edits)>0`,
+    jobTask(p, c),
+    seen.url,
+    seen.head,
+  )
+  return saved.length > 0 && saved.every(({ merge }) => merge)
+}
+
 const editKey = (edit: Row) => JSON.stringify([edit.path, edit.before, edit.after])
 /** Leaves out edits that are already saved, unless a later saved edit undid them. */
 function newEdits(saved: Row[], sent: Row[] = []) {
@@ -339,9 +350,11 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
     remember(p, c, seen)
     return answer(
       seen.url,
-      page.path
-        ? 'Conflicts in ' + page.path + (page.nextOffset ? ' · more=true for the next page' : '')
-        : 'The target branch merges cleanly. Push with mergeTarget=true and a test to publish it',
+      page.unresolved?.length && !page.path
+        ? 'Every conflict left is in a protected file'
+        : page.path
+          ? 'Conflicts in ' + page.path + (page.nextOffset ? ' · more=true for the next page' : '')
+          : 'The target branch merges cleanly. Push with mergeTarget=true and a test to publish it',
       [...(page.checks ?? []), page.text].filter(Boolean).join('\n'),
     )
   }
@@ -494,6 +507,9 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         if (!seen.more.conflicts) throw new KitError('failed', 'There is no further page of a conflict here.')
         return await conflicts(seen, seen.more.conflicts)
       }
+      // What this job prepared last may be a merge. A plain push then means that merge.
+      if (a.action === 'push' && a.mergeTarget === undefined && !a.edits && !a.format && savedMergeOnly(p, c, seen))
+        a.mergeTarget = true
       let baseRevision: string | undefined
       if (a.mergeTarget) {
         const now = await step('github.pr_inspect', { target: url })
@@ -515,7 +531,15 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
             outdated.length ? `for an earlier commit${baseRevision ? ' or target branch' : ''}` : 'by your earlier job'
           } ${(outdated.length || earlier.length) === 1 ? 'has' : 'have'} not been tested here. Use try first, or startOver=true to drop them.`,
         )
-      if (a.mergeTarget && a.path && a.edits)
+      const choosing = a.takeTarget || a.takePr || a.fromDraft
+      if (a.action === 'push' && choosing)
+        throw new KitError('failed', 'Nothing was pushed. Use try first, so you see what each choice drops.')
+      if ((a.takeTarget || a.takePr) && !a.mergeTarget)
+        throw new KitError(
+          'failed',
+          'Nothing was tried. takeTarget and takePr settle a merge, so add mergeTarget=true.',
+        )
+      if (a.mergeTarget && a.path && (a.edits || choosing))
         throw new KitError(
           'failed',
           'Nothing was tried. Send path on its own to read a conflict, or edits without path.',
@@ -523,7 +547,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       if (
         a.mergeTarget &&
         a.action === 'try' &&
-        (a.path || !(a.edits || own.length || outdated.length || earlier.length || a.tests))
+        (a.path || !(a.edits || choosing || own.length || outdated.length || earlier.length || a.tests))
       )
         return await conflicts(seen, {
           target: url,
@@ -532,7 +556,22 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           ...(a.path && { path: a.path }),
         })
       const reuse = own.length ? own : earlier
-      const edits = [...outdated, ...newEdits([...reuse, ...outdated], a.edits)]
+      const carriedOver = asInput(outdated)
+      const takeTarget = [...new Set([...(carriedOver.takeTarget ?? []), ...(a.takeTarget ?? [])])]
+      const takePr = [...new Set([...(carriedOver.takePr ?? []), ...(a.takePr ?? [])])]
+      const again = new Set([...(a.takeTarget ?? []), ...(a.takePr ?? [])])
+      const edits = [
+        ...carriedOver.edits.filter((edit) => !again.has(edit.path)),
+        ...newEdits(
+          [...reuse, ...outdated].filter((edit) => !again.has(edit.path)),
+          a.edits,
+        ),
+      ]
+      const choices: Row = {
+        ...(takeTarget.length && { takeTarget: takeTarget.filter((path) => !a.takePr?.includes(path)) }),
+        ...(takePr.length && { takePr: takePr.filter((path) => !a.takeTarget?.includes(path)) }),
+        ...(a.fromDraft && { fromDraft: a.fromDraft }),
+      }
       const tests = a.tests ?? (a.action === 'push' && a.mergeTarget ? seen.mergeTests : undefined)
       const args: Row = {
         target: url,
@@ -579,11 +618,13 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
             ...(baseRevision && { baseRevision }),
             ...((reuse.length || !first) && { reuseDraft: true }),
             edits: part,
+            ...(first && choices),
+            ...(first && a.fromDraft && !baseRevision && { tests }),
             ...(a.reviewFix && { reviewFix: a.reviewFix }),
           })
           rest = rest.slice(16)
         }
-        return rest.length < edits.length ? { ...args, reuseDraft: true, edits: rest } : args
+        return rest.length < edits.length ? { ...args, reuseDraft: true, edits: rest } : { ...args, ...choices }
       }
       let done: Row | undefined
       try {
@@ -597,19 +638,27 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
             seen,
             !!baseRevision,
             // A merge that is already in the branch succeeds without saving, and its edits are no longer needed.
-            savedEdits(p, c, seen, baseRevision).length >= edits.length || (done && baseRevision) ? 'others' : 'this',
+            savedEdits(p, c, seen, baseRevision).length >= outdated.length || (done && baseRevision)
+              ? 'others'
+              : 'this',
             baseRevision,
           )
       }
+      if (done!.unresolved?.length)
+        return answer(
+          url,
+          `${done!.unresolved.length === 1 ? '1 conflict' : done!.unresolved.length + ' conflicts'} left. The rest is saved; send the others with mergeTarget=true`,
+          [...done!.checks, done!.text].filter(Boolean).join('\n'),
+        )
       if (a.mergeTarget && a.tests) {
         seen.mergeTests = a.tests
         remember(p, c, seen)
       }
-      const kept = a.format ? 0 : savedEdits(p, c, seen, baseRevision).length
+      const kept = a.format ? [] : savedEdits(p, c, seen, baseRevision)
       return answer(
         url,
-        kept
-          ? `Tried ${editCount(kept)}, saved and ready to push`
+        kept.length
+          ? `Tried ${countRows(kept)}, saved and ready to push`
           : a.format
             ? 'Formatting works. Push with format=true to publish it'
             : a.mergeTarget

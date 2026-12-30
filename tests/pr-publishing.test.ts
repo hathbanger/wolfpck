@@ -1,3 +1,4 @@
+import { changedLock, leftToCi } from '../runtime/toolkit/pr-test-output.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -649,9 +650,11 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       const mixed = await call(args)
       assert.match(
         mixed.text,
-        /Unresolved files: \[".npmrc","sum.mjs"\]\nCannot be edited here, so resolve on the branch: \[".npmrc"\]\nsum.mjs at offset 0/,
+        /Unresolved files: \[".npmrc","sum.mjs"\]\nCannot be edited here: \[".npmrc"\]\. .*\nsum.mjs at offset 0/,
       )
-      await assert.rejects(call({ ...args, path: '.npmrc' }), /Merge conflict\. Unresolved files: .*\.npmrc/)
+      const protectedOnly = await call({ ...args, path: '.npmrc' })
+      assert.equal(protectedOnly.path, undefined)
+      assert.match(protectedOnly.text, /takeTarget accepts the target branch's version unchanged/)
       mergeFault = undefined
       const before = conflicts.text.match(/<<<<<<< HEAD[\s\S]+?>>>>>>> [^\n]+/)?.[0]
       assert.ok(before)
@@ -661,11 +664,11 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
         /each unresolved file only/,
       )
       const checkedInput = { ...integration, action: 'check', edits: [resolution], tests: input.tests }
-      await assert.rejects(
-        call({ ...checkedInput, tests: ['requires-lock.test.mjs'] }),
-        /dependency lock differs from its trusted base/,
-      )
+      const locked = { ...checkedInput, tests: ['requires-lock.test.mjs'] }
+      assert.ok((await call(locked)).checks.includes(leftToCi('requires-lock.test.mjs', changedLock)))
       assert.deepEqual(lockLookups, [integration.baseRevision])
+      await assert.rejects(call({ ...locked, action: 'update', title: 'Merge main' }), /a merge needs one that passed/)
+      assert.equal(await git(['--git-dir', remote, 'rev-parse', result.branch]), head)
       advanceWhileChecking = 'head'
       await assert.rejects(call(checkedInput), /PR or target branch moved/)
       staleHead = ''
@@ -758,10 +761,7 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       await git(['push', remote, rejectedHead + ':refs/heads/workflow-fixture'])
       pr!.head.ref = 'workflow-fixture'
       const rejected = { target: result.url, revision: rejectedHead, baseRevision: observedBase }
-      await assert.rejects(
-        call({ ...rejected, action: 'check' }),
-        /Merge conflict.*Cannot be edited here, so resolve on the branch: .*ci\.yml/,
-      )
+      assert.match((await call({ ...rejected, action: 'check' })).text, /Cannot be edited here: .*ci\.yml/)
       assert.equal(await git(['--git-dir', remote, 'rev-parse', 'workflow-fixture']), rejectedHead)
 
       const narrowedHead = await commitWorkflow(workflowSource('staging'))
@@ -794,10 +794,15 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       observedBase = await commitWorkflow(workflowSource('staging'))
       await git(['push', remote, 'staging'])
       pr!.head.ref = 'workflow-clean-merge'
+      const cleanMerge = { target: result.url, revision: workflowEdit, baseRevision: observedBase }
+      const both = await call({ ...cleanMerge, action: 'check' })
+      assert.deepEqual(both.unresolved, [workflow])
+      assert.match(both.text, /integration changes a protected path.*ci.yml.*takeTarget/)
       await assert.rejects(
-        call({ target: result.url, action: 'check', revision: workflowEdit, baseRevision: observedBase }),
+        call({ ...cleanMerge, action: 'update', title: 'Merge staging', tests: input.tests }),
         /integration changes a protected path.*ci.yml/,
       )
+      assert.equal((await call({ ...cleanMerge, action: 'check', takeTarget: [workflow] })).unresolved, undefined)
       assert.equal(await git(['--git-dir', remote, 'rev-parse', 'workflow-clean-merge']), workflowEdit)
     }
   } finally {

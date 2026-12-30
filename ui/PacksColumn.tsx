@@ -8,7 +8,7 @@ import { startVisibleInterval } from './visible-interval'
 import './packs-column.css'
 import { LeftMenuResize, type LeftMenuSize } from './LeftMenuResize'
 
-export function PacksColumn({ packs, pack, loading, refresh, create, select, commandCenterOpen, openCommandCenter, settingsOpen, openSettings, workshop, workshopOpen, workshopNews, resize }: {
+export function PacksColumn({ packs, pack, loading, refresh, create, select, commandCenterOpen, openCommandCenter, settingsOpen, openSettings, workshop, workshopOpen, resize }: {
   resize: LeftMenuSize
   packs: Row[]
   pack: string
@@ -22,11 +22,11 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
   openSettings?: () => void
   workshop: () => void
   workshopOpen: boolean
-  workshopNews: number
 }) {
   const [expanded, setExpanded] = useState(false)
   const toggleLabel = expanded ? 'Collapse Packs rail' : 'Expand Packs rail'
   const [pending, setPending] = useState<Record<string, number>>({})
+  const workshopNews = pending.workshop ?? 0
   const hasPacks = packs.length > 0
   const [order, setOrder] = useState(() => readPackOrder())
   const ordered = orderPacks(packs, order, p => p.id)
@@ -98,7 +98,7 @@ export function PacksColumn({ packs, pack, loading, refresh, create, select, com
     </button>
     <button type="button" className="packs-create packs-workshop" aria-label="Workshop" title="Workshop"
       aria-current={workshopOpen ? 'page' : undefined} onClick={workshop}
-      aria-description={workshopNews ? workshopNews + ' new Workshop releases' : undefined}>
+      aria-description={workshopNews ? workshopNews + ' Workshop decisions and recoveries' : undefined}>
       <Hammer size={16} aria-hidden="true" />
       {expanded && <span>Workshop</span>}
       {workshopNews > 0 && <span className="packs-badge" aria-hidden="true">{workshopNews > 99 ? '99+' : workshopNews}</span>}

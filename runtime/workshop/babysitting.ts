@@ -291,6 +291,7 @@ function recordRecoveries(w: Pack, p: Pack, now: number) {
     p.id,
   )
   const recovered = new Map<string, string[]>()
+  const passing = new Map<string, number>()
   for (const i of open) {
     const row = p.rows(
       `select w.number,w.checked,w.status,w.error,w.next_at,json_extract(w.snapshot,'$.state') state,json_extract(w.snapshot,'$.ci') ci,
@@ -322,6 +323,7 @@ function recordRecoveries(w: Pack, p: Pack, now: number) {
     w.run('update dexter_watch_incidents set resolved=? where id=?', now, i.id)
     // A successful read resolves monitor health; it is not news about the PR.
     if (!closed && !recoveredCare) continue
+    if (!closed && recoveredCare) passing.set(i.watch, row.number)
     const observations = recovered.get(i.watch) ?? []
     observations.push(
       'PR #' +
@@ -334,7 +336,7 @@ function recordRecoveries(w: Pack, p: Pack, now: number) {
     recovered.set(i.watch, observations)
   }
   const system = workshopIdentity(w)!
-  for (const observations of recovered.values()) {
+  for (const [watch, observations] of recovered) {
     const name = p.one('select name from pack').name,
       title =
         (observations.some((s) => s.includes('watch finished'))
@@ -344,6 +346,7 @@ function recordRecoveries(w: Pack, p: Pack, now: number) {
     const event = w.event(system.thread, null, system.dexter, 'text', {
       text: title + '. ' + detail,
       skillRelease: title,
+      ...(passing.has(watch) && { workshopWin: `PR #${passing.get(watch)} broke the repair loop. CI is green.` }),
       releaseDetail: detail,
     })
     w.run('insert into dexter_watch_recoveries values(?)', event)

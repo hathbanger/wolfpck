@@ -37,7 +37,7 @@ export const sideInput = {
     )
     .max(7)
     .optional()
-    .describe('Any one of them wakes it. A message always does.'),
+    .describe('Any one wakes it. A message always does. Empty asks your main session'),
   missing: line.optional().describe('What is still needed before the goal is met'),
   report: z
     .strictObject({

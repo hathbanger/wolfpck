@@ -12,6 +12,16 @@ const holding = `select s.id,s.thread,s.subject from side_sessions s
 export const sideHolding = (p: Pack, url: string) =>
   p.rows(holding + ' and s.subject=?', url.toLowerCase())[0] as { id: string; thread: string } | undefined
 
+/** Another open session that has this subject, or a pull request this one waited for, as its own. */
+export const sideOfPull = (p: Pack, side: { id: string }, subject: string | null) =>
+  p.rows(
+    `select o.goal from side_sessions o where o.closed is null and o.id!=?1 and (o.subject=?2 or o.subject in
+      (select lower(g.url) from side_waits w, json_each(w.conditions) c join github_watches g on g.id=json_extract(c.value,'$.watch')
+        where w.side=?1)) limit 1`,
+    side.id,
+    subject,
+  )[0] as { goal: string } | undefined
+
 /** Repairs that keep their place in the queue until the side session is done. */
 export const heldRepairs = `select j.task from (${holding}) held join github_watches w on w.url=held.subject collate nocase
   join (select watch,task from watch_care_jobs union all select watch,task from issue_batch_repairs) j on j.watch=w.id`

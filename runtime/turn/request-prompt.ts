@@ -84,6 +84,7 @@ export function writeRequest(
     grouped,
     ownerQuestion,
     specialistEvidence,
+    draftsLeft,
     findingFollowup,
     retiredAnswer,
     missingWorkReply,
@@ -208,6 +209,7 @@ export function writeRequest(
                     (received.verbatim
                       ? ' Quote the complete saved wording exactly unless I asked for a transformation.'
                       : ' Preserve useful details and requested wording.') +
+                    draftsLeft +
                     roundProgress(backgroundRound(p, t.id))
                   : t.input + inspectionHandoff(p, t, principal)) +
     (followup && !sender && t.conversationRevision > 1

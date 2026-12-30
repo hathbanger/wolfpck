@@ -288,6 +288,7 @@ export function reconcileWatchEngineering(w: Pack, p: Pack, now: number) {
         const event = w.event(identity.thread, null, identity.dexter, 'text', {
           text: title + '. ' + detail,
           skillRelease: title,
+          workshopWin: `PR #${facts.watchNumber} got its blocked tests passing again.`,
           releaseDetail: detail,
         })
         w.run('insert into dexter_watch_recoveries values(?)', event)

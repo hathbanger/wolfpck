@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import { ProviderStopped } from '../runtime/account-errors.ts'
+import { sweepDeck } from '../runtime/deck.ts'
+import { Engine } from '../runtime/engine.ts'
+import { NativeSubscriptionQuotaError } from '../runtime/provider-errors.ts'
 import { recordOutside } from '../runtime/outside-content.ts'
+import { resumeAfterRestart } from '../runtime/restart-recovery.ts'
+import { resumeStopped } from '../runtime/run-stops.ts'
+import { ownerEndsSide, showSide } from '../runtime/side-owner.ts'
 import { readSide } from '../runtime/side-read.ts'
+import { startSide } from '../runtime/side-sessions.ts'
 import { endSide, ownerToSide, steerSide, tickSides, wakeSides } from '../runtime/side-work.ts'
+import { limits } from '../runtime/store.ts'
 import { piToolkit } from '../runtime/toolkit/adapters.ts'
 import { toolkitCommand } from '../runtime/toolkit/host.ts'
-import { invoke } from '../runtime/toolkit/host.ts'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { readIt, sideFixture } from './fixtures/side-session.ts'
 
 test('a side session sleeps, wakes with its own memory, and hands its result to the parent once', async (t) => {
@@ -78,7 +87,7 @@ test('a message that lands before it is asleep wakes it, and counts once', async
   const f = sideFixture(t)
   const id = await f.start('Watch the build')
   await f.run(async (call) => {
-    await call('work.side', { action: 'wait', conditions: [], missing: 'News' })
+    await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 600 }], missing: 'News' })
     f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'The build moved to CI 2.' }))
     return 'Waiting.'
   })
@@ -87,7 +96,7 @@ test('a message that lands before it is asleep wakes it, and counts once', async
   assert.equal(wakeAt(f, 0), 0)
   await f.run(async (call, prompt) => {
     assert.match(prompt, /The build moved to CI 2/)
-    await call('work.side', { action: 'wait', conditions: [], missing: 'News' })
+    await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 600 }], missing: 'News' })
     return 'Noted.'
   })
   assert.equal(wakeAt(f, 0), 0, 'a message it has read does not wake it again')
@@ -158,32 +167,218 @@ test('a stop or a steer during a change lets that change finish and be recorded'
   assert.match(readSide(f.p, f.side(id)).record, /"tool":"memory\.write","outcome":"ok"/)
 })
 
-test('the same blocker three times is stuck: the main session is asked to help first, and a steer clears it', async (t) => {
+test('stuck: the main session helps first, then it tries another way itself, then the owner is asked once', async (t) => {
   const f = sideFixture(t)
   const id = await f.start('Watch the build')
-  for (const round of [1, 2]) {
+  const stuckAgain = async () => {
+    for (const round of [1, 2]) {
+      await f.sleep('The token is missing')
+      assert.equal(f.state(id), 'sleeping', 'round ' + round)
+      assert.equal(wakeAt(f, 6), 1)
+    }
     await f.sleep('The token is missing')
-    assert.equal(f.state(id), 'sleeping', 'round ' + round)
-    assert.equal(wakeAt(f, 6), 1)
+    assert.equal(f.state(id), 'stuck')
+    assert.equal(wakeAt(f, 6), 0, 'time alone no longer wakes it')
   }
-  await f.sleep('The token is missing')
-  assert.equal(f.state(id), 'stuck')
-  assert.equal(wakeAt(f, 6), 0, 'time alone no longer wakes it')
-  const lines = () =>
-    f.p.rows("select body from events where thread=? and body like '%is stuck: Watch%'", f.thread).length
-  tickSides(f.p, Date.now() + minute)
-  assert.equal(lines(), 0)
+  const questions = () => f.p.rows("select * from cards where state='pending' and kind='input'")
+  await stuckAgain()
   await f.run((_, prompt) => {
     assert.match(prompt, /The token is missing/)
     return 'I cannot help.'
   })
   tickSides(f.p, Date.now() + 2 * minute)
-  tickSides(f.p, Date.now() + 3 * minute)
-  assert.equal(lines(), 1, 'the owner is told once')
-  await f.steer(id, { text: 'The token is in the vault now.' })
+  assert.equal(questions().length, 0)
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /Find a different approach/)
+    await call('work.side', {
+      action: 'wait',
+      conditions: [{ on: 'time', minutes: 5 }],
+      missing: 'The token is missing',
+    })
+    return 'Nothing else works.'
+  })
+  assert.equal(f.state(id), 'needs you')
+  assert.equal(f.p.claim(), undefined, 'the main session is not asked a second time')
+  const [card, ...more] = questions()
+  assert.deepEqual(more, [])
+  assert.match(card.scope, /The token is missing/)
+  for (let at = 3; at < 60 * 48; at += 60) tickSides(f.p, Date.now() + at * minute)
+  assert.equal(questions().length, 1)
+  assert.equal(f.p.claim(), undefined, 'asking and waiting cost nothing')
+
+  f.p.answerAssignmentQuestion({ ...card, thread: f.side(id).thread }, 'It is in the vault')
   assert.equal(wakeAt(f, 0), 1)
-  await f.sleep('The token is missing')
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /It is in the vault/)
+    await call('work.side', {
+      action: 'wait',
+      conditions: [{ on: 'time', minutes: 5 }],
+      missing: 'The token is missing',
+    })
+    return 'Trying.'
+  })
   assert.equal(f.state(id), 'sleeping', 'the count starts again')
+  await f.steer(id, { text: 'Use the new token.' })
+  assert.equal(wakeAt(f, 0), 1)
+})
+
+test('twenty wakes with nothing new cost no model call, and a permission it gets wakes it', async (t) => {
+  const f = sideFixture(t)
+  const reads: unknown[] = []
+  f.reads(async (work) => {
+    reads.push(work)
+    return { met: false, missing: ['The report is published'] }
+  })
+  f.p.run("insert into kit_denials values(?,'github.pr_open')", f.p.one("select id from agents where name='Bolt'").id)
+  const id = await f.start('The report is published')
+  let steps = 0
+  // The worst session there is: it says it is done at every step and never waits.
+  const claims = async (now: number) => {
+    tickSides(f.p, now)
+    while (f.p.rows("select 1 from tasks where state='queued'").length) {
+      steps++
+      await f.run(async (call, _, c) => {
+        if (c.side === 'side') await call('work.side', { action: 'return', report: { outcome: 'Published.' } })
+        return 'Done.'
+      })
+      tickSides(f.p, (now += 2000))
+    }
+  }
+  await claims(Date.now())
+  assert.equal(f.state(id), 'needs you')
+  const before = [steps, reads.length]
+  assert.ok(steps <= 4, steps + ' steps')
+  assert.ok(reads.length <= 4, reads.length + ' readings')
+  for (let round = 1; round <= 20; round++) await claims(Date.now() + round * 60 * minute)
+  assert.deepEqual([steps, reads.length], before)
+
+  f.p.run("delete from kit_denials where resource='github.pr_open'")
+  tickSides(f.p, Date.now() + 30 * 60 * minute)
+  assert.equal(f.state(id), 'working')
+  assert.equal(f.p.rows("select 1 from cards where state='pending'").length, 0, 'the question is withdrawn')
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /You can now use github\.pr_open/)
+    await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 5 }], missing: 'The upload' })
+    return 'Uploading.'
+  })
+  assert.equal(f.state(id), 'sleeping')
+})
+
+test('a return that is not met is refused with what is missing, and its report reaches the main session', async (t) => {
+  const f = sideFixture(t)
+  const id = await f.start('Find out why the build is slow and fix it')
+  const report = { outcome: 'The cache is cold. I have not fixed it.', learned: ['The cache is cold'] }
+  let verdict = { met: false, missing: ['The fix is in place'] }
+  let read = 0
+  f.reads(async ({ goal, report: given }) => {
+    read++
+    assert.equal(goal, 'Find out why the build is slow and fix it')
+    assert.deepEqual(given, report)
+    return verdict
+  })
+  await f.run(async (call) => {
+    const first = await call('work.side', { action: 'return', report })
+    assert.deepEqual(first.data, { met: false, missing: ['The fix is in place'] })
+    for (const _ of [2, 3]) await call('work.side', { action: 'return', report })
+    assert.equal((await call('work.side', { action: 'return', report })).outcome, 'limited')
+    assert.equal(read, 6, 'three checks of two readings each')
+    await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 5 }], missing: 'The fix' })
+    return 'Going on.'
+  })
+  assert.equal(f.state(id), 'sleeping')
+  f.ask('How is the build?')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /"kind":"progress"[^}]*The cache is cold/)
+    return 'It found the cause.'
+  })
+  assert.equal(wakeAt(f, 6), 1)
+  verdict = { met: true, missing: [] }
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /"stillMissing":\["The fix is in place"\]/)
+    assert.deepEqual((await call('work.side', { action: 'return', report })).data, { met: true })
+    return 'Fixed.'
+  })
+  assert.equal(f.state(id), 'returned')
+  assert.equal(f.side(id).met, 1)
+})
+
+test('one reading that sees something missing, no reading at all or a failure never closes a session', async (t) => {
+  const f = sideFixture(t)
+  const id = await f.start('Write the summary')
+  const answers = [
+    () => ({ met: true, missing: [] }),
+    () => ({ met: false, missing: ['The last section'] }),
+    () => undefined,
+    () => ({ met: true, missing: [] }),
+    () => {
+      throw Error('No model is connected')
+    },
+    () => {
+      throw Error('No model is connected')
+    },
+  ]
+  f.reads(async () => answers.shift()!())
+  const seen: unknown[] = []
+  await f.run(async (call) => {
+    for (const _ of [1, 2, 3]) {
+      const { data } = await call('work.side', { action: 'return', report: { outcome: 'Here it is.' } })
+      seen.push(data)
+    }
+    return 'Here it is.'
+  })
+  assert.deepEqual(seen, [{ met: false, missing: ['The last section'] }, { met: false }, { met: false }])
+  assert.equal(f.state(id), 'sleeping', 'it is checked again later')
+  assert.equal(wakeAt(f, 14), 0)
+  assert.equal(wakeAt(f, 16), 1)
+})
+
+test('what the owner or the main session ended stays ended until a message starts it again, also after a restart', async (t) => {
+  const f = sideFixture(t)
+  const id = await f.start('The importer is fast')
+  await f.run(async (call) => {
+    await call('toolkit.list', {})
+    await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 5 }], missing: 'A profile' })
+    return 'I will profile it.'
+  })
+  await f.steer(id, { state: 'bring_back' })
+  assert.deepEqual([f.state(id), f.side(id).met], ['returned', 0])
+  const last = () =>
+    f.p.rows(
+      "select json_extract(body,'$.text') text from events where thread=? and kind='outcome' order by rowid desc",
+      f.thread,
+    )[0].text
+  assert.equal(last(), 'Ended before it was done: The importer is fast')
+  tickSides(f.p, Date.now() + 60 * minute)
+  assert.equal(f.state(id), 'returned')
+  f.pack.reopen()
+  await f.steer(id, { text: 'Go on, the profiler works now' })
+  assert.equal(f.state(id), 'working')
+  await f.run(async (call, prompt) => {
+    for (const part of [/the profiler works now/, /toolkit\.list/, /A profile/, /I will profile it/])
+      assert.match(prompt, part)
+    await call('work.side', { action: 'return', report: { outcome: 'It is fast.' } })
+    return 'Fast.'
+  })
+  assert.equal(f.side(id).met, 1)
+  assert.equal(last(), 'Done: The importer is fast')
+
+  for (const how of ['stop', 'bring_back'] as const) {
+    const other = await f.start('Two, ' + how)
+    await f.sleep('A profile')
+    f.p.tx(() => ownerEndsSide(f.p, other, how))
+    const ended = f.state(other)
+    assert.equal(ended, how === 'stop' ? 'stopped' : 'returned')
+    const refused = await f.steer(other, { text: 'Go on' })
+    assert.match(refused.summary, /owner ended/)
+    assert.equal(f.state(other), ended)
+    f.p.tx(() => ownerToSide(f.p, f.side(other), 'key-' + how, 'Go on after all', { peopleOwner: true }))
+    assert.equal(f.state(other), 'working')
+    await f.run(async (call, prompt) => {
+      assert.match(prompt, /Go on after all/)
+      await call('work.side', { action: 'return', report: { outcome: 'Done.' } })
+      return 'Done.'
+    })
+  }
 })
 
 test('a hold on the parent wins over a steer', async (t) => {
@@ -402,4 +597,287 @@ test('a call that starts a second late on a busy machine does not count as havin
     assert.equal((await change()).outcome, 'ok')
     return 'Done.'
   })
+})
+
+/** An idea started from a finished job in the main chat, with its first answer given. */
+async function idea(t: TestContext) {
+  const f = sideFixture(t)
+  f.ask('Think with me')
+  let id = ''
+  await f.run((_, __, c) => {
+    id = f.p.tx(
+      () =>
+        startSide(f.p, f.p.one('select * from tasks where root=?', c.root) as never, {
+          goal: 'A map of every idea',
+          kind: 'idea',
+        }).side.id,
+    )
+    return 'Started.'
+  })
+  await f.run(() => 'Here is a first thought.')
+  let clock = Date.now()
+  const quiet = () => {
+    for (let hour = 1; hour <= 60; hour++) tickSides(f.p, (clock += 60 * minute))
+    assert.equal(f.p.claim(), undefined)
+    for (const table of ['side_waits', 'side_returns', 'cards'])
+      assert.deepEqual(f.p.rows(`select * from ${table}`), [], table)
+  }
+  const tick = () => tickSides(f.p, (clock += 60 * minute))
+  return { f, id, quiet, tick }
+}
+
+test('an idea answers and rests: nothing wakes it, and it asks nobody', async (t) => {
+  const { f, id, quiet } = await idea(t)
+  assert.deepEqual([f.state(id), f.side(id).met], ['resting', null])
+  quiet()
+  // What ends a work session leaves an idea alone.
+  f.p.cancel(f.task(f.side(id).origin).root)
+  quiet()
+  assert.equal(f.state(id), 'resting')
+  assert.equal(ownerEndsSide(f.p, id, 'bring_back').state, 'resting')
+  assert.equal(f.side(id).stopped_by, null)
+})
+
+test('a message wakes an idea in the same chat, also from its main session and after a restart', async (t) => {
+  const { f, id, quiet } = await idea(t)
+  const { thread, root } = f.side(id)
+  f.p.cancel(f.task(f.side(id).origin).root)
+  f.pack.reopen()
+  f.p.tx(() => ownerToSide(f.p, f.side(id), 'key-1', 'And the cheap version?', { peopleOwner: true }))
+  assert.equal(f.state(id), 'working')
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /And the cheap version\?/)
+    assert.match(prompt, /idea session/)
+    assert.ok(!f.offered().includes('work.side') && !f.offered().includes('team.ask_owner'))
+    for (const [tool, input] of [
+      ['work.side', { action: 'wait', conditions: [], missing: 'Time' }],
+      ['team.ask_owner', { question: 'Which one do you like?' }],
+    ] as const)
+      assert.notEqual((await call(tool, input)).outcome, 'ok', tool)
+    // It arrives while the idea is answering, so it gets one more step.
+    f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Compare both' }))
+    return 'Cheap: a list.'
+  })
+  assert.equal(f.state(id), 'working')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /Compare both/)
+    return 'The map wins.'
+  })
+  assert.equal(f.state(id), 'resting')
+  quiet()
+  f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Once more' }))
+  assert.equal(f.state(id), 'working')
+  assert.deepEqual([f.side(id).thread, f.side(id).root], [thread, root])
+})
+
+test('an idea whose step fails rests with its error, and the next message tries again', async (t) => {
+  const { f, id, quiet } = await idea(t)
+  for (const state of ['blocked', 'failed', 'interrupted']) {
+    f.p.tx(() => ownerToSide(f.p, f.side(id), 'key-' + state, 'Try ' + state, { peopleOwner: true }))
+    const job = f.p.claim()!
+    f.p.event(job.thread, job.id, 'system', 'error', { text: 'The model stopped.' })
+    f.p.finish(job, state as 'blocked')
+    quiet()
+    assert.equal(f.state(id), 'resting', state)
+    assert.match(
+      JSON.stringify(f.p.rows("select body from events where thread=? and kind='error'", job.thread)),
+      /model stopped/,
+    )
+    f.p.tx(() => ownerToSide(f.p, f.side(id), 'again-' + state, 'Again', { peopleOwner: true }))
+    assert.equal(f.state(id), 'working', state)
+    await f.run(() => 'Now it works.')
+    assert.equal(f.state(id), 'resting')
+  }
+})
+
+test('only the owner wakes an idea the owner stopped, and ideas take no place among open work sessions', async (t) => {
+  const { f, id } = await idea(t)
+  for (const when of ['resting', 'working']) {
+    assert.equal(f.state(id), when)
+    f.p.tx(() => ownerEndsSide(f.p, id, 'stop'))
+    tickSides(f.p, Date.now() + 60 * minute)
+    assert.deepEqual([f.state(id), f.side(id).met], ['stopped', null])
+    assert.throws(() => f.p.tx(() => steerSide(f.p, f.side(id), f.side(id).member, { text: 'Go on' })), /owner ended/)
+    f.p.tx(() => ownerToSide(f.p, f.side(id), 'key-' + when, 'Go on', { peopleOwner: true }))
+    assert.equal(f.state(id), 'working')
+  }
+  const origin = f.task(f.side(id).origin)
+  for (let i = 0; i < limits.openSideSessions; i++) f.p.tx(() => startSide(f.p, origin as never, { goal: 'Work ' + i }))
+  assert.throws(() => f.p.tx(() => startSide(f.p, origin as never, { goal: 'One more' })), /open side sessions/)
+  f.p.tx(() => startSide(f.p, origin as never, { goal: 'Another idea', kind: 'idea' }))
+})
+
+// Each way an answer can be cut off, through the real engine or a real restart. The model made one call before it.
+const cuts = {
+  provider: () => {
+    throw new ProviderStopped('The model stopped.')
+  },
+  'usage limit': () => {
+    throw new NativeSubscriptionQuotaError('codex-account')
+  },
+  update: (engine: Engine) => {
+    engine.pauseForUpdate()
+    throw Error('Stopped for the update')
+  },
+  restart: undefined,
+}
+
+async function cutIdea(t: TestContext) {
+  const made = await idea(t)
+  const { f, id } = made
+  const calls = () =>
+    f.p.one("select count(*) n from kit_activity where root=? and tool='toolkit.list'", f.side(id).root).n
+  return {
+    ...made,
+    calls,
+    say: (key: string, text: string) => f.p.tx(() => ownerToSide(f.p, f.side(id), key, text, { peopleOwner: true })),
+    async cut(how: keyof typeof cuts) {
+      const job = f.p.claim()!
+      assert.ok(job, how)
+      const stop = cuts[how]
+      const call = async () => {
+        const run = f.p.rows('select id from segments where task=? order by rowid desc limit 1', job.id)[0].id
+        const done = await invoke(f.p, agentPrincipal(f.p, job, run, []), 'toolkit.list', {})
+        assert.equal(done.outcome, 'ok', done.summary)
+      }
+      if (!stop) {
+        f.p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", randomUUID(), job.thread, job.id)
+        await call()
+        f.pack.reopen()
+        return
+      }
+      const turn = async (input: any) => {
+        input.reserve?.()
+        input.opened?.(randomUUID(), randomUUID())
+        await call()
+        return stop(engine)
+      }
+      const engine: Engine = new Engine(
+        new Set([f.p]),
+        async () => ({ type: 'application/json', content: '{}' }),
+        turn as never,
+        { available: () => false, turn: turn as never, plainTurn: turn as never },
+      )
+      const abort = new AbortController()
+      engine.active.set(job, { p: f.p, t: job, abort })
+      await engine.run(f.p, job, abort)
+      engine.active.delete(job)
+    },
+    /** What the server does by itself after a start and for the next 30 hours. */
+    recover() {
+      resumeAfterRestart(f.p)
+      for (let hour = 1; hour <= 30; hour++) resumeStopped(f.p, Date.now() + hour * 60 * minute)
+    },
+  }
+}
+
+for (const how of Object.keys(cuts) as (keyof typeof cuts)[]) {
+  test(`${how}: an idea that was cut off finishes its answer once, and says nothing after a Stop`, async (t) => {
+    const { f, id, quiet, calls, say, cut, recover } = await cutIdea(t)
+    say('first', 'Compare the two importers')
+    await cut(how)
+    tickSides(f.p)
+    assert.equal(f.state(id), 'working', 'it is not shown as resting before its answer came')
+    recover()
+    let answers = 0
+    await f.run((_, prompt) => {
+      answers++
+      assert.match(prompt, /Compare the two importers/)
+      assert.match(prompt, /toolkit\.list/, 'it knows which call was already made')
+      return 'The second one is faster.'
+    })
+    recover()
+    quiet()
+    assert.deepEqual([answers, calls(), f.state(id)], [1, 1, 'resting'])
+
+    say('second', 'And the third?')
+    await cut(how)
+    f.p.tx(() => ownerEndsSide(f.p, id, 'stop'))
+    recover()
+    quiet()
+    assert.equal(f.state(id), 'stopped')
+  })
+}
+
+test('an idea is retried by itself once for each message, then rests with the error until a message or Retry', async (t) => {
+  const { f, id, quiet, tick, say, cut, recover } = await cutIdea(t)
+  for (const round of ['one', 'two', 'three', 'four', 'five']) {
+    say(round, 'Think about ' + round)
+    await cut('provider')
+    recover()
+    await cut('provider')
+    recover()
+    quiet()
+    assert.equal(f.state(id), 'resting', round)
+  }
+  const { root, thread } = f.side(id)
+  const job = f.p.one('select id,state from tasks where root=?', root)
+  assert.ok(['blocked', 'interrupted'].includes(job.state))
+  assert.ok(f.p.rows("select 1 from events where thread=? and kind='error'", thread).length)
+  assert.equal(showSide(f.p, id).retry, f.task(job.id).epoch, 'Retry is offered')
+  f.p.retry(job.id, true)
+  tick()
+  assert.deepEqual([showSide(f.p, id).retry, f.state(id)], [undefined, 'working'])
+  await f.run(() => 'Here it is.')
+  recover()
+  quiet()
+  assert.equal(f.state(id), 'resting')
+})
+
+test('an idea cut off in the middle of a change is not continued by itself', async (t) => {
+  const { f, id, quiet, say, recover } = await cutIdea(t)
+  say('change', 'Post the summary')
+  const job = f.p.claim()!
+  const run = randomUUID()
+  f.p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, job.thread, job.id)
+  f.p.run(
+    "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome) values(?,'agent',?,'default',?,?,?,'slack.write','core',1,?,'running')",
+    randomUUID(),
+    job.owner,
+    job.thread,
+    run,
+    job.root,
+    Date.now(),
+  )
+  f.pack.reopen()
+  recover()
+  quiet()
+  assert.equal(f.state(id), 'resting')
+})
+
+test('the sweep for merged pull requests leaves a resting idea alone', async (t) => {
+  const { f, id, quiet, say, cut, recover } = await cutIdea(t)
+  say('pull', 'What does https://github.com/acme/app/pull/1 change?')
+  await cut('provider')
+  recover()
+  await cut('provider')
+  quiet()
+  f.p.run("update roots set objective='Look at https://github.com/acme/app/pull/1' where id=?", f.side(id).root)
+  f.p.run('update events set at=at-3600000')
+  const sweep = async () =>
+    (
+      await sweepDeck(
+        f.p,
+        (task) => f.p.retry(task),
+        async (_, urls) => Object.fromEntries(urls.map((url) => [url, { state: 'Merged' }])),
+      )
+    ).rechecked
+  assert.equal(await sweep(), 0)
+  assert.equal(f.state(id), 'resting')
+  f.p.run("update side_sessions set kind='work' where id=?", id)
+  assert.equal(await sweep(), 1, 'the same job of another kind is continued')
+})
+
+test('Stop right after Retry holds: no answer comes', async (t) => {
+  const { f, id, quiet, say, cut, recover } = await cutIdea(t)
+  say('ask', 'Compare them')
+  await cut('provider')
+  recover()
+  await cut('provider')
+  quiet()
+  f.p.retry(f.p.one('select id from tasks where root=?', f.side(id).root).id, true)
+  f.p.tx(() => ownerEndsSide(f.p, id, 'stop'))
+  recover()
+  quiet()
+  assert.equal(f.state(id), 'stopped')
 })

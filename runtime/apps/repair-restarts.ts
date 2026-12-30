@@ -5,7 +5,7 @@ export const missingReasons = ['checkout', 'edit', 'tests', 'access', 'checks', 
 export type MissingReason = (typeof missingReasons)[number]
 
 // Raise a number only when repairs that stopped for that reason could now succeed. Each held repair then gets one more try.
-export const repairAbilities: Partial<Record<MissingReason, number>> = { checkout: 1, edit: 1, tests: 1 }
+export const repairAbilities: Partial<Record<MissingReason, number>> = { checkout: 3, edit: 1, tests: 2 }
 
 export const restartLimits = { perHead: 3, perPack: 3, perAgent: 1, spacing: [0, 6 * 3600000, 24 * 3600000] }
 

@@ -470,6 +470,46 @@ test('every conflicted file can be read to its end, and the merge keeps its test
   assert.equal(sent('github.pr_update')[0].reuseDraft, true)
 })
 
+test('a plain push publishes the merge that was prepared', async (t) => {
+  const { p, c, pr, sent } = setup(t)
+  const save = (baseRevision: string) =>
+    p.run(
+      "insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) select task,'example/demo',?,'feature',?,?,? from segments where id=?",
+      url,
+      head,
+      baseRevision,
+      JSON.stringify([edit('two')]),
+      c.run,
+    )
+  await pr({ action: 'status', pr: url })
+  assert.match((await pr({ action: 'push', title: 'Nothing yet' })).summary, /Nothing is saved to push/)
+  save(target)
+  assert.match(
+    (await pr({ action: 'push', mergeTarget: false, title: 'No merge' })).summary,
+    /Nothing is saved to push/,
+  )
+  await pr({ action: 'push', title: 'Merge main' })
+  assert.equal(sent('github.pr_update')[0].baseRevision, target)
+  assert.equal(sent('github.pr_update')[0].reuseDraft, true)
+})
+
+test('a plain push still means the ordinary edits when both are saved', async (t) => {
+  const { p, c, pr, sent, save } = setup(t)
+  await pr({ action: 'status', pr: url })
+  save([edit('two')])
+  p.run(
+    "insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) select task,'example/demo',?,'feature',?,?,? from segments where id=?",
+    url,
+    head,
+    target,
+    JSON.stringify([other]),
+    c.run,
+  )
+  await pr({ action: 'push', title: 'Fix it' })
+  assert.equal(sent('github.pr_update')[0].baseRevision, undefined)
+  assert.equal(sent('github.pr_update')[0].reuseDraft, true)
+})
+
 test('a failed try explains saved edits in words this tool understands', async (t) => {
   const { pr } = setup(t, {
     'github.pr_check': () => ({
@@ -817,4 +857,35 @@ test('an interrupted move to a new commit keeps the whole list and only one copy
       [kept],
     )
   }
+})
+
+test('a merge is settled in parts: sides and a teammate draft go to try, never straight to push', async (t) => {
+  let left: string[] | undefined = ['src/b.ts']
+  const { p, c, pr, sent } = setup(t, {
+    'github.pr_check': () => ({ checks: [], text: 'left', unresolved: left }),
+  })
+  await pr({ action: 'status', pr: url })
+  const draft = randomUUID()
+  const push = await pr({ action: 'push', mergeTarget: true, title: 'Merge', takeTarget: ['src/a.ts'] })
+  assert.match(push.summary, /Nothing was pushed. Use try first/)
+  assert.match((await pr({ action: 'try', takeTarget: ['src/a.ts'] })).summary, /add mergeTarget=true/)
+  assert.equal(sent('github.pr_check').length, 0)
+  const part = await pr({ action: 'try', mergeTarget: true, takeTarget: ['src/a.ts'], fromDraft: draft })
+  assert.match(part.summary, /^1 conflict left/)
+  assert.deepEqual(sent('github.pr_check')[0].takeTarget, ['src/a.ts'])
+  assert.equal(sent('github.pr_check')[0].fromDraft, draft)
+
+  // The target moved, so the saved choices are carried to its new commit with the new one.
+  p.run(
+    "insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) select task,'example/demo',?,'feature',?,?,? from segments where id=?",
+    url,
+    head,
+    'd'.repeat(40),
+    JSON.stringify([{ path: 'src/a.ts', take: 'target' }, edit('two')]),
+    c.run,
+  )
+  left = undefined
+  await pr({ action: 'try', mergeTarget: true, takePr: ['src/b.ts'] })
+  const moved = sent('github.pr_check')[1]
+  assert.deepEqual([moved.takeTarget, moved.takePr, moved.edits], [['src/a.ts'], ['src/b.ts'], [edit('two')]])
 })

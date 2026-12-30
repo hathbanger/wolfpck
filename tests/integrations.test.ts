@@ -1,3 +1,4 @@
+import { changedLock, leftToCi } from '../runtime/toolkit/pr-test-output.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -72,9 +73,9 @@ test('pnpm exec package suites require a trusted lock before running', { skip: p
       await writeFile(join(root, 'package.json'), JSON.stringify({
         name: 'fixture', packageManager: 'pnpm@9.15.4', scripts: { test: 'pnpm exec ' + framework },
       }))
-      await assert.rejects(
-        runSelectedTests(root, [selected], AbortSignal.timeout(6000), undefined, undefined, undefined, async () => false),
-        /dependency lock differs from its trusted base/,
+      assert.deepEqual(
+        await runSelectedTests(root, [selected], AbortSignal.timeout(6000), undefined, undefined, undefined, async () => false),
+        [leftToCi(selected, changedLock)],
       )
     }
   } finally {
@@ -94,12 +95,12 @@ test('a plain Node test in a pnpm repository installs only a lock trusted by the
     const locks: (string | undefined)[] = []
     const run = (path: string) => runSelectedTests(root, [path], AbortSignal.timeout(6000), undefined, undefined, undefined,
       async (_, file) => { locks.push(file); return false })
-    await assert.rejects(run('selected.test.mjs'), { outcome: 'setup_required', message: /dependency lock differs from its trusted base/ })
+    assert.deepEqual(await run('selected.test.mjs'), [leftToCi('selected.test.mjs', changedLock)])
     assert.equal(locks.length, 1)
     assert.deepEqual(await readdir(parent), ['checkout'])
     await assert.rejects(run('view.test.tsx'), /Select Node or Python test files/)
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'fixture', packageManager: 'pnpm@9.15.4', scripts: { test: 'vitest run' } }))
-    await assert.rejects(run('view.test.tsx'), /dependency lock differs from its trusted base/)
+    assert.deepEqual(await run('view.test.tsx'), [leftToCi('view.test.tsx', changedLock)])
     assert.equal(locks.length, 2)
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -124,9 +125,9 @@ test('an isolated Node test can only prepare an npm lock trusted by the base', {
     for (const source of ["import 'missing-fixture-package'\n",
       `import {readFileSync} from 'node:fs'; readFileSync(${JSON.stringify(ambient)})`]) {
       await writeFile(join(root, selected), source)
-      await assert.rejects(
-        runSelectedTests(root, [selected], AbortSignal.timeout(6000), undefined, undefined, undefined, lookup),
-        /npm dependency lock differs from its trusted base/,
+      assert.deepEqual(
+        await runSelectedTests(root, [selected], AbortSignal.timeout(6000), undefined, undefined, undefined, lookup),
+        [leftToCi(selected, changedLock)],
       )
     }
     const outside = join(parent, 'fixture.txt')
@@ -159,7 +160,7 @@ test('an isolated behavior review checks the base lock for missing suite depende
   await assert.rejects(runSelectedTests(root, [selected], AbortSignal.timeout(6000), {
     kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
     supportedTest: 'supported', restrictedTest: 'restricted',
-  }, undefined, undefined, async (_, file) => { locks.push(file ?? ''); return false }), /npm dependency lock differs from its trusted base/)
+  }, undefined, undefined, async (_, file) => { locks.push(file ?? ''); return false }), /changes the dependency lock/)
   assert.deepEqual(locks, ['package-lock.json'])
 })
 
@@ -203,12 +204,14 @@ test('a behavior review sends selected package tests to the locked pnpm runner a
   await writeFile(join(root, 'app/package.json'), JSON.stringify({ name: 'app', scripts: { test: 'vitest run' } }))
   await writeFile(join(root, 'app/selected.test.js'), "import 'vitest'")
   const seen: string[] = []
-  await assert.rejects(runSelectedTests(root, ['app/selected.test.js'], AbortSignal.timeout(20000), {
+  const result = await runSelectedTests(root, ['app/selected.test.js'], AbortSignal.timeout(20000), {
     kind: 'behavior', source: 'owner', whenUncertain: 'stop', ciManifest: 'ci.json', ciScript: 'review',
     supportedTest: 'supported', restrictedTest: 'restricted',
   }, undefined, (path, outcome) => seen.push(path + ' ' + outcome), async (_, file) => { seen.push('lock ' + (file ?? 'pnpm-lock.yaml')); return false },
-  (stream, line) => { if (stream === 'status') seen.push(...[line].flat()) }), /PR dependency lock differs from its trusted base/)
-  assert.deepEqual(seen, ['Running review', 'Passed review', 'lock pnpm-lock.yaml', 'app/selected.test.js missing-dependency'])
+  (stream, line) => { if (stream === 'status') seen.push(...[line].flat()) })
+  const note = leftToCi('app/selected.test.js', changedLock)
+  assert.deepEqual(result, ['Passed review · supported · restricted', note])
+  assert.deepEqual(seen, ['Running review', 'Passed review', 'lock pnpm-lock.yaml', note])
 })
 
 test('Sentry dashboard and scoped MCP links retain authority, project and time window', () => {

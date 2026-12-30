@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import type { WorkshopHomeView } from '../runtime/workshop/home'
 import { api } from './api'
+import { CheckCircle2, ClipboardCheck, ChevronDown, Wrench } from 'lucide-react'
+import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
+import { SkillDecision } from './agent-apps/SkillDecision'
+import type { Row } from './cards'
 import { SayBox } from './SayBox'
 import { startVisibleRefresh } from './visible-interval'
 
@@ -78,17 +82,7 @@ function Lessons({ lessons, full = false }: { lessons: (Lesson & { steps?: strin
   )
 }
 
-function Call({
-  question,
-  more,
-  desk,
-  chat,
-}: {
-  question: Question
-  more: number
-  desk: Desk
-  chat: (thread: string) => void
-}) {
+function Call({ question, desk, chat }: { question: Question; desk: Desk; chat: (thread: string) => void }) {
   const [text, setText] = useState('')
   const id = question.card + question.version
   const answer = (value: string) =>
@@ -101,10 +95,6 @@ function Call({
     })
   return (
     <article>
-      <h2>
-        {question.agent} needs an answer{more ? `, then ${more} more` : ''}
-      </h2>
-      <h3>{question.headline}</h3>
       {question.story && <p>{question.story}</p>}
       {question.headline !== question.asked && (
         <details>
@@ -267,7 +257,113 @@ function Everything({ pack }: { pack: string }) {
   )
 }
 
+function PendingSkill({
+  pack,
+  thread,
+  id,
+  finished,
+}: {
+  pack: string
+  thread: string
+  id: string
+  finished: () => void
+}) {
+  const [data, setData] = useState<Row>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const [canary, setCanary] = useState('')
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    let active = true
+    setError('')
+    void api
+      .command('workshopState', { pack, thread })
+      .then((result: Row) => {
+        if (active) setData(result)
+      })
+      .catch(() => {
+        if (active) setError('Couldn’t load the proposal.')
+      })
+    return () => {
+      active = false
+    }
+  }, [pack, thread, attempt])
+  const proposal = data?.proposals.find((r: Row) => r.id === id && r.status === 'pending')
+  async function act(run: () => Promise<unknown>) {
+    setBusy(true)
+    setError('')
+    try {
+      await run()
+      finished()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Review failed. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="shop-proposal">
+      {proposal && data ? (
+        <SkillDecision
+          proposal={proposal}
+          data={data}
+          busy={busy}
+          act={act}
+          submit={(args) => api.command('workshopDecide', { ...args, pack, thread })}
+          note={note}
+          setNote={setNote}
+          canary={canary}
+          setCanary={setCanary}
+        />
+      ) : (
+        !error && <p>{data ? 'Already decided.' : 'Loading evidence…'}</p>
+      )}
+      {error && (
+        <p role="alert">
+          {error}{' '}
+          {!data && (
+            <button type="button" className="shop-link" onClick={() => retry(attempt + 1)}>
+              Retry
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Proposal({
+  proposal,
+  pack,
+  dexter,
+  finished,
+}: {
+  proposal: WorkshopHomeView['proposals'][number]
+  pack: string
+  dexter: string
+  finished: () => void
+}) {
+  const [opened, open] = useState(false)
+  return (
+    <details
+      onToggle={(e) => {
+        if (e.currentTarget.open) open(true)
+      }}
+    >
+      <summary>
+        <span>
+          <small>{proposal.pack || 'Workshop'} · Review skill</small>
+          <b>{proposal.name}</b>
+        </span>
+        <ChevronDown size={16} />
+      </summary>
+      {opened && <PendingSkill id={proposal.id} pack={pack} thread={dexter} finished={finished} />}
+    </details>
+  )
+}
 export function WorkshopHome({
+  member,
   pack,
   dexter,
   alpha,
@@ -277,6 +373,7 @@ export function WorkshopHome({
   chat,
 }: {
   pack: string
+  member: (id: string) => Row | undefined
   dexter?: string
   alpha?: string
   news: number
@@ -284,6 +381,7 @@ export function WorkshopHome({
   go: (page: string) => void
   chat: (thread: string, event?: string) => void
 }) {
+  const [days, setDays] = useState(7)
   const [view, setView] = useState<WorkshopHomeView>()
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState('')
@@ -296,7 +394,7 @@ export function WorkshopHome({
   const load = async (current: () => boolean) => {
     const read = ++latest.current
     try {
-      const next: WorkshopHomeView = await api.command('workshopHome', { pack })
+      const next: WorkshopHomeView = await api.command('workshopHome', { pack, days })
       if (current() && read === latest.current) {
         setView(next)
         setOffline(false)
@@ -305,7 +403,7 @@ export function WorkshopHome({
       if (current() && read === latest.current) setOffline(true)
     }
   }
-  useEffect(() => startVisibleRefresh(load, 10_000, { pack, refreshOnWake: true }), [pack, turn])
+  useEffect(() => startVisibleRefresh(load, 10_000, { pack, refreshOnWake: true }), [pack, turn, days])
   const press: Desk['press'] = async (id, act) => {
     const wanted = JSON.stringify(act)
     if (attempt.current?.act !== wanted) attempt.current = { act: wanted, key: crypto.randomUUID() }
@@ -314,7 +412,7 @@ export function WorkshopHome({
     try {
       await api.command('workshopAct', { pack, key: attempt.current.key, act })
       if (act.do === 'markUpdatesRead') await refresh()
-      else await load(() => true)
+      await load(() => true)
       attempt.current = undefined
       return true
     } catch (error) {
@@ -332,8 +430,9 @@ export function WorkshopHome({
         {offline ? 'Couldn’t open the Workshop. Trying again…' : 'Opening the Workshop…'}
       </p>
     )
-  const { lead, lessons, questions, slips, stalled, week, working } = view
-  const [question] = questions
+  // Older servers can still handle questions, fixes and the Improvements drawer.
+  const { lead, lessons, questions, slips, stalled, working, progress, proposals = [], decisions = [] } = view
+  const count = questions.length + proposals.length + decisions.length
   const send = (event: FormEvent) => {
     event.preventDefault()
     if (wrong.trim() && !busy)
@@ -343,129 +442,192 @@ export function WorkshopHome({
   }
   return (
     <section className="shop" aria-label="Workshop">
-      <h1>
-        {lead ? (
-          <Correction lesson={lead} />
-        ) : view.learned ? (
-          'Your agents are trying out what they learned.'
-        ) : (
-          'Your agents learn from their mistakes here.'
+      <div className="shop-heading">
+        <h1>Workshop</h1>
+        <span className="shop-running" title={names(working)}>
+          {offline
+            ? 'Reconnecting · Showing saved data'
+            : view.paused
+              ? 'Paused'
+              : working.length
+                ? `${working.length} working`
+                : 'Up to date'}
+        </span>
+        {progress && (
+          <div className="shop-switch" role="group" aria-label="Time range">
+            {[7, 14, 28].map((n) => (
+              <button type="button" key={n} aria-pressed={n === days} onClick={() => setDays(n)}>
+                {n} days
+              </button>
+            ))}
+          </div>
         )}
-      </h1>
-      <p className="shop-proof">
-        {lead && `Agents say this worked ${lead.worked} of ${lead.judged} times. `}
-        {week.judged
-          ? `This week they put what they’ve learned to use ${week.judged.toLocaleString()} times, and say it worked ${week.worked.toLocaleString()} times.`
-          : 'When an agent gets something wrong, the crew works out why and teaches it a better way.'}
-      </p>
-      {news > 0 && (
-        <section aria-label="Unread Workshop updates">
-          <button
-            type="button"
-            className="shop-plain"
-            disabled={!!busy || offline}
-            onClick={() => void press('updates', { do: 'markUpdatesRead' })}
-          >
-            {busy === 'updates' ? 'Marking updates read…' : `Mark ${news} Workshop updates read`}
+        {dexter && (
+          <button className="shop-plain" type="button" onClick={() => chat(dexter)}>
+            Improvements
           </button>
-        </section>
-      )}
-      <Failure desk={desk} id="updates" />
-      <form className="shop-box shop-ask" onSubmit={send}>
-        <SayBox
-          value={wrong}
-          maxLength={4000}
-          onText={setWrong}
-          aria-label="What are your agents getting wrong?"
-          placeholder="What are your agents getting wrong?"
-        />
-        <button type="submit" className="shop-go" disabled={!wrong.trim() || !!busy}>
-          {busy === 'fix' ? 'Sending…' : 'Fix it'}
-        </button>
-      </form>
-      <Failure desk={desk} id="fix" />
-      <Fixes fixes={view.fixes} desk={desk} chat={chat} />
-
+        )}
+      </div>
+      {progress && <CrewHighlights progress={progress} member={member} chat={chat} />}
       <div className="shop-two">
-        <section className="shop-call" aria-label="Needs you">
-          {question ? (
-            <Call
-              key={question.card + question.version}
-              question={question}
-              more={questions.length - 1}
-              desk={desk}
-              chat={chat}
-            />
+        <div className="shop-main">
+          {progress ? (
+            <>
+              <Impact progress={progress} />
+              <Crew progress={progress} member={member} chat={chat} />
+            </>
           ) : (
-            <article>
-              <h2>Nothing needs you</h2>
-              <h3>The crew has what it needs.</h3>
-            </article>
+            <p className="shop-panel" role="status">
+              Trends will appear after the Workshop server updates.
+            </p>
           )}
-        </section>
-        <section className="shop-slips" aria-label="Still going wrong">
-          <h2>Still going wrong</h2>
-          {!slips.length && !stalled.count && <p>Nothing keeps going wrong right now.</p>}
-          <ul>
-            {stalled.count > 0 && (
-              <li>
-                <span>
-                  <strong>
-                    {stalled.agents.length === 1
-                      ? `${stalled.agents[0]} got an answer but never started again`
-                      : `${stalled.agents.length} agents got answers but never started again`}
-                  </strong>
-                  <small>{stalled.count === 1 ? '1 job' : `${stalled.count} jobs`}</small>
-                </span>
-                <button
-                  type="button"
-                  className="shop-plain"
-                  disabled={!!busy}
-                  onClick={() => void press('restart', { do: 'restart' })}
-                >
-                  {busy === 'restart' ? 'Starting…' : stalled.count === 1 ? 'Start it' : 'Start them'}
-                </button>
-                <Failure desk={desk} id="restart" />
-              </li>
+        </div>
+        <div className="shop-side">
+          <section className="shop-panel shop-call" aria-label="Needs you">
+            <h2>
+              <ClipboardCheck size={18} />
+              Approvals &amp; questions <span className="shop-count">{count}</span>
+            </h2>
+            {!count && (
+              <div className="shop-clear">
+                <CheckCircle2 size={16} />
+                <h3>Nothing needs you</h3>
+              </div>
             )}
-            {slips.map((slip) => (
-              <li key={slip.id}>
+            {proposals.map(
+              (p) =>
+                dexter && (
+                  <Proposal
+                    key={p.id}
+                    proposal={p}
+                    pack={pack}
+                    dexter={dexter}
+                    finished={() => setTurn((n) => n + 1)}
+                  />
+                ),
+            )}
+            {decisions.map((d) => (
+              <div className="shop-decision" key={d.id}>
                 <span>
-                  <strong>{slip.headline}</strong>
-                  <small>{slip.count}</small>
+                  <small>
+                    {d.agent} · {d.kind === 'approval' ? 'Approval' : 'Review'}
+                  </small>
+                  <b>{d.title || 'Review in chat'}</b>
                 </span>
-                {slip.busy ? (
-                  <em>On it</em>
-                ) : (
+                <button type="button" className="shop-plain" onClick={() => chat(d.thread, d.id)}>
+                  Review
+                </button>
+              </div>
+            ))}
+            {questions.map((question, i) => (
+              <details key={question.card + question.version} open={i === 0 && proposals.length === 0}>
+                <summary>
+                  <span>
+                    <small>{question.agent} · Question</small>
+                    <b>{question.headline}</b>
+                  </span>
+                  <ChevronDown size={16} />
+                </summary>
+                <Call question={question} desk={desk} chat={chat} />
+              </details>
+            ))}
+          </section>
+          <section className="shop-panel shop-slips" aria-label="Still going wrong">
+            <h2>
+              <Wrench size={17} />
+              Fixes <span className="shop-count">{slips.length + stalled.count}</span>
+            </h2>
+            <ul>
+              {stalled.count > 0 && (
+                <li>
+                  <span>
+                    <strong>
+                      {stalled.agents.length === 1
+                        ? `${stalled.agents[0]} got an answer but never started again`
+                        : `${stalled.agents.length} agents got answers but never started again`}
+                    </strong>
+                    <small>{stalled.count === 1 ? '1 job' : `${stalled.count} jobs`}</small>
+                  </span>
                   <button
                     type="button"
                     className="shop-plain"
                     disabled={!!busy}
-                    aria-label={`Fix it: ${slip.headline}`}
-                    onClick={() => void press(slip.id, { do: 'slip', id: slip.id })}
+                    onClick={() => void press('restart', { do: 'restart' })}
                   >
-                    {busy === slip.id ? 'Sending…' : 'Fix it'}
+                    {busy === 'restart' ? 'Starting…' : stalled.count === 1 ? 'Start it' : 'Start them'}
                   </button>
-                )}
-                <Failure desk={desk} id={slip.id} />
-              </li>
-            ))}
-          </ul>
-        </section>
+                  <Failure desk={desk} id="restart" />
+                </li>
+              )}
+              {slips.map((slip) => (
+                <li key={slip.id}>
+                  <span>
+                    <strong>{slip.headline}</strong>
+                    <small>{slip.count}</small>
+                  </span>
+                  {slip.busy ? (
+                    <em>On it</em>
+                  ) : (
+                    <button
+                      type="button"
+                      className="shop-plain"
+                      disabled={!!busy}
+                      aria-label={`Fix it: ${slip.headline}`}
+                      onClick={() => void press(slip.id, { do: 'slip', id: slip.id })}
+                    >
+                      {busy === slip.id ? 'Sending…' : 'Fix it'}
+                    </button>
+                  )}
+                  <Failure desk={desk} id={slip.id} />
+                </li>
+              ))}
+            </ul>
+            <form className="shop-box shop-ask" onSubmit={send}>
+              <SayBox
+                value={wrong}
+                maxLength={4000}
+                onText={setWrong}
+                aria-label="What are your agents getting wrong?"
+                placeholder="What are your agents getting wrong?"
+              />
+              <button type="submit" className="shop-go" disabled={!wrong.trim() || !!busy}>
+                {busy === 'fix' ? 'Sending…' : 'Fix it'}
+              </button>
+            </form>
+            <Failure desk={desk} id="fix" />
+            <Fixes fixes={view.fixes} desk={desk} chat={chat} />
+          </section>
+          {progress && (
+            <News
+              view={view}
+              member={member}
+              chat={chat}
+              unread={news}
+              busy={!!busy || offline}
+              mark={() => void press('updates', { do: 'markUpdatesRead' })}
+            />
+          )}
+        </div>
       </div>
-
-      <section className="shop-learned" aria-label="What your agents do differently now">
+      <Failure desk={desk} id="updates" />
+      <section className="shop-panel shop-learned" aria-label="What your agents do differently now">
         <h2>What your agents do differently now</h2>
+        {lead && !everything && (
+          <div className="shop-correction">
+            <strong>
+              <Correction lesson={lead} />
+            </strong>
+            <span>
+              Agents say this worked {lead.worked} of {lead.judged} times.
+            </span>
+          </div>
+        )}
         {everything ? (
           <Everything pack={pack} />
         ) : lessons.length ? (
           <Lessons lessons={lessons} />
         ) : (
-          <p>
-            {lead
-              ? 'More will show up here as other lessons prove themselves.'
-              : 'A lesson shows up here once agents have used it successfully three times.'}
-          </p>
+          !lead && <p>Lessons appear after three successful uses.</p>
         )}
         {view.learned > 0 && (
           <button type="button" className="shop-link" onClick={() => setEverything((shown) => !shown)}>
@@ -475,20 +637,6 @@ export function WorkshopHome({
       </section>
 
       <footer>
-        <span role="status">
-          {offline
-            ? 'Reconnecting. This may be out of date.'
-            : view.paused
-              ? 'The Workshop is paused.'
-              : working.length
-                ? `${names(working)} ${working.length === 1 ? 'is' : 'are'} working right now.`
-                : 'Nobody is working right now.'}
-        </span>
-        {dexter && (
-          <button type="button" className="shop-link" onClick={() => chat(dexter)}>
-            {news > 0 ? `Improvements, ${news > 99 ? '99+' : news} new` : 'Improvements'}
-          </button>
-        )}
         {alpha && (
           <button type="button" className="shop-link" onClick={() => chat(alpha)}>
             Set up a Pack

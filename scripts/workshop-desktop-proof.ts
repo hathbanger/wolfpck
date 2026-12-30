@@ -45,6 +45,7 @@ const launch = () =>
 let app = await launch()
 try {
   let page = await app.firstWindow()
+  page.setDefaultTimeout(15000)
   const button = (name: string) =>
     page.getByRole('button', { name, exact: true })
   const cmd = (name: string, args: Record<string, unknown> = {}) =>
@@ -52,10 +53,11 @@ try {
       name,
       args,
     ] as const)
+  await page.locator('[data-pack-choice="'+id+'"]').click({timeout:30000})
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
   await button('Create Workshop').click()
-  await expect(button('Improvements')).toHaveAttribute('aria-pressed', 'true')
+  await button('Improvements').click()
   const info = await cmd('workshopInfo')
   const owner = { pack: info.id, thread: info.thread }
   await cmd('pause', { pack: info.id, paused: true })
@@ -160,19 +162,25 @@ try {
   }
   app = await launch()
   page = await app.firstWindow()
+  page.setDefaultTimeout(15000)
+  await page.locator('[data-pack-choice="'+id+'"]').click({timeout:30000})
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
-  await page.getByRole('region', { name: 'Workshop', exact: true }).getByRole('button', { name: 'Improvements', exact: true }).click()
-  await expect(
-    page.getByRole('heading', { name: 'inspect-caption' }),
-  ).toBeVisible()
-  await page.getByText('Source evidence', { exact: true }).click()
-  await expect(
-    page
-      .getByRole('complementary', { name: 'Improvements' })
-      .getByText('The image loaded. The caption was obscured.'),
-  ).toBeVisible()
-  await button('Approve skill').click()
+  const dashboard=page.getByRole('region',{name:'Workshop',exact:true})
+  const decisions=dashboard.getByRole('region',{name:'Needs you'})
+  await decisions.getByText('Inspect caption',{exact:true}).click()
+  await expect(decisions.getByRole('heading',{name:'inspect-caption'})).toBeVisible()
+  await decisions.getByText('Source evidence',{exact:true}).click()
+  await expect(decisions.getByText('The image loaded. The caption was obscured.')).toBeVisible()
+  const changes = decisions.getByRole('button',{name:'Request changes'})
+  await expect(changes).toBeDisabled()
+  await decisions.getByLabel('Revision notes').fill('Show the corrected layout.')
+  await expect(changes).toBeEnabled()
+  await decisions.getByLabel('Revision notes').fill('')
+  await decisions.getByRole('button',{name:'Approve skill'}).click()
+  await expect(decisions.getByText('Inspect caption',{exact:true})).toHaveCount(0)
+  await dashboard.getByRole('button',{name:'Improvements',exact:true}).click()
+  await expect(page.getByRole('complementary',{name:'Improvements'})).toBeVisible()
   await expect(button('Approve skill')).toHaveCount(0)
   const scout = page.getByText('Skill scout', {exact:true})
   await scout.click()

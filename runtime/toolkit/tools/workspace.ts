@@ -26,7 +26,7 @@ export const workspaceTools = {
         'Computer',
         'GitHub',
         'push',
-        'Push a committed homebase branch to the Pack GitHub repo. force uses a lease, not on the default branch. title opens a PR to base.',
+        'Push a committed homebase branch to the Pack GitHub repo. The default branch is refused. force uses a lease. title opens a PR to base.',
         {
           branch: text,
           force: z.boolean().optional(),

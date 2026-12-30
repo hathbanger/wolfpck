@@ -63,6 +63,19 @@ export const chatgptRead =
     )
   }
 
+/** One ChatGPT answer outside a Pack, for measuring other readers. */
+export const chatgptAnswer = async (
+  packDir: string,
+  ask: { system: string; prompt: string; signal: AbortSignal },
+  ms: number,
+) =>
+  (
+    await askChatgpt(
+      { ...ask, packDir, owner: 'reader-' + randomUUID().slice(0, 8), thread: randomUUID(), model: chatgptModel },
+      ms,
+    )
+  ).text
+
 type Asking<T> = { name: string; system: string; prompt: string; ms: number; check: (text: string) => T }
 
 /** Takes the first provider that answers. Each has its own time, so one that stalls leaves the next a full turn. */

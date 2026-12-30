@@ -22,6 +22,8 @@ export type Principal = {
   toolQuery?: string
   resident?: boolean
   side?: 'main' | 'side'
+  /** Its own job in a side session that only answers and rests. */
+  idea?: boolean
   buildLead?: string
   buildConversation?: boolean
   issueBuild?: { task: string; url: string; repository: string; base?: string | null }
@@ -284,6 +286,7 @@ const slackWrites = new Set<ToolId>([
 ])
 
 export function sessionAllows(c: Principal, t: ToolId): boolean {
+  if (c.idea && (t === 'work.side' || t === 'team.ask_owner')) return false
   if (t === 'work.side')
     return (
       c.actor === 'agent' &&

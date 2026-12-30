@@ -3,6 +3,7 @@ import { parse as parseYaml } from 'yaml'
 import { editablePath } from './github-repository.ts'
 import { editableFileLimit, safeFile, safeJson } from './sources.ts'
 import { KitError, type Row } from './contracts.ts'
+import { registeredSuite } from './pr-test-command.ts'
 
 export type BehaviorFix = {
   kind: 'behavior'
@@ -42,40 +43,40 @@ export async function verifyRepairContract(fix: BehaviorFix, pr: Row, read: (rou
 
 // Read the checked-in registration as data. Never invoke a PR's package manager,
 // shell script, or workflow in the host process.
-export async function stagedReviewSuite(scratch: string, fix: BehaviorFix, reviewed?: ReadonlySet<string>) {
+export async function stagedReviewSuite(scratch: string, fix: BehaviorFix, reviewed?: ReadonlySet<string>, paths: string[] = []) {
   if (fix.supportedTest.trim() === fix.restrictedTest.trim())
     throw new KitError('failed','Identify two distinct test cases for supported and restricted behavior.')
   if (!['owner','pr-description'].includes(fix.source)) await safeFile(scratch,join(scratch,repositoryFile(fix.source,reviewed)),editableFileLimit)
   const manifest = repositoryFile(fix.ciManifest)
   const {body} = await safeFile(scratch,join(scratch,manifest),1024*1024)
-  let runs: unknown[] = []
+  let steps: { run: unknown; job: Row }[] = []
   if (/^\.github\/workflows\/.+\.ya?ml$/.test(manifest)) {
     const jobs = parseYaml(body)?.jobs ?? {}
-    runs = Object.values(jobs).flatMap(job => ((job as Row)?.steps ?? []).map((step:Row) => step?.run))
+    steps = Object.values(jobs).flatMap(job => ((job as Row)?.steps ?? []).map((step:Row) => ({run:step?.run,job:job as Row})))
   } else if (manifest.endsWith('.json')) {
     const gates = JSON.parse(body)?.gates
-    if (Array.isArray(gates)) runs = gates.flatMap((gate:Row) => gate?.run ?? [])
+    if (Array.isArray(gates)) steps = gates.flatMap((gate:Row) => [gate?.run ?? []].flat().map((run:unknown) => ({run,job:gate})))
   }
-  const calls = ['pnpm ','pnpm run ','npm run ','npm run-script ','yarn ','yarn run '].map(prefix => prefix+fix.ciScript)
-  if (!runs.some(run => typeof run === 'string' && run.split('\n').some(line => calls.includes(line.trim()))))
-    throw new KitError('failed','The staged CI workflow or gate manifest must contain a run step invoking '+fix.ciScript+'. Include any missing test registration in the same update.')
-  const pkg = await safeJson(scratch,join(scratch,'package.json'),1024*1024)
-  const script = pkg.scripts?.[fix.ciScript]
-  if (typeof script !== 'string' || !/^node\s+--test(?:\s+[a-zA-Z0-9_.*?/@-]+)*$/.test(script.trim()))
-    throw new KitError('setup_required','The isolated CI suite runner currently supports a root package script using node --test with paths or globs. Record the specific runner dependency.')
-  const patterns = script.trim().split(/\s+/).slice(2)
-  for (const pattern of patterns) {
-    if (pattern.startsWith('-') || pattern.startsWith('/') || pattern.split('/').includes('..'))
-      throw new KitError('failed','The CI test script must select files inside the staged checkout.')
-  }
-  return patterns
+  const lines = steps.flatMap(({run,job}) => typeof run === 'string' ? run.split('\n').map(line => ({line,job})) : [])
+  const suite = await registeredSuite(scratch,lines,fix.ciScript,paths)
+  if (!suite)
+    throw new KitError('failed','The staged CI workflow or gate manifest must contain a run step invoking '+fix.ciScript+'. Include any missing test registration in the same update. For a workspace package’s script, name one of its test files in tests.')
+  if (!suite.source) throw new KitError('failed','No package script is named '+fix.ciScript+'.')
+  if (!suite.commands.length)
+    throw new KitError('setup_required','CI runs '+fix.ciScript+' as “'+suite.source.slice(0,160)+'”, which has no test command to run here.')
+  if (suite.commands.some(command => !command.files.length))
+    throw new KitError('failed',fix.ciScript+' lets its runner choose the files. Name the test file that holds both cases in tests.')
+  return suite
 }
 
-export function verifyReviewCases(tap: string, fix: BehaviorFix) {
-  const passed = new Set(tap.split(/\r?\n/).flatMap(line => {
+export function passedCases(tap: string) {
+  return new Set(tap.split(/\r?\n/).flatMap(line => {
     const match = /^\s*ok \d+ - (.+)$/.exec(line)
     return match && !/\s+#\s*(?:skip|todo)\b/i.test(match[1]) ? [match[1].trim()] : []
   }))
+}
+
+export function verifyReviewCases(passed: ReadonlySet<string>, fix: BehaviorFix) {
   for (const name of [fix.supportedTest,fix.restrictedTest]) {
     if (!passed.has(name)) throw new KitError('failed','The CI suite did not report a passing test named '+name+'. Verify test discovery and include the regression and registration together.')
   }

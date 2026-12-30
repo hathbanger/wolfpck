@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { sideAttachments } from '../runtime/chat-uploads.ts'
-import { setSideSessions } from '../runtime/side-sessions.ts'
+import { setSideSessions, startSide } from '../runtime/side-sessions.ts'
+import { ownerToSide } from '../runtime/side-work.ts'
 import { limits, Pack } from '../runtime/store.ts'
 import { launchDesktop, tempRoot } from './proof/desktop.ts'
 
-// Drives the strip above the chat box, /side and the record panel. The Pack is paused, so no model is called.
+// Drives the strip above the chat box, /side and the record panel. The Pack is paused, so no model is called until the
+// last part, where a local stand-in fails an idea's answer and gives it after Retry.
 // Pass a folder to keep the screenshots.
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -16,6 +20,28 @@ const png = Buffer.from(
 )
 const shots = process.argv[2]
 if (shots) mkdirSync(shots, { recursive: true })
+const puzzle = 'Which two ideas belong together?'
+const answer = 'The importer and the parser belong together.'
+let failing = true
+const asked = { failed: 0, answered: 0 }
+const model = createServer(async (req, res) => {
+  if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'fixture' }] }))
+  if (req.url === '/api/show')
+    return res.end(JSON.stringify({ capabilities: ['completion', 'tools'], details: { parameter_size: '1B' } }))
+  let raw = ''
+  for await (const part of req) raw += part
+  const ours = raw.includes(puzzle)
+  if (failing || !ours) {
+    if (ours) asked.failed++
+    return res.writeHead(400).end(JSON.stringify({ error: { message: 'The model stopped.' } }))
+  }
+  asked.answered++
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  const chunk = (delta: object, reason: string | null) =>
+    'data: ' + JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta, finish_reason: reason }] }) + '\n\n'
+  res.end(chunk({ role: 'assistant', content: answer }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n')
+})
+await new Promise<void>((done) => model.listen(0, '127.0.0.1', done))
 const profile = tempRoot('wolfpack-side-desktop-')
 let app: Awaited<ReturnType<typeof launchDesktop>> | undefined
 const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side sessions proof')
@@ -31,7 +57,9 @@ try {
       p.run("update tasks set state='completed' where id=?", task)
     }
   })
-  app = await launchDesktop(profile)
+  app = await launchDesktop(profile, {
+    WOLFPACK_OLLAMA_URL: 'http://127.0.0.1:' + (model.address() as AddressInfo).port,
+  })
   const page = await app.firstWindow()
   await page.setViewportSize({ width: 1200, height: 800 })
   const shot = async (name: string) => {
@@ -202,12 +230,12 @@ try {
   await shot('list')
   await all.locator('.side-line').filter({ hasText: parser.goal }).click()
   await panel.getByRole('button', { name: 'Bring back' }).click()
-  await expect(panel.locator('.side-now')).toHaveText('Brought back', { timeout: 20_000 })
-  await expect(box).toHaveCount(0)
+  await expect(panel.locator('.side-now')).toHaveText('Ended before it was done', { timeout: 20_000 })
+  await expect(panel.getByText('A message starts it again.')).toBeVisible()
   await expect(strip.getByText(parser.goal)).toHaveCount(0)
   await page.keyboard.press('Escape')
   const transcript = page.locator('.transcript')
-  const returned = transcript.locator('p.message', { hasText: 'Side session returned: ' + parser.goal })
+  const returned = transcript.locator('p.message', { hasText: 'Ended before it was done: ' + parser.goal })
   await returned.getByRole('button', { name: 'Open record' }).click()
   await expect(panel.getByRole('heading', { name: parser.goal })).toBeVisible()
   await expect
@@ -245,7 +273,7 @@ try {
   await lines.nth(0).click()
   await panel.getByRole('button', { name: 'Stop' }).click()
   await panel.getByRole('group').getByRole('button', { name: 'Stop' }).click()
-  await expect(panel.locator('.side-now')).toHaveText('Stopped', { timeout: 20_000 })
+  await expect(panel.locator('.side-now')).toHaveText('Ended before it was done', { timeout: 20_000 })
   await page.keyboard.press('Escape')
 
   // Its record reads like the main chat: work in groups, the current step, and a question answered in place.
@@ -506,7 +534,7 @@ try {
   assert.equal(p.one("select count(*) n from events where kind='upload' and thread=?", thread).n, 0)
   await lines.nth(0).click()
   await panel.getByRole('button', { name: 'Bring back' }).click()
-  await expect(panel.locator('.side-now')).toHaveText('Brought back', { timeout: 20_000 })
+  await expect(panel.locator('.side-now')).toHaveText('Ended before it was done', { timeout: 20_000 })
   await page.keyboard.press('Escape')
   await composer.press('Enter')
   await expect(composer).toHaveValue('', { timeout: 20_000 })
@@ -516,14 +544,46 @@ try {
   assert.match(given.context, /The parser drops the last row/)
   assert.deepEqual(given.images, [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }])
   await shot('files-sent')
+
+  // An idea whose answer fails rests with the error. One press on Retry brings one answer, and the button goes away.
+  p.run("update tasks set state='waiting_for_event' where state='queued'")
+  const origin = p.one("select * from tasks where thread=? and state='completed' order by rowid limit 1", thread)
+  const idea = p.tx(() => {
+    const { side } = startSide(p, origin as never, { goal: 'A map of every idea', kind: 'idea' })
+    ownerToSide(p, side, randomUUID(), puzzle, { peopleOwner: true })
+    return side
+  })
+  p.run('update pack set paused=0')
+  await page
+    .locator('p', { hasText: 'Started a side session: ' + idea.goal })
+    .getByRole('button', { name: 'Open record' })
+    .click()
+  await expect(panel.getByRole('heading', { name: idea.goal })).toBeVisible()
+  const retry = panel.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toBeVisible({ timeout: 60_000 })
+  await expect(panel.locator('.side-now')).toHaveText('Resting')
+  assert.ok(asked.failed > 0)
+  assert.equal(asked.answered, 0)
+  await shot('idea-retry')
+  failing = false
+  await retry.click()
+  await expect(record.getByText(answer)).toBeVisible({ timeout: 60_000 })
+  await expect(panel.locator('.side-now')).toHaveText('Resting', { timeout: 20_000 })
+  await expect(retry).toHaveCount(0)
+  await page.waitForTimeout(3_000)
+  assert.equal(asked.answered, 1)
+  await expect(record.getByText(answer)).toHaveCount(1)
+  await expect(retry).toHaveCount(0)
+  await shot('idea-answered')
   console.log(
-    'PASS strip, typing without movement, order, /side, record, steps, live step, question, message, tags, reply, dropped files, a failed send, bring back, stop, files and a refused start',
+    'PASS strip, typing without movement, order, /side, record, steps, live step, question, message, tags, reply, dropped files, a failed send, bring back, stop, files, a refused start and Retry on an idea',
   )
 } catch (error) {
   if (shots) await (await app?.firstWindow())?.screenshot({ path: join(shots, 'failed.png') })
   throw error
 } finally {
   await app?.close()
+  model.close()
   p.db.close()
   rmSync(profile, { recursive: true, force: true })
 }

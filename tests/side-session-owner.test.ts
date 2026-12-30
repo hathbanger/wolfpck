@@ -183,7 +183,7 @@ test('a long record opens at its end, and an app that reads on misses nothing', 
   assert.equal(showSide(f.p, id, 0).entries.filter(({ from }) => from === 'owner').length, 131)
 })
 
-test('bringing back and stopping work with the setting off, and an ended one takes no more messages', async (t) => {
+test('bringing back and stopping work with the setting off, and an ended one starts again only with it on', async (t) => {
   const f = app(t)
   await f.type('/side One')
   await f.type('/side Two')
@@ -196,8 +196,11 @@ test('bringing back and stopping work with the setting off, and an ended one tak
   assert.equal(showSide(f.p, one.id).open, false)
   await assert.rejects(
     f.command('message', { thread: one.thread, key: crypto.randomUUID(), text: 'Go on', ...owner }),
-    /has ended/,
+    /are off in this Pack/,
   )
+  setSideSessions(f.p, true)
+  await f.command('message', { thread: one.thread, key: crypto.randomUUID(), text: 'Go on', ...owner })
+  assert.equal(showSide(f.p, one.id).open, true)
 })
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -364,6 +367,7 @@ test('a file that comes while it works is opened in a step right after, before i
     return 'Done.'
   })
   assert.notEqual(f.state(id), 'returned')
+  assert.equal(f.side(id).met, null, 'the check of that report no longer counts')
   assert.equal(wakeSides(f.p), 1)
   await f.run(async (call, prompt) => {
     assert.match(prompt, /The slow part is the parser/)
@@ -417,8 +421,9 @@ test('what a side session cannot take is refused with nothing saved', async (t) 
   assert.throws(() => f.attach(id, { files: [notes], appSelection: {} }), /side session/)
   assert.deepEqual([f.bodies(id, 'text'), f.bodies(id, 'upload')], [[], []])
   f.p.tx(() => endSide(f.p, f.side(id)))
-  assert.match((await f.send(id, { text: 'Hello', ...receipt })).message, /has ended/)
-  assert.throws(() => f.attach(id, { files: [notes] }), /has ended/)
+  f.p.run('update roots set cancelled=1 where id=(select root from tasks where id=?)', f.side(id).origin)
+  assert.match((await f.send(id, { text: 'Hello', ...receipt })).message, /was cancelled/)
+  assert.throws(() => f.attach(id, { files: [notes] }), /was cancelled/)
   assert.deepEqual(f.bodies(id, 'upload'), [])
 })
 

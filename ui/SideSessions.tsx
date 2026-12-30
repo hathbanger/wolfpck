@@ -5,7 +5,7 @@ import { RightSidebar } from './RightSidebar'
 import { SideRecord } from './SideRecord'
 import type { SideHost } from './app/useSideComposer'
 import { StateMark, useReading } from './side-reading'
-import { needsAttention, openSides, sideLabels, sideWait, stripLines } from './side-lines'
+import { needsAttention, openSides, sideLabel, sideWait, stripLines } from './side-lines'
 import './side-sessions.css'
 
 function useSides(pack: string, thread: string, version: unknown) {
@@ -23,12 +23,12 @@ function SideLine({ side, open }: { side: Row; open: (id: string) => void }) {
       type="button"
       className="side-line"
       data-state={side.state}
-      title={[side.goal, sideLabels[side.state], wait].filter(Boolean).join('\n')}
+      title={[side.goal, sideLabel(side), wait].filter(Boolean).join('\n')}
       onClick={() => open(side.id)}
     >
       <StateMark state={side.state} />
       <span className="side-goal">{side.goal}</span>
-      <span className="side-state">{sideLabels[side.state]}</span>
+      <span className="side-state">{sideLabel(side)}</span>
       {wait && <span className="side-wait">{wait}</span>}
     </button>
   )

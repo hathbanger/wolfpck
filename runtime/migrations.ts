@@ -1,5 +1,5 @@
 import { sideAnswerSchema } from './side-answers.ts'
-import { sideSchema } from './side-sessions.ts'
+import { sideGoalSchema, sideKindSchema, sideSchema } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
 import { ownerDecisionSchema } from './authority/decide.ts'
@@ -252,6 +252,20 @@ export const migrations: Record<string, Migration> = {
   'side-sessions': {
     up(p) {
       p.db.exec(sideSchema)
+    },
+  },
+  // One from before shows that it ended unmet only where saved facts prove it: it waited for a merge, that pull request is
+  // still open, and its own report left work for the main session.
+  'side-sessions-goals': {
+    after: ['side-sessions'],
+    up(p) {
+      p.db.exec(sideGoalSchema)
+    },
+  },
+  'side-sessions-kinds': {
+    after: ['side-sessions'],
+    up(p) {
+      p.db.exec(sideKindSchema)
     },
   },
   'source-birth-identity': {

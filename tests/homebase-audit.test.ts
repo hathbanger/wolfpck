@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { inboxUpdates, reviewUpdates } from '../runtime/pack-inbox.ts'
 import { Pack } from '../runtime/store.ts'
 import { auditorThread, HomebaseAudits, inspectHomebase, installHomebaseAuditor } from '../runtime/workshop/homebase-audit.ts'
@@ -48,6 +49,8 @@ test('the Workshop auditor scans every configured folder, batches changed result
   installHomebaseAuditor(workshop)
   assert.ok(auditor)
   assert.equal(auditorThread(workshop), auditor)
+  const notifications = desktopMessages()
+  notifications.watch(workshop)
   const audit = new HomebaseAudits()
   await audit.scan(workshop, packs, false, 100)
   const firstState = audit.state(workshop, packs)
@@ -74,6 +77,7 @@ test('the Workshop auditor scans every configured folder, batches changed result
   assert.deepEqual(reopened.state(workshop, packs), firstState)
   await reopened.scan(workshop, packs, true, 200)
   assert.equal(inboxUpdates(workshop).length, 1)
+  assert.deepEqual(notifications.collect(workshop), [])
   const [, repeatedReply] = auditReplies()
   assert.match(repeatedReply.text, /findings match my last report/)
   assert.notEqual(repeatedReply.auditOpening, firstReply.auditOpening)
@@ -83,12 +87,14 @@ test('the Workshop auditor scans every configured folder, batches changed result
   assert.equal(inboxUpdates(workshop).length, 1)
   assert.equal(auditReplies().length, 2)
   await reopened.scan(workshop, packs, false, 90_000_000)
+  assert.deepEqual(notifications.collect(workshop), [])
   assert.equal(inboxUpdates(workshop).length, 2)
   assert.throws(() => reopened.brief(workshop, first, recipient, shared, 200), /audit or conversation changed/)
   assert.match(reopened.brief(workshop, first, recipient, shared, 90_000_000), /Temporary verification directories/)
   assert.ok((await inspectHomebase(shared)).some(f => f.title === 'Temporary verification directories'))
   unlinkSync(join(shared, 'yarn.lock'))
   await reopened.scan(workshop, packs, true, 90_000_001)
+  assert.equal(notifications.collect(workshop).length, 1)
   assert.match(auditReplies().at(-1).text, /1 earlier finding cleared on recheck/)
   workshop.run('update pack set paused=1')
   assert.throws(() => reopened.scan(workshop, packs), /Resume Workshop/)

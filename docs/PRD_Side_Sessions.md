@@ -57,7 +57,12 @@ Tool inputs and results are stored for side sessions only, with credentials remo
 4. **No free text rules.** Code acts on typed state and receipts, not on the wording of anybody's message.
 5. **Sleeping costs nothing.** No model calls, no slot, no provider process.
 6. **Caps.** At most 5 side sessions of one agent run at once. The number is in `limits`, inside the existing limits of 8 per Pack and 12 overall. Only working ones count, not sleeping ones, and the main session's own job does not count toward the 5. One place in the Pack stays free of side sessions, so an owner's message can start while they run. A woken session past the limit waits its turn, oldest first. An agent can have 20 open; the refusal at the limit names them.
-7. **Progress.** Waking twice with the same blocker and nothing new must not lead to a third attempt. It becomes **stuck**: time alone no longer wakes it. The main session is told what is missing and gets a turn to help. Only if it is still stuck after that, the owner gets one message. A step that stopped on an error and stays stopped for 10 minutes is handled the same way, and so is a sleep that nothing would end: its watch is paused, or nothing happened for 24 hours. A time the agent set itself is left alone.
+7. **It goes on until the goal is met.** A session never ends itself unmet. After every step it goes on when there is something new to try, and otherwise sleeps on something that can change its situation. Waking twice with the same blocker and nothing new must not lead to a third attempt. It becomes **stuck**: time alone no longer wakes it. Then, once each and in this order:
+    1. The main session is told what is missing and gets a turn to help. A wait with no conditions asks for that at once.
+    2. The session gets one step to find a different approach or a teammate.
+    3. The owner gets one question. The answer wakes the session.
+
+   Meanwhile it costs nothing, and it wakes by itself when something changes: the pull request, a teammate's job, a message, a tool or source it was denied and now has, or a Wolfpack version that raises an ability in `runtime/apps/repair-restarts.ts` while it waits on a pull request. The owner's question is then withdrawn. A step that stopped on an error and stays stopped for 10 minutes gets the main session's turn and then the owner's question. A sleep that nothing would end is handled like a stuck one: its watch is paused, or nothing happened for 24 hours. A time the agent set itself is left alone.
 8. **Restart.** State, conditions and unread events survive a server restart, and nothing is done twice.
 9. **Depth.** A side session cannot start another one. A second session would not see what the owner wrote in the first, so a "wait" there could be missed.
 10. **Starting.** In a Pack with the setting on, any agent can start side sessions from its main session, with no approval card and no owner request for each one. Starting one gives no new access: anything that needs an approval still needs it.
@@ -80,7 +85,19 @@ An agent starts one whenever a separate piece of work would hold up its chat or 
 
 ## Bringing it back
 
-It returns when its goal is met, when it gives up, when the agent asks, or when the owner presses **Bring back**. Bringing it back lets the current step finish safely, then ends the session.
+Its own return means that the goal is met. Only the owner or the main session can end it before that, with **Bring back** or **Stop**. Bringing it back lets the current step finish safely, then ends the session.
+
+**A return is checked before it closes the session** (`runtime/side-goal.ts`). A model reads the goal, what the owner asked, the report and the session's receipts, and lists what the goal needs. Code decides the rest. A merge or a close counts only from the watch's saved state of that pull request, whatever the report or the model says. Anything else needs receipts of successful calls, or the report itself where an answer or a text was the goal. Two readings have to agree that it is met.
+
+- **Not met:** the return is refused with what is missing. The report is kept as progress for the main session, and the session goes on in the same step or sleeps. If it sets no wait, it sleeps on its open pull requests. A report is checked at most three times in one step.
+- **No answer from the model:** the session stays open and wakes in 15 minutes. It never closes unchecked.
+- **Can no longer be met,** such as a pull request that somebody closed: the main session is asked, and decides or asks the owner.
+
+Every ended session says "Done" or "Ended before it was done", in the chat, the list, the panel and to the main session.
+
+**Starting it again.** A message from the owner or the main session starts an ended session again, with its record, its watches and its subject. The limits of a new one apply, and so does one writer for a pull request. What the owner ended, with **Bring back** or **Stop**, only a message from the owner in that session starts again.
+
+**Sessions from before this check.** One shows "Ended before it was done" only where saved facts prove it: it waited for a merge, that pull request is still open, and its own report left work for the main session. If it ended itself and nobody else works on the pull request, it carries on by itself, once, one session a minute in each Pack, with one line in the chat. Others say only "Ended".
 
 The return is one structured record, written by the side session and checked against receipts:
 
@@ -95,6 +112,12 @@ The parent session gets the record **automatically**: it is part of the parent's
 **Catch up** does the same without ending the side session.
 
 Learning beyond this chat goes through the existing review of learned guidance (`runtime/workshop/memory-reviews.ts`). Text that came from outside, such as a pull request comment, stays marked as outside content and never becomes an instruction or an approval by being returned. The main session may read all of it; posting it where new people can see it follows the existing sharing rules.
+
+## Ideas
+
+A session is of kind `work`, described above, or `idea`. An idea has no goal to meet. It answers, rests, and only a message in it or from its main session wakes it. A resting idea is closed: it has no wait, no return, no check of its goal and no question to the owner, and it does not count toward the 20 open ones. While it answers it takes a place like any other. Cancelling the job that started it does not end it. After the owner's **Stop**, only the owner's own message wakes it. `work.side` and `team.ask_owner` are refused in it. `startSide` with `kind: 'idea'` starts one; no tool does yet.
+
+An answer that was cut off still comes. A provider stop, a usage limit, a restart or a server update leaves the job with an unanswered message, and Wolfpack continues it by itself once for each message. A pause for an update does not count as a try. If that fails too, the idea rests and shows the error with **Retry**. After **Stop**, or once everything is answered, nothing continues it. The sweep for merged pull requests never does. A change that was cut off and may have gone through is not repeated: the idea rests.
 
 ## Steering
 
@@ -126,7 +149,7 @@ It is the same agent, so reading is never refused between the two. What the main
 
 Right above the chat box in the agent's own chat, a strip shows one line per open side session: goal, state and what it waits for. The ones that need the owner come first, then stuck ones. It shows three lines at most, then "2 more", and nothing when none are open. It keeps its height while somebody types, so the chat does not move.
 
-A line opens the record in the right panel, with a message box, **Bring back** and **Stop**. "2 more" and `/side` alone open the whole list there, ended ones included. The parent chat shows one line when one starts and one when it returns, each with a link to the record. The record in the app shows what was said and which tools ran, without their inputs and results.
+A line opens the record in the right panel, with a message box, **Bring back** and **Stop**. "2 more" and `/side` alone open the whole list there, ended ones included. The parent chat shows one line when one starts and one when it ends, each with a link to the record. The record in the app shows what was said and which tools ran, without their inputs and results.
 
 Members of the Pack may start, message, bring back and stop them. What a member types counts exactly as much as the same message typed in the agent's chat.
 

@@ -290,7 +290,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     const sources = workshopPacks(p).filter(source => source !== rt.commandCenter && source !== p)
     const ledger = rt.commandCenter ?? p
     if (action === 'workshopHome')
-      return workshopHome(p, sources, (await commandCenterDeck([p])).items, ledger, { all: a.all === true })
+      return workshopHome(p, sources, (await commandCenterDeck([p])).items, ledger, { all: a.all === true, days: a.days })
     if (a.connectedOwner !== true) throw Error('Only the owner can do this.')
     const key = uid(a.key)
     const act = z.record(z.string(), z.unknown()).parse(a.act)

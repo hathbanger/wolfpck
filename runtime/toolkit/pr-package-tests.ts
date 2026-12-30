@@ -11,6 +11,8 @@ import { parse } from 'yaml'
 import { KitError, scrub } from './contracts.ts'
 import { withNpmDiskReserve, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { confinedBytes, safeJson } from './sources.ts'
+import { packageOf } from './pr-test-command.ts'
+import { changedLock, LeftToCi } from './pr-test-output.ts'
 import type { BuildOutput } from '../issue-builder-view.ts'
 
 const unavailable = (detail: string) => new KitError('setup_required', detail)
@@ -112,9 +114,7 @@ async function stageWorkspace(
     .update(bytes)
     .digest('hex')
   if (!(await trustedLock(oid)))
-    throw unavailable(
-      'The PR dependency lock differs from its trusted base. Verify the changed dependencies separately.',
-    )
+    throw new LeftToCi(changedLock)
   const lock = parse(bytes.toString())
   if (lock.lockfileVersion !== '9.0' || !lock.importers)
     throw unavailable('This pnpm lockfile cannot prepare the package suite.')
@@ -143,6 +143,7 @@ async function stageWorkspace(
   const managerCli = join(manager, 'bin/pnpm.cjs')
   await fs.symlink(managerCli, join(bin, 'pnpm'))
   const importers = Object.keys(lock.importers)
+  const workspaceNames = new Set<string>()
   // Generate data-only manifests; installation never loads checkout configuration, hooks or scripts.
   for (const id of importers) {
     if (id !== '.' && !importerPath.test(id))
@@ -152,6 +153,7 @@ async function stageWorkspace(
       join(root, id, 'package.json'),
       1024 * 1024,
     )
+    if (id !== '.' && packageName.test(original.name)) workspaceNames.add(original.name)
     const pkg: Record<string, unknown> = {
       name: original.name,
       version: original.version,
@@ -326,10 +328,14 @@ async function stageWorkspace(
       ],
       root,
     )
-  return { run, home, phase, build }
+  const removeModules = async () => {
+    for (const id of importers) await fs.rm(join(root, id, 'node_modules'), { recursive: true, force: true })
+  }
+  return { run, home, phase, build, removeModules, workspaceNames }
 }
 
 // A plain Node test in a pnpm repository needs the same locked packages, plus its own package's built dependencies.
+// buildMissing also builds the package itself, or another workspace package, when a test needs its build output.
 export async function stagePnpmTestDependencies(
   root: string,
   path: string,
@@ -338,18 +344,35 @@ export async function stagePnpmTestDependencies(
   output?: BuildOutput,
 ) {
   const stage = await fs.mkdtemp(join(dirname(root), 'suite-'))
+  const clear = () => fs.rm(stage, { recursive: true, force: true })
   try {
-    await withNpmDiskReserve(stage, signal, async (installing) => {
-      const { build } = await stageWorkspace(root, stage, installing, trustedLock, output)
-      for (let dir = dirname(join(root, path)); dir.startsWith(root + '/'); dir = dirname(dir)) {
-        if (!(await fs.lstat(join(dir, 'package.json')).catch(() => null))) continue
-        const { name } = await safeJson(root, join(dir, 'package.json'), 1024 * 1024)
-        if (packageName.test(name)) await build([name])
-        return
+    return await withNpmDiskReserve(stage, signal, async (installing) => {
+      const { build, run, removeModules, workspaceNames } = await stageWorkspace(root, stage, installing, trustedLock, output)
+      const home = await packageOf(root, path)
+      if (home && home.dir !== root && packageName.test(home.name ?? '')) await build([home.name!])
+      const built = new Set<string>()
+      return {
+        buildMissing: async (missing: string, tested: string) => {
+          const home = await packageOf(root, tested)
+          const own = home?.dir !== root ? home?.name : undefined
+          const wanted = /^\.{1,2}\//.test(missing) || (missing.startsWith(root + '/') && !missing.includes('/node_modules/'))
+            ? own
+            : /^(?:@[\w.-]+\/)?[\w.-]+/.exec(missing.split('/node_modules/').at(-1)!)?.[0]
+          if (!wanted || !workspaceNames.has(wanted) || built.has(wanted)) return false
+          built.add(wanted)
+          output?.('status', 'Building ' + wanted)
+          await run(['--filter', wanted + (wanted === own ? '' : '...'), '-r', '--workspace-concurrency=3', 'run', 'build'], root)
+          return true
+        },
+        close: async () => {
+          await removeModules()
+          await clear()
+        },
       }
     })
-  } finally {
-    await fs.rm(stage, { recursive: true, force: true })
+  } catch (error) {
+    await clear()
+    throw error
   }
 }
 
@@ -360,6 +383,7 @@ export async function runPackageSuites(
   trustedLock: TrustedPackageLock,
   record?: (path: string, outcome: string) => void,
   output?: BuildOutput,
+  passed?: Set<string>,
 ) {
   const cases = []
   for (const path of paths) {
@@ -420,6 +444,8 @@ export async function runPackageSuites(
             'failed',
             'The package runner did not confirm a passing test in the selected file.',
           )
+        for (const r of selected.assertionResults)
+          if (r.status === 'passed') passed?.add(r.title).add(r.fullName)
         record?.(c.path, 'passed')
       } catch (err) {
         signal.throwIfAborted()
@@ -450,7 +476,7 @@ export async function runPackageSuites(
     }
     return cases.map((c) => c.path)
   } catch (err) {
-    if (preparing && !signal.aborted)
+    if (preparing && !signal.aborted && !(err instanceof LeftToCi))
       for (const c of cases)
         record?.(
           c.path,

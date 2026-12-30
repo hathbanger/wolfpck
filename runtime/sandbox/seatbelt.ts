@@ -30,6 +30,7 @@ export function commandPolicy(
   network = false,
 ) {
   const root = workspace?.root ?? scratch
+  const online = network && !!workspace && !workspace.readOnly
   // Electron sets HOME to the Pack profile. Installed toolchains belong to the OS account.
   const local = userInfo().homedir
   const installs = [
@@ -67,7 +68,7 @@ export function commandPolicy(
       [root, ...(workspace?.gitDirs ?? []), scratch].map(tree).join(' ') +
       ')',
     '(allow file-write* ' + (workspace?.readOnly ? '' : [root, ...(workspace?.gitDirs ?? [])].map(tree).join(' ') + ' ') + tree(scratch) + ')',
-    ...(network && workspace && !workspace.readOnly
+    ...(online
       ? [
           '(allow network-outbound system-socket)(allow network-bind network-inbound (local ip "localhost:*"))',
           '(allow file-read* (subpath "/private/etc/ssl"))',
@@ -87,6 +88,9 @@ export function commandPolicy(
           own('/(config|config[.]worktree|commondir|gitdir)$') + ' ' + own('/hooks(/|$)') + ' ' + own('/info/attributes$') + ')'
       }),
     '(deny file-read* file-write* (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
+    // The rule above hides every .pem file. This one is the Mac's public certificate list, which curl and git need for
+    // HTTPS. The kernel compares the resolved path, so a link or a copy elsewhere stays hidden.
+    ...(online ? ['(allow file-read* (literal "/private/etc/ssl/cert.pem"))'] : []),
     ...(workspace?.excluded ?? []).map(
       (path) =>
         '(deny file-read* file-write* file-map-executable process-exec ' +
@@ -113,7 +117,7 @@ export function formatterPolicy(node: string, pkg: string) {
     JSON.stringify(node)+') (subpath '+JSON.stringify(pkg)+'))(allow process-exec (literal '+JSON.stringify(node)+'))'
 }
 
-export function testPolicy(node: string, py: string, scratch: string, writable: string) {
+export function testPolicy(node: string, py: string, scratch: string, writable: string, shell = false) {
   const literal = JSON.stringify
   return '(version 1)(deny default)(import "system.sb")(allow process-fork)(allow signal (target self))(allow sysctl-read)(allow file-read-metadata)(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app/Contents/Developer") (literal "/dev/null") (literal "/dev/urandom") (literal ' +
     literal(node) +
@@ -123,7 +127,10 @@ export function testPolicy(node: string, py: string, scratch: string, writable: 
     literal(node) +
     ') (literal ' +
     literal(py) +
-    ') (subpath "/Library/Developer/CommandLineTools/usr/bin") (subpath "/Applications/Xcode.app/Contents/Developer/usr/bin"))(allow file-read* (subpath ' + literal(writable) + '))(allow file-write* (subpath ' +
+    ') (subpath "/Library/Developer/CommandLineTools/usr/bin") (subpath "/Applications/Xcode.app/Contents/Developer/usr/bin"))' +
+    // The same system programs a Jest or Vitest test may start.
+    (shell ? '(allow process-exec (subpath "/bin") (subpath "/usr/bin"))(allow file-read* (subpath "/bin") (subpath "/usr/bin"))' : '') +
+    '(allow file-read* (subpath ' + literal(writable) + '))(allow file-write* (subpath ' +
     literal(writable) +
     ') (literal "/dev/null"))'
 }

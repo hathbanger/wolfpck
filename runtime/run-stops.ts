@@ -4,6 +4,7 @@ import { AntigravityQuotaError } from './antigravity.ts'
 import { CodexRpcTimeout } from './codex.ts'
 import { conversationHasUnconfirmedEffects, memberHasUnconfirmedEffects } from './conversation-work.ts'
 import { NativeSubscriptionQuotaError } from './provider-errors.ts'
+import { restingIdea, retriesSince } from './side-ideas.ts'
 import { contextExpired, SourcesChanged } from './source-context.ts'
 import type { Pack } from './store.ts'
 import { coolingDown, nextRecoveryBinding } from './subscription-recovery.ts'
@@ -48,14 +49,15 @@ export function stopCause(e: unknown, how: { budgetLimit: boolean; aborted: bool
 }
 
 // A job the owner started in a private chat, or one in any chat that stopped before it began. Builds, PR watches and
-// teammates' branches have their own schedulers.
-const ownJob = `t.parent is null and r.cancelled=0
+// teammates' branches have their own schedulers, and a resting idea waits for a message.
+const ownJob = () => `t.parent is null and r.cancelled=0
   and (h.owner=t.owner and h.peer is null and not exists(select 1 from groups where id=t.thread)
     or not exists(select 1 from segments s join tasks x on x.id=s.task where x.root=t.root))
   and not exists(select 1 from conversation_work w where w.task=t.id and w.cancel_requested is not null)
   and not exists(select 1 from issue_build_tasks where task=t.id)
   and not exists(select 1 from issue_batches where task=t.id)
-  and not exists(select 1 from watch_care_jobs where task=t.id)`
+  and not exists(select 1 from watch_care_jobs where task=t.id)
+  and not exists(${restingIdea('t')})`
 
 /** Finished steps of a job. The same number after another attempt means that attempt achieved nothing. */
 const finishedSteps = (p: Pack, root: string) =>
@@ -67,7 +69,8 @@ const finishedSteps = (p: Pack, root: string) =>
 
 const resumes = (p: Pack, root: string, cause: StopCause) =>
   p.rows(
-    'select task,at,steps from run_stops where root=? and cause=? and resumed is not null order by at',
+    `select task,at,steps from run_stops where root=?1 and cause=?2 and resumed is not null
+      and position>=${retriesSince('?1')} order by at`,
     root,
     cause,
   )
@@ -111,7 +114,7 @@ export function noteStop(p: Pack, t: Row, cause: StopCause, provider: string | n
   const steps = record(p, t, cause, provider, null, now)
   if (
     !p.rows(
-      `select 1 from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread where t.id=? and ${ownJob}`,
+      `select 1 from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread where t.id=? and ${ownJob()}`,
       t.id,
     ).length
   )
@@ -216,14 +219,13 @@ const notes: Partial<Record<StopCause, string>> = {
 }
 const checkFirst = 'An action was cut off before it reported back. Continuing without repeating it.'
 
-/** Continues stopped jobs whose cause has passed. Runs on every maintenance pass. */
-export function resumeStopped(p: Pack, now = Date.now()) {
-  if (p.one('select paused from pack').paused) return 0
-  const jobs = p.rows(
+/** Stopped jobs that nothing else holds, or only the given one. */
+const stoppedJobs = (p: Pack, id: string | null = null) =>
+  p.rows(
     `select t.*,s.cause,s.provider stopped_on,s.at,h.binding,(select max(e.at) from events e where e.task=t.id) last
       from run_stops s join tasks t on t.id=s.task and t.epoch=s.epoch join roots r on r.id=t.root
         join active_threads h on h.id=t.thread
-      where s.resumed is null and t.state in ('blocked','interrupted') and ${ownJob}
+      where s.resumed is null and t.state in ('blocked','interrupted') and ${ownJob()}
         and not exists(select 1 from task_pauses where task=t.id)
         and not exists(select 1 from restart_interruptions i where i.task=t.id and i.epoch=t.epoch and coalesce(i.outcome,'held')='held')
         and not exists(select 1 from tasks x where x.root=t.root and x.state in ('running','queued','waiting_for_teammate'))
@@ -232,8 +234,23 @@ export function resumeStopped(p: Pack, now = Date.now()) {
         and not exists(select 1 from operations o join tasks x on x.id=o.task where x.root=t.root and o.state in ('pending','unknown','executing'))
         -- Anything the owner wrote in this chat since then may be about this job, so a person decides.
         and not exists(select 1 from events e where e.thread=t.thread and e.author='owner' and e.kind='text' and e.rowid>s.position)
+        and (?1 is null or t.id=?1)
       order by s.at`,
+    id,
   )
+
+/** Whether a stopped job is still going to continue by itself, now or later. */
+export const continuesItself = (p: Pack, id: string, now = Date.now()) =>
+  p.rows(
+    `select 1 from restart_interruptions i join tasks t on t.id=i.task and t.epoch=i.epoch
+      where t.id=? and t.state='interrupted' and i.outcome is null and not exists(${restingIdea('t')})`,
+    id,
+  ).length > 0 || stoppedJobs(p, id).some((job) => due(p, job, job.cause, now) !== 'never')
+
+/** Continues stopped jobs whose cause has passed. Runs on every maintenance pass. */
+export function resumeStopped(p: Pack, now = Date.now()) {
+  if (p.one('select paused from pack').paused) return 0
+  const jobs = stoppedJobs(p)
   let resumed = 0
   const probed = new Set<string>()
   for (const job of jobs) {

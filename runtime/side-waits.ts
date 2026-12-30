@@ -1,3 +1,4 @@
+import { repairAbilities } from './apps/repair-restarts.ts'
 import { sharedName, sharedThings, turnTaken, type Shared } from './side-turns.ts'
 import { z } from 'zod'
 import { failedCheck } from './apps/pr-observation.ts'
@@ -33,6 +34,8 @@ export type ArmedCondition =
   | Extract<WaitCondition, { on: 'job' }>
   | Extract<WaitCondition, { on: 'message' | 'turn' }>
   | Extract<WaitCondition, { on: 'time' }>
+  | { on: 'access'; without: string[] }
+  | { on: 'ability'; had: Record<string, number> }
 export type Woken =
   | { on: 'pull_request'; watch: string; changed: PullChange[] }
   | { on: 'pull_request'; watch: string; ended: true }
@@ -40,6 +43,9 @@ export type Woken =
   | { on: 'message' }
   | { on: 'turn'; what: Shared }
   | { on: 'time' }
+  | { on: 'access'; gained: string[] }
+  | { on: 'ability' }
+  | { on: 'alone' }
 
 /** What the owner or the main session wrote in the side session's own chat. Files can come without a word. */
 export const messageToSide = `(kind='text' and (author='owner' or json_extract(body,'$.sideMessage')=1)
@@ -124,6 +130,22 @@ const jobState = (p: Pack, scope: WaitScope, task: string) =>
     scope.member,
   )[0]?.state as string | undefined
 
+const denied = (p: Pack, member: string) =>
+  p
+    .rows(
+      'select tool resource from kit_disabled union select resource from kit_denials where member=? order by 1',
+      member,
+    )
+    .map(({ resource }) => String(resource))
+
+/** What always wakes it besides a message: a tool or source it gets, or a Wolfpack version whose repairs can do more. */
+export const standingConditions = (p: Pack, member: string, wanted: { on: string }[]): ArmedCondition[] => [
+  { on: 'access', without: denied(p, member) },
+  ...(wanted.some(({ on }) => on === 'pull_request') ? [{ on: 'ability' as const, had: { ...repairAbilities } }] : []),
+]
+/** Conditions Wolfpack adds itself. What the session waits for is the rest. */
+export const own = ({ on }: { on: string }) => !['message', 'access', 'ability'].includes(on)
+
 /** Checks each condition and notes what it is compared with. Call in the transaction that saves the wait. */
 export function armConditions(p: Pack, scope: WaitScope, wanted: WaitCondition[]): ArmedCondition[] {
   return wanted.map((condition) => {
@@ -149,6 +171,15 @@ export function armConditions(p: Pack, scope: WaitScope, wanted: WaitCondition[]
 function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Woken | undefined {
   if (armed.on === 'time') return armed.at <= now ? { on: 'time' } : undefined
   if (armed.on === 'turn') return turnTaken(p, scope.member, scope.thread, armed.what, now) ? undefined : armed
+  if (armed.on === 'access') {
+    const still = new Set(denied(p, scope.member))
+    const gained = armed.without.filter((resource) => !still.has(resource))
+    return gained.length ? { on: 'access', gained } : undefined
+  }
+  if (armed.on === 'ability')
+    return Object.entries(repairAbilities).some(([what, version]) => version > (armed.had[what] ?? 0))
+      ? { on: 'ability' }
+      : undefined
   if (armed.on === 'job') {
     const state = jobState(p, scope, armed.task) ?? 'removed'
     return state === 'removed' || finished.includes(state) ? { on: 'job', task: armed.task, state } : undefined
@@ -186,7 +217,7 @@ export const metConditions = (p: Pack, scope: WaitScope, armed: ArmedCondition[]
 
 /** Why nothing it waits for can arrive any more. A time it set always comes. */
 export function nothingComes(p: Pack, armed: ArmedCondition[], quiet: boolean) {
-  const awaited = armed.filter(({ on }) => on !== 'message')
+  const awaited = armed.filter(own)
   if (awaited.some(({ on }) => on === 'time')) return
   const paused = (condition: ArmedCondition) =>
     condition.on === 'pull_request' &&
@@ -221,6 +252,36 @@ export function progressMark(p: Pack, scope: WaitScope, armed: ArmedCondition[])
       ).n
   return JSON.stringify([pulls, sent])
 }
+
+/** The saved state of the pull requests a session works on: its subject, what it waited for and what its results name. */
+export function savedPulls(p: Pack, side: { id: string; member: string; parent: string; thread: string }) {
+  const scope = { member: side.member, parent: side.parent, thread: side.thread }
+  return p
+    .rows(
+      `with urls(url) as (select subject from side_sessions where id=?1 and subject is not null
+          union select lower(r.value) from side_calls c join kit_provenance v on v.invocation=c.invocation, json_each(v.refs) r where c.side=?1),
+        waited(id) as (select json_extract(x.value,'$.watch') from side_waits w, json_each(w.conditions) x where w.side=?1)
+        select w.id,w.url,w.number from github_watches w where lower(w.url) in (select url from urls) or w.id in (select id from waited)
+          or w.thread=(select thread from side_sessions where id=?1) order by w.rowid desc limit 24`,
+      side.id,
+    )
+    .flatMap(({ id, url, number }) => describePull(p, scope, id).map((facts) => ({ url, number, ...facts })))
+    .filter(({ state }) => typeof state === 'string')
+}
+
+/** The open ones a wait can follow, with what could change them. */
+export const followable = (p: Pack, side: Parameters<typeof savedPulls>[1]): WaitCondition[] =>
+  savedPulls(p, side)
+    .filter(
+      ({ state, watch }) =>
+        state === 'OPEN' && p.one('select status from github_watches where id=?', watch).status === 'watching',
+    )
+    .slice(0, 5)
+    .map(({ watch }) => ({
+      on: 'pull_request',
+      watch,
+      changes: ['checks', 'review', 'comment', 'head', 'merged', 'closed'],
+    }))
 
 export function describePull(p: Pack, scope: WaitScope, watch: string) {
   const saved = pull(p, scope, watch)

@@ -8,6 +8,7 @@ import { jobToolAllowance, jobToolkitCalls } from './job-budget-renewals.ts'
 import { limits, type Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { scrub } from './toolkit/contracts.ts'
+import { ideaOf } from './side-ideas.ts'
 
 export const deckSchema = `
 create table if not exists deck_actions(
@@ -384,6 +385,7 @@ async function recheckMerged(p: Pack, retry: (task: string) => void, linkStates:
     return job && job.depth === 0 && job.state !== 'waiting_for_input' && !automationBlocked(p, root) && !ambiguousDispatch(stop) &&
       !missingPrerequisite(p, root, stop, false) && !eventBody(stop?.body ?? null).budgetLimit && retryBudgetAvailable(p, root) && toolCallsLeft(p, root) &&
       !p.rows("select 1 from deck_actions where root=? and action='restored'", root).length &&
+      !p.rows(`select 1 from tasks t where t.id=? and exists(${ideaOf('t')})`, job.id).length &&
       !p.rows('select 1 from events e join tasks t on t.id=e.task where t.root=? and e.at>? limit 1', root, Date.now() - settleFor).length
       ? { root, task: String(job.id), thread: String(job.thread) } : undefined
   }

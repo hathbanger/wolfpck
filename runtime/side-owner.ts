@@ -5,7 +5,7 @@ import { SideRefused, typedSide as typed } from './side-origin.ts'
 import { sideRecord } from './side-read.ts'
 import { sideById, sideSessionsOn, sideState, sideTask, startSide, type SideSession } from './side-sessions.ts'
 import { ownerWaits, sideStatus } from './side-status.ts'
-import { endSide } from './side-work.ts'
+import { endSide, settleIdeas } from './side-work.ts'
 import { limits, type Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
@@ -62,7 +62,7 @@ export function ownerStartsSide(
   if (!goal) throw new SideRefused('Say what it should get done: /side <goal>.')
   if (goal.length > 1000) throw new SideRefused('Keep the goal under 1,000 characters.')
   const { open, name } = p.one(
-    `select a.name,(select count(*) from side_sessions where member=a.id and closed is null) open from agents a where a.id=?`,
+    `select a.name,(select count(*) from side_sessions where member=a.id and kind='work' and closed is null) open from agents a where a.id=?`,
     chat.owner,
   )
   if (open >= limits.openSideSessions)
@@ -121,6 +121,15 @@ function visible(p: Pack, { entry, event }: ReturnType<typeof sideRecord>[number
 const whole = ['card', 'approval', 'report', 'upload']
 
 const page = 60
+
+/** The attempt the owner can retry: an idea that rests without having answered. */
+const retryable = (p: Pack, side: SideSession) => {
+  const { state, epoch } = sideTask(p, side)
+  return side.kind === 'idea' && side.stage === 'returned' && ['blocked', 'interrupted'].includes(state)
+    ? (epoch as number)
+    : undefined
+}
+
 /** The newest entries, or everything since an entry the app already shows. */
 export function showSide(p: Pack, id: string, from?: number) {
   const side = shown(p, id)
@@ -135,14 +144,24 @@ export function showSide(p: Pack, id: string, from?: number) {
     ...sideStatus(p, side),
     subject: side.subject,
     open: !side.closed,
+    ...(retryable(p, side) !== undefined && { retry: retryable(p, side) }),
+    ...(side.met !== null && { met: side.met === 1 }),
     entries: entries.slice(start).map((entry) => visible(p, entry)),
     from: start,
   }
 }
 
 export function ownerEndsSide(p: Pack, id: string, how: 'bring_back' | 'stop') {
+  // One that was just retried is at work, though it may still be marked as resting.
+  settleIdeas(p, Date.now())
   const side = shown(p, id)
-  if (how === 'stop') endSide(p, side)
+  // Either way the agent may not start it again by itself.
+  if (!side.closed && !(side.kind === 'idea' && how === 'bring_back'))
+    p.run("update side_sessions set stopped_by='owner' where id=?", id)
+  // A resting idea has nothing running, but stopping it still means that the agent may not wake it.
+  if (side.kind === 'idea' && how === 'stop' && side.stage === 'returned')
+    p.run("update side_sessions set stage='stopped',stopped_by='owner' where id=?", id)
+  else if (how === 'stop') endSide(p, side)
   else bringBack(p, side)
   return { state: sideState(p, sideById(p, id)!) }
 }

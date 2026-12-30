@@ -1,3 +1,5 @@
+import { repairAbilities } from '../runtime/apps/repair-restarts.ts'
+import { checkedGoal, type GoalRead } from '../runtime/authority/goal-reader.ts'
 import { recordReviewVerdict } from '../runtime/review-verdicts.ts'
 import { listenTargets } from '../runtime/watch-signals.ts'
 import assert from 'node:assert/strict'
@@ -209,7 +211,7 @@ test('a side session takes a pull request to merged, and the main session answer
   )
   assert.deepEqual(
     lines.map(({ text }) => text),
-    ['Started a side session: Pull request 7 is merged', 'Side session returned: Pull request 7 is merged'],
+    ['Started a side session: Pull request 7 is merged', 'Done: Pull request 7 is merged'],
   )
 })
 
@@ -253,11 +255,7 @@ async function asleep(t: TestContext) {
       assert.match(prompt, /A side session is stuck/)
       return 'I cannot help.'
     })
-  const told = () =>
-    f.p.rows(
-      "select json_extract(body,'$.text') text from events where thread=? and author='system' and body like '%is stuck: Pull%'",
-      f.thread,
-    )
+  const told = () => f.p.rows("select scope text from cards where kind='input' and state='pending'")
   return { f, hub, id, watch, again, helped, told }
 }
 
@@ -289,13 +287,18 @@ test('a watch that is paused leaves nothing to wake for: the main session hears 
   assert.equal(told().length, 0)
   await helped()
   tickSides(f.p, Date.now() + 4_000)
+  assert.equal(told().length, 0, 'it looks for another way first')
+  await f.run(async (call) => {
+    await call('work.side', { action: 'wait', conditions: [], missing: 'The watch is paused' })
+    return 'Only the owner can resume it.'
+  })
   tickSides(f.p, Date.now() + 6_000)
   assert.equal(told().length, 1)
   assert.match(told()[0]!.text, /paused/)
   f.p.run("update github_watches set status='watching' where id=?", watch)
   hub.checks('SUCCESS')
   await hub.poll(watch)
-  assert.equal(wakeSides(f.p), 1, 'it still wakes when the pull request moves')
+  assert.equal(f.state(id), 'needs you')
 })
 
 test('a day without a word is stuck, and a time the agent set is left alone', async (t) => {
@@ -455,4 +458,188 @@ test('a refused assignment leaves the saved wait standing, and the next check wa
     return 'Checks pass.'
   })
   assert.equal(f.state(id), 'sleeping')
+})
+
+// The model that reads a goal is replaced by what it should say about it. Code still judges the pull request.
+const needsMerge: GoalRead = async (work) =>
+  checkedGoal(
+    JSON.stringify({
+      needs: [{ what: 'Pull request 7 is merged', kind: 'pull_merged', pull: '7', done: true, proof: ['report'] }],
+    }),
+    work,
+  )
+
+/** The session of #15202: no subject, a watch another chat started, and a teammate's patch it could not use. */
+async function babysat(t: TestContext) {
+  const f = sideFixture(t, ['Ridge'])
+  const hub = github(f)
+  f.reads(needsMerge)
+  const id = await f.start('Babysit this pr to merge: #7')
+  const ridge = f.p.one("select id from agents where name='Ridge'").id
+  let watch = ''
+  await f.run(async (call, _, c) => {
+    watch = await hub.follow(c)
+    f.p.run('update github_watches set member=?,thread=? where id=?', ridge, f.pack.threads.Ridge, watch)
+    f.p.run('insert or ignore into watch_subscribers(watch,thread) values(?,?)', watch, c.session)
+    assert.equal((await call('work.side', wait(watch, 'The repair, then the merge'))).outcome, 'ok')
+    return 'Watching it.'
+  })
+  const report = {
+    outcome: 'PR #7 remains open and unmerged.',
+    failed: ['The patch cannot be used from this job'],
+    open: [{ what: 'Put the repair on the branch and merge it', next: 'main' }],
+  }
+  const poll = () => hub.poll(watch)
+  const claim = (outcome = report.outcome) =>
+    f.run(async (call) => {
+      claimed = await call('work.side', { action: 'return', report: { ...report, outcome } })
+      return outcome
+    })
+  let claimed: Row = {}
+  return { f, hub, id, watch, report, poll, claim, claimed: () => claimed }
+}
+
+test('#15202: a session that babysits to merge cannot return while it is open, whatever it says, and ends once it is merged', async (t) => {
+  const { f, hub, id, poll, claim, claimed } = await babysat(t)
+  hub.checks('FAILURE', ['lint'])
+  await poll()
+  assert.equal(wakeSides(f.p), 1)
+  await claim('PR #7 is merged.')
+  assert.match(claimed().data.missing[0], /is merged \(Saved state: open\.\)/)
+  assert.equal(f.state(id), 'sleeping', 'it sleeps on the pull request by itself')
+  tickSides(f.p, Date.now() + 60 * 60_000)
+  assert.equal(f.state(id), 'sleeping')
+  assert.equal(f.p.claim(), undefined)
+
+  // Somebody else merges it while it sleeps.
+  hub.state.merged = true
+  await poll()
+  assert.equal(wakeSides(f.p), 1)
+  await claim('Someone merged it.')
+  assert.deepEqual([f.state(id), f.side(id).met], ['returned', 1])
+})
+
+test('a pull request that somebody closed: the main session decides, and ending it says it was not done', async (t) => {
+  const { f, hub, id, watch, claim, claimed } = await babysat(t)
+  const snapshot = JSON.parse(f.p.one('select snapshot from github_watches where id=?', watch).snapshot)
+  f.p.run(
+    "update github_watches set status='done',snapshot=? where id=?",
+    JSON.stringify({ ...snapshot, state: 'CLOSED' }),
+    watch,
+  )
+  assert.ok(hub)
+  assert.equal(wakeSides(f.p), 1)
+  await claim('It was closed.')
+  assert.match(claimed().summary, /can no longer be met/)
+  assert.equal(f.state(id), 'stuck')
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /closed without being merged/)
+    await call('work.side', { action: 'message', id, state: 'bring_back' })
+    return 'It was closed, so I ended it.'
+  })
+  assert.deepEqual([f.state(id), f.side(id).met], ['returned', 0])
+})
+
+/** Puts the database back to before goals were checked, then updates it. */
+function updated(f: ReturnType<typeof sideFixture>) {
+  for (const column of ['met', 'stopped_by', 'watches', 'carry_on'])
+    f.p.db.exec('alter table side_sessions drop column ' + column)
+  for (const column of ['tried', 'card']) f.p.db.exec('alter table side_waits drop column ' + column)
+  f.p.run("delete from schema_migrations where name='side-sessions-goals'")
+  f.pack.reopen()
+}
+
+test('a session that gave up before this change carries on by itself, once, unless somebody has its pull request', async (t) => {
+  for (const other of [false, true]) {
+    const { f, hub, id, poll, claim } = await babysat(t)
+    hub.checks('FAILURE', ['lint'])
+    await poll()
+    wakeSides(f.p)
+    f.reads(async () => ({ met: true, missing: [] }))
+    await claim()
+    assert.equal(f.state(id), 'returned')
+    const holder = other && (await f.start('Pull request 7 is merged', { subject: url }))
+    updated(f)
+    assert.equal(f.side(id).met, 0)
+    tickSides(f.p)
+    assert.equal(f.state(id), other ? 'returned' : 'working', String(holder))
+    const lines = f.p.rows(
+      "select 1 from events where thread=? and body like '%Carried on by itself%'",
+      f.thread,
+    ).length
+    assert.equal(lines, other ? 0 : 1)
+    if (other) {
+      const refused = await f.steer(id, { text: 'Go on' }).catch((error) => error)
+      assert.match(refused.summary ?? refused.message, /Another side session works on this/)
+      continue
+    }
+    f.reads(needsMerge)
+    await f.run(async (call, prompt) => {
+      for (const part of [/You ended this before its goal was met/, /The patch cannot be used/])
+        assert.match(prompt, part)
+      return 'Going on.'
+    })
+    await f.steer(id, { state: 'bring_back' })
+    tickSides(f.p, Date.now() + 10 * 60_000)
+    assert.equal(f.state(id), 'returned', 'only once')
+  }
+})
+
+test('an update leaves alone what the owner ended, what is merged and what proves nothing', async (t) => {
+  const { f, hub, id, poll, claim } = await babysat(t)
+  hub.checks('FAILURE', ['lint'])
+  await poll()
+  wakeSides(f.p)
+  f.reads(async () => ({ met: true, missing: [] }))
+  await claim()
+  hub.state.merged = true
+  await poll()
+  const stopped = await f.start('Stopped')
+  f.p.tx(() => stopSide(f.p, f.side(stopped), 'Stopped by the owner.'))
+  const answered = await f.start('Which test is slowest?')
+  await f.run(async (call) => {
+    await call('work.side', { action: 'return', report: { outcome: 'unit' } })
+    return 'unit'
+  })
+  updated(f)
+  tickSides(f.p)
+  assert.deepEqual(
+    [id, stopped, answered].map((one) => [f.state(one), f.side(one).met]),
+    [
+      ['returned', null],
+      ['stopped', 0],
+      ['returned', null],
+    ],
+  )
+})
+
+test('a Wolfpack version that can do more on a pull request wakes a session that waits on one', async (t) => {
+  const { f, id } = await babysat(t)
+  assert.equal(wakeSides(f.p), 0)
+  const before = repairAbilities.edit!
+  t.after(() => void (repairAbilities.edit = before))
+  repairAbilities.edit = before + 1
+  assert.equal(wakeSides(f.p), 1)
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.state(id), 'working')
+})
+
+test('code decides what a reading may rest on', () => {
+  const pull = { url, number: 7, state: 'OPEN' }
+  const call = (id: string, outcome = 'ok') => ({ id, tool: 'github.pr', outcome })
+  const work = { goal: '', asked: [], report: {}, calls: [call('a'), call('b', 'failed')], pulls: [pull] }
+  const need = (more: object) => ({ what: 'It', kind: 'result', pull: '', done: true, proof: ['a'], ...more })
+  const read = (needs: object[], over = {}) => checkedGoal(JSON.stringify({ needs }), { ...work, ...over })
+  assert.equal(read([need({})])?.met, true)
+  assert.equal(read([need({ proof: ['report'] })])?.met, true)
+  for (const bad of [{ proof: [] }, { proof: ['b'] }, { proof: ['a', 'made-up'] }, { done: false }])
+    assert.equal(read([need({}), need(bad)])?.met, false, JSON.stringify(bad))
+  const merged = need({ kind: 'pull_merged', pull: url.toUpperCase() })
+  const at = (state: string) => ({ pulls: [{ ...pull, state }] })
+  assert.equal(read([merged])?.met, false, 'no word of a model makes it merged')
+  assert.equal(read([merged], at('MERGED'))?.met, true)
+  assert.deepEqual(read([merged], at('CLOSED'))?.impossible, true)
+  assert.equal(read([need({ kind: 'pull_closed', pull: '#7' })], at('CLOSED'))?.met, true)
+  assert.equal(read([merged], { pulls: [] })?.met, false)
+  for (const raw of ['', 'met', '{}', '{"needs":[]}']) assert.equal(checkedGoal(raw, work), undefined)
 })

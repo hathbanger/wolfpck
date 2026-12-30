@@ -333,7 +333,11 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
   if (action === 'packNotificationCounts') {
     const projects = rt.releaseProjectPacks()
     const counts = Object.fromEntries(projects.map(p => [p.id, rt.notificationCount(p)]))
-    return a.includeDirectory === true ? { counts, packs: rt.packDirectory(projects) } : counts
+    if (a.includeDirectory !== true) return counts
+    const w = rt.workshop
+    const proposals = w?.rows("select 1 from sqlite_master where name='improvement_proposals'").length
+      ? w.one("select count(*) n from improvement_proposals where status='pending'").n : 0
+    return { counts, packs: rt.packDirectory(projects), ...(w && { workshopAttention: rt.notificationCount(w) + proposals }) }
   }
   if (action === 'agentMailSettings') {
     const p = rt.findPack(uid(a.pack))

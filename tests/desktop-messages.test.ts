@@ -7,7 +7,7 @@ import test from 'node:test'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { Pack } from '../runtime/store.ts'
 
-test('only new committed owner-visible agent messages and release news enter desktop notifications', () => {
+test('desktop announces new replies and verified recoveries while routine Workshop news stays quiet', () => {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-messages-'))
   const p = new Pack(dir, randomUUID(), 'Workshop')
   try {
@@ -37,7 +37,8 @@ test('only new committed owner-visible agent messages and release news enter des
       category: 'issue_queue', group: 'queue', text: 'Issue queue: #42 Running',
       changes: [{ url: 'https://github.com/org/repo/issues/42', state: 'Running', detail: 'Builder running' }],
     })
-    const news = p.event(chat, null, dexter, 'text', { text: '**Fixed** [the build](https://example.com/build).', skillRelease: 'Build' })
+    p.event(chat, null, dexter, 'text', { text:'A new lesson was published.',skillRelease:'New lesson' })
+    const news = p.event(chat, null, dexter, 'text', { text: '**Fixed** [the build](https://example.com/build).', skillRelease: 'Build', workshopWin: 'The blocked test passed.' })
     const acknowledgment = p.event(chat, null, dexter, 'text', { text: 'I’ll check.', acknowledgment: true })
     const reply = p.event(group, null, rivet, 'text', { text: 'Verified.' })
     feed.watch(p)

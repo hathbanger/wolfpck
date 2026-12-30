@@ -36,7 +36,7 @@ export const workTools = {
       'Team',
       'Wolfpack',
       'record',
-      'Side sessions: copies of you that work on one goal beside this chat. In your main chat: start (goal, optional subject such as a pull request URL, optional brief), list, read (id; next pages with offset), message (id) to steer one at any time: text, a new goal or subject, conditions to wait for instead, or state wake, bring_back or stop. In a side session: wait (conditions, missing) or return (report).',
+      'Side sessions: copies of you that work on one goal beside this chat. In your main chat: start (goal, optional subject such as a pull request URL, optional brief), list, read (id; next pages with offset), message (id) to steer one at any time: text, a new goal or subject, conditions to wait for instead, or state wake, bring_back or stop. In a side session: wait (conditions, missing), or return (report) once its goal is met.',
       sideInput,
     ),
     object,

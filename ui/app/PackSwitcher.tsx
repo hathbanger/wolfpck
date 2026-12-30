@@ -55,7 +55,6 @@ export function PackSwitcher({
       settingsOpen={page === 'Settings'}
       workshop={() => void openWorkshop().catch((e) => E(e.message))}
       workshopOpen={!!data?.workshop}
-      workshopNews={data?.workshopNews ?? 0}
       openSettings={pack || packs.length ? openSettings : undefined}
       select={(id, notifications) => {
         if (id !== pack) {

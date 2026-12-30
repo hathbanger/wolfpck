@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { runRevoked } from './side-calls.ts'
-import { currentWait, sideState, sideTask, type SideSession } from './side-sessions.ts'
+import type { GoalCheck } from './side-goal.ts'
+import { currentWait, endedAs, followed, sideState, sideTask, type SideSession } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 
@@ -42,14 +43,29 @@ const outsideOf = (p: Pack, side: SideSession) =>
 const revoked = (p: Pack, side: SideSession) =>
   p.rows(`select 1 from segments s where s.thread=? and ${runRevoked('s.id')} limit 1`, side.thread).length > 0
 
-function save(p: Pack, side: SideSession, kind: 'return' | 'stuck', report: SideReport, now: number) {
+/** What a report that did not close the session still lacked, and the step that wrote it. */
+type Refused = { missing?: string[]; unread?: true; impossible?: true; task: string; epoch: number; tries: number }
+
+function save(
+  p: Pack,
+  side: SideSession,
+  kind: 'return' | 'stuck' | 'progress',
+  report: SideReport & { refused?: Refused },
+  now: number,
+) {
   const body = {
     ...report,
     evidence: named(p, side, report.evidence ?? []),
     changed: changedBy(p, side),
     outside: outsideOf(p, side),
   }
-  p.run("delete from side_returns where side=? and state='waiting' and kind!='return'", side.id)
+  // A newer report of either kind replaces the last one. Being stuck does not replace what it achieved.
+  p.run(
+    "delete from side_returns where side=? and state='waiting' and (kind=? or ?='return' and kind='progress')",
+    side.id,
+    kind,
+    kind,
+  )
   const id = randomUUID()
   p.run(
     'insert into side_returns(id,side,kind,body,at) values(?,?,?,?,?)',
@@ -62,8 +78,8 @@ function save(p: Pack, side: SideSession, kind: 'return' | 'stuck', report: Side
   return id
 }
 
-/** The side session's own return. It ends when this step does. */
-export function returnSide(p: Pack, side: SideSession, report: SideReport, now = Date.now()) {
+/** Before the check: what it names as evidence has to be its own. */
+export function checkEvidence(p: Pack, side: SideSession, report: SideReport) {
   if (side.closed) throw new KitError('stale', 'This side session has ended.')
   const proven = named(p, side, report.evidence ?? [])
   const unproven =
@@ -73,8 +89,57 @@ export function returnSide(p: Pack, side: SideSession, report: SideReport, now =
       'failed',
       `These are not successful calls of this side session: ${unproven.join(', ')}. Name the ids of your own results, or leave them out.`,
     )
+}
+
+/** What came after its report changes what is left to do, so the report and its check no longer count. */
+export function dropReturn(p: Pack, side: SideSession) {
   p.run("delete from side_returns where side=? and kind='return'", side.id)
-  return save(p, side, 'return', report, now)
+  p.run('update side_sessions set met=null where id=? and closed is null', side.id)
+}
+
+const readings = 3
+/** The report that did not close the session, from this same step. */
+export function refusedReturn(p: Pack, side: SideSession, step: Row): Refused | undefined {
+  const row = p.rows(
+    "select body from side_returns where side=? and kind='progress' order by at desc,rowid desc limit 1",
+    side.id,
+  )[0]
+  const refused = row && (JSON.parse(row.body).refused as Refused | undefined)
+  return refused?.task === step.id && refused?.epoch === step.epoch ? refused : undefined
+}
+export const checkedEnough = (p: Pack, side: SideSession, step: Row) =>
+  (refusedReturn(p, side, step)?.tries ?? 0) >= readings
+
+/**
+ * The side session's own return. One whose goal is met ends with its step. Any other is kept as progress for the main
+ * session, and the session goes on.
+ */
+export function returnSide(
+  p: Pack,
+  side: SideSession,
+  report: SideReport,
+  check: GoalCheck,
+  step: Row,
+  now = Date.now(),
+) {
+  dropReturn(p, side)
+  if ('met' in check && check.met) {
+    save(p, side, 'return', report, now)
+    p.run('update side_sessions set met=1 where id=?', side.id)
+    return
+  }
+  // It was asked to come back, so this is its report either way.
+  if (side.stage === 'returning') return void save(p, side, 'return', report, now)
+  const refused: Refused = {
+    task: step.id,
+    epoch: step.epoch,
+    tries: (refusedReturn(p, side, step)?.tries ?? 0) + 1,
+    ...('unread' in check
+      ? { unread: true }
+      : { missing: check.missing, ...(check.impossible && { impossible: true }) }),
+  }
+  save(p, side, 'progress', { ...report, refused }, now)
+  return refused
 }
 
 export const lastWords = (p: Pack, side: SideSession) =>
@@ -96,13 +161,19 @@ const asItStands = (p: Pack, side: SideSession, text = lastWords(p, side)): Side
 }
 
 function close(p: Pack, side: SideSession, now: number) {
-  p.run("update side_sessions set stage='returned',closed=? where id=?", now, side.id)
+  p.run(
+    "update side_sessions set stage='returned',met=coalesce(met,0),closed=?,watches=? where id=?",
+    now,
+    followed(p, side),
+    side.id,
+  )
   p.run('update side_waits set ended=? where side=? and ended is null', now, side.id)
   // Anything it handed out and did not wait for ends with it.
   p.cancel(side.root)
   // A merge it set up can still be waiting for checks, so what it followed goes on in the main chat.
   p.run('update github_watches set thread=? where thread=?', side.parent, side.thread)
-  const text = `Side session returned: ${side.goal}`
+  const { met } = p.one('select met from side_sessions where id=?', side.id)
+  const text = `${endedAs(met)}: ${side.goal}`
   p.event(side.parent, null, 'system', 'outcome', { text, side: side.id })
 }
 
@@ -115,7 +186,8 @@ export function closeReturned(p: Pack, side: SideSession, t: Row, text: string, 
 
 /** Brings it back. A running step finishes first; otherwise it ends now, without another model call. */
 export function bringBack(p: Pack, side: SideSession, now = Date.now()) {
-  if (side.closed) return 'returned' as const
+  // An idea has nothing to report. It rests by itself once it has answered.
+  if (side.closed || side.kind === 'idea') return 'returned' as const
   if (sideTask(p, side).state === 'running') {
     p.run("update side_sessions set stage='returning' where id=?", side.id)
     return 'returning' as const
@@ -125,6 +197,10 @@ export function bringBack(p: Pack, side: SideSession, now = Date.now()) {
   close(p, side, now)
   return 'returned' as const
 }
+
+/** It goes on after it ended. Its last report stays as progress, so only a new one can close it. */
+export const reopenReturns = (p: Pack, side: SideSession) =>
+  p.run("update side_returns set kind='progress' where side=? and kind='return'", side.id)
 
 /** Tells the main session what is missing, and starts it so it can try to help before anybody asks the owner. */
 export function noteStuck(p: Pack, side: SideSession, missing: string, now: number): string {
@@ -189,6 +265,7 @@ export function returnsPrompt(p: Pack, thread: string, task: string, run: string
       goal: side.goal,
       state: sideState(p, side),
       kind: row.kind as string,
+      ...(row.kind === 'return' && { goalMet: side.met === 1 }),
       at: new Date(row.at).toISOString(),
       ...bodyOfReturn(p, side, row),
     }

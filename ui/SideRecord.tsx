@@ -10,7 +10,7 @@ import { SentQuote } from './SentQuote'
 import { HistoryRow, useTaskFeed } from './ConversationTask'
 import { displayTime } from './display-time'
 import { StateMark, useReading } from './side-reading'
-import { shortTime, sideLabels, sideWait } from './side-lines'
+import { shortTime, sideLabel, sideWait } from './side-lines'
 import { sideBlocks, type SideStep } from './side-record'
 import { publicReplyProgress, taskFeedLabel } from './task-feed-activity'
 
@@ -72,7 +72,7 @@ export function SideEntry({
   const upload = entry.type === 'upload' ? entry.event : entry.files
   const files = upload && <ChatAttachments event={{ ...upload, thread }} pack={pack} addText={addText} />
   const drawn = entry.type === 'upload' ? files : entry.event && card(entry.event)
-  const returned = entry.type === 'return'
+  const returned = entry.type === 'return' || entry.type === 'progress'
   const text = returned ? entry.outcome : entry.text
   if (!drawn && !text) return null
   if (!drawn && entry.from === 'system') return <p className="side-note">{text}</p>
@@ -81,7 +81,7 @@ export function SideEntry({
     <article id={entry.id} className={'entry entry-text' + (mine ? ' mine' : '')} {...frame}>
       <div className="by">
         {!continues && (mine ? 'You' : agent)}
-        {returned && ' reported back'}
+        {returned && (entry.type === 'return' ? ' reported back' : ' reported, not done yet')}
         {entry.steered && ' · from the main chat'} <time>{displayTime(entry.at)}</time>
       </div>
       {drawn || (
@@ -188,7 +188,8 @@ function SideChat({
     again,
   })
   const { messageActions, events, view, compose } = side
-  const writable = editable && value.open
+  // A message to one that ended starts it again.
+  const writable = editable
   useEffect(() => {
     if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight
   }, [value])
@@ -239,7 +240,7 @@ function SideChat({
         <h3>{value.goal}</h3>
         <p className="side-now" data-state={value.state} role="status">
           <StateMark state={value.state} />
-          <span className="side-state">{sideLabels[value.state]}</span>
+          <span className="side-state">{sideLabel(value)}</span>
           {now && (
             <span className="side-wait">
               {now}
@@ -324,7 +325,24 @@ function SideChat({
       {writable && (
         <div className="side-actions">
           <SideComposer side={side} agent={agent} />
-          {asking ? (
+          {!value.open ? (
+            <p className="side-ends">
+              <span>A message starts it again.</span>
+              {value.retry !== undefined && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(() =>
+                      api.command('retry', { pack, id: value.task, thread: value.thread, attempt: value.retry }),
+                    )
+                  }
+                >
+                  Retry
+                </button>
+              )}
+            </p>
+          ) : asking ? (
             <div className="side-ends" role="group" aria-label="Stop this side session?">
               <span>Stop it? What it did stays in the record.</span>
               <button

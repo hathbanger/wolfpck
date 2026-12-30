@@ -4,6 +4,7 @@ import { taskExpired } from '../source-context.ts'
 import type { Pack } from '../store.ts'
 import { inheritAccess } from '../toolkit/access.ts'
 import type { Row } from '../toolkit/contracts.ts'
+import { savedWork } from '../toolkit/pr-drafts.ts'
 import { readReplyPath } from './job-path.ts'
 
 function closed(p: Pack, owner: string, one: Row) {
@@ -53,6 +54,7 @@ export function answersPrompt(p: Pack, task: Row, run: string) {
         ...(why && { unavailable: why }),
         ...(settled && !why && { replyId: one.answer as string, answer: text.slice(0, length) }),
         ...(settled && !why && text.length > length && { cut: true }),
+        ...(settled && !why && savedWork(p, one.task)),
         ...(settled && !one.read && { new: true }),
       }
     })

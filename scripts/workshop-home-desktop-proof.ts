@@ -7,6 +7,8 @@ import { expect } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
 import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { installSkillTables } from '../runtime/workshop/skills.ts'
+import { installModelEvaluations } from '../runtime/workshop/model-evaluations.ts'
+import { installMemoryReviews } from '../runtime/workshop/memory-reviews.ts'
 import { installReviews } from '../runtime/workshop/reviews.ts'
 import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
 import { WorkshopWords } from '../runtime/workshop/home.ts'
@@ -24,6 +26,8 @@ const rivet = member(shop, 'Rivet'),
 const w = createWorkshop(base, new Set([shop, app2]), developmentCheckout)
 installSkillTables(w)
 installReviews(w)
+installMemoryReviews(w)
+installModelEvaluations(w)
 const helper = w.agent('Quill', 'Draft reports', 'Q', binding)
 w.agent('Scout', 'Finds plugins', 'S', binding)
 const { dexter, thread } = workshopIdentity(w)!
@@ -123,6 +127,90 @@ lesson(
   'Each deploy ends with a look at the real page.',
   at(28),
 )
+// A full prior period, outcomes from both Packs, and unscored reads.
+w.run('update skill_versions set author=?,created=?', dexter, at(24 * 20))
+w.run('update skill_uses set pack=?,agent=? where owner=?', shop.id, rivet, shop.id + '/' + rivet)
+w.run('update skill_uses set pack=?,agent=? where owner=?', app2.id, juno, app2.id + '/' + juno)
+const seedUsage = w.db.prepare(`insert into skill_uses(id,scope,owner,name,version,pack,agent,run,at,outcome)
+ values(?,'pack',?,?,1,?,?,?,?,?)`)
+for (let d = 0; d < 15; d++) {
+  const total = [22, 17, 28, 12, 16, 19, 10, 12, 19, 12, 18, 8, 7, 10, 5][d]
+  for (let i = 0; i < total; i++) {
+    const mobile = i % 3 === 0
+    const p = mobile ? app2 : shop
+    seedUsage.run(
+      randomUUID(),
+      p.id,
+      mobile ? 'name-the-pr-in-every-update' : 'ask-one-complete-question',
+      p.id,
+      mobile ? juno : rivet,
+      randomUUID(),
+      at(24 * d + 3),
+      i === 0 ? null : i === 1 && d >= 7 ? 'failed' : 'applied',
+    )
+  }
+}
+const names = ['Quill', 'Dexter', 'Sage', 'Gauge', 'Sweep', 'Scout']
+const crew = names.map((name) => {
+  const match = w.rows('select a.id,h.id thread from agents a join threads h on a.id=h.owner where a.name=?', name)[0]
+  if (match) return match
+  const thread = w.agent(name, 'Crew', 'W', binding)
+  return { thread, id: w.one('select owner from threads where id=?', thread).owner }
+})
+for (const [i, agent] of crew.entries()) {
+  for (let d = 0; d < 7; d++)
+    for (let n = 0; n < (i * 3 + d * 7 + 4) % 5; n++) {
+      const job = w.tx(() => w.message(agent.thread, 'Review this change'))
+      const result = w.event(agent.thread, job, agent.id, 'text', { text: 'Finished the review.' })
+      w.run('update events set at=? where id=?', at(d * 24 + n + 1), result)
+      w.run("update tasks set state='completed' where id=?", job)
+    }
+}
+for (const [i, title] of [
+  'Storefront preferences saved',
+  'Release checks are green again',
+  'Mobile app report updated',
+].entries()) {
+  const a = crew[[2, 1, 0][i]]
+  const event = w.event(a.thread, null, a.id, 'text', {
+    text: title,
+    skillRelease: title,
+    releaseDetail: 'Read the original update for details.',
+  })
+  w.run('insert into dexter_watch_recoveries values(?)', event)
+}
+for (const [i, agent] of [crew[2], crew[3]].entries()) {
+  const job = w.one("select id from tasks where owner=? and state='completed' limit 1", agent.id).id
+  if (i === 0) {
+    const event = w.one(
+      "select id from events where author=? and json_extract(body,'$.skillRelease') is not null",
+      agent.id,
+    ).id
+    w.run('delete from dexter_watch_recoveries where event=?', event)
+    w.run('insert into workshop_memory_jobs values(?,?,?,1,?,0,0)', job, shop.id, rivet, '[]')
+    w.run('insert into workshop_memory_news values(?,?)', job, event)
+    for (let j = 0; j < 12; j++)
+      w.run(
+        'insert into workshop_memory_versions values(?,?,?,?,?,?,?,0)',
+        randomUUID(),
+        job,
+        shop.id,
+        rivet,
+        'Topic ' + j,
+        'fixture',
+        'Remember the release checklist.',
+      )
+  } else {
+    for (let j = 0; j < 27; j++)
+      w.run(
+        "insert into model_evaluation_records values(?,?,?,null,'demo',null,'gauge_recorded','{}',?)",
+        job,
+        'Test ' + j,
+        agent.id,
+        at(7),
+      )
+  }
+}
 const question = w.tx(() => w.message(helper, 'Which week should the crew report cover?'))
 w.card(w.one('select * from tasks where id=?', question), 'input', {
   question: 'Which week should the crew report cover?',
@@ -185,23 +273,48 @@ try {
   await page.getByRole('button', { name: 'Workshop', exact: true }).click({ timeout: 45_000 })
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', wId)
   const home = page.getByRole('region', { name: 'Workshop', exact: true })
-  await expect(home.getByRole('heading', { level: 1 })).toContainText(
-    'Rivet releases right away once every check passes.',
-  )
+  await expect(home.getByRole('heading', { level: 1 })).toHaveText('Workshop')
+  await expect(home.getByText('Rivet releases', { exact: false })).toBeVisible()
+  const impact = home.getByRole('region', { name: 'Lesson impact' })
+  await expect(impact.getByRole('button', { name: /Helpful uses 122/ })).toBeVisible()
+  await expect(home.getByRole('button', { name: /Sage.*12 preferences saved/ })).toBeVisible()
+  await expect(home.getByRole('button', { name: /Gauge.*27 model comparisons/ })).toBeVisible()
+  const chart = impact.getByRole('slider')
+  await chart.focus()
+  await chart.press('ArrowLeft')
+  await expect(impact.getByRole('tooltip')).toContainText('helpful')
+  await impact.getByRole('button', { name: /Success rate/ }).click()
+  await expect(impact.getByText('Daily success rate')).toBeVisible()
+  await home.getByRole('button', { name: '14 days' }).click()
+  await expect(
+    home.getByRole('region', { name: 'Workshop agents and Packs' }).getByText('14 days', { exact: true }),
+  ).toBeVisible()
+  await impact.getByRole('button', { name: /Wolves helped/ }).click()
+  await home.getByRole('button', { name: '7 days' }).click()
+  await impact.getByRole('button', { name: /Helpful uses/ }).click()
+  const table = home.getByRole('region', { name: 'Workshop agents and Packs' })
+  await table.getByRole('button', { name: /Packs 2/ }).click()
+  await expect(table.getByText('Storefront', { exact: true })).toBeVisible()
+  await table.getByRole('button', { name: /Crew / }).click()
+  await home.getByRole('button', { name: 'Latest', exact: true }).click()
+  await expect(home.getByText('Release checks are green again')).toBeVisible()
+  await home.getByRole('button', { name: 'Highlights', exact: true }).click()
   await expect(home.getByText('Agents say this worked 4 of 5 times.')).toBeVisible()
   await page.evaluate(() => window.wolfpack.command('workshopAlpha', {}))
   await expect(home.getByRole('button', { name: 'Set up a Pack' })).toBeVisible()
   db = new DatabaseSync(dbPath, { timeout: 5000 })
   db.prepare("update tasks set state='waiting_for_input' where id=?").run(question)
   const call = home.getByRole('region', { name: 'Needs you' })
-  await expect(call.getByRole('heading', { name: 'Which week should the crew report cover?' })).toBeVisible({
+  await expect(call.getByText('Which week should the crew report cover?')).toBeVisible({
     timeout: 15_000,
   })
+  await home.evaluate((el) => (el.parentElement!.scrollTop = 0))
   const shot = process.env.WOLFPACK_HOME_CAPTURE
   await page.waitForTimeout(1600)
   for (const [name, colorScheme, width] of [
     ['light', 'light', 1360],
     ['dark', 'dark', 1360],
+    ['medium', 'light', 1160],
     ['narrow', 'dark', 640],
   ] as const) {
     await page.emulateMedia({ colorScheme })
@@ -214,6 +327,8 @@ try {
     )
   }
   await page.setViewportSize({ width: 1360, height: 980 })
+  await home.getByRole('button', { name: 'Mark all 3 read' }).click()
+  await expect.poll(() => db!.prepare('select count(*) n from inbox_reviewed').get()?.n).toBe(3)
   await call.getByRole('button', { name: 'Last week' }).click()
   await expect.poll(() => db!.prepare('select state from cards where task=?').get(question)?.state).toBe('submitted')
   await expect(call.getByRole('heading', { name: 'Nothing needs you' })).toBeVisible({ timeout: 8000 })

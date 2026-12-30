@@ -6,6 +6,7 @@ import { KitError } from './contracts.ts'
 import { run } from './coding/local.ts'
 import { findNpmCli } from './npm-trust.ts'
 import { confinedBytes, safeJson } from './sources.ts'
+import { changedLock, LeftToCi } from './pr-test-output.ts'
 
 export type TrustedPackageLock = (oid: string, file?: 'package-lock.json' | 'pnpm-lock.yaml') => Promise<boolean>
 
@@ -44,7 +45,7 @@ export async function stageNpmTestDependencies(root: string, signal: AbortSignal
   const { bytes } = await confinedBytes(root, join(root, 'package-lock.json'), 8 * 1024 * 1024)
   const oid = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex')
   if (!(await trustedLock(oid, 'package-lock.json')))
-    throw unavailable('The npm dependency lock differs from its trusted base. Verify the changed dependencies separately.')
+    throw new LeftToCi(changedLock)
   const lock = JSON.parse(bytes.toString())
   const pinned = lock.packages?.['']
   const manifest = await safeJson(root, join(root, 'package.json'), 1024 * 1024)

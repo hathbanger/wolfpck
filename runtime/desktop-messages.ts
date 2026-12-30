@@ -29,6 +29,9 @@ export function desktopMessages() {
          and json_extract(e.body,'$.forwardedFrom') is null
          and json_extract(e.body,'$.heldReceipt') is null
          and json_extract(e.body,'$.appBuild') is null
+         and (e.kind!='text' or (json_extract(e.body,'$.skillRelease') is null and json_extract(e.body,'$.auditReport') is null)
+           or json_extract(e.body,'$.requestedAuditChange')=1
+           or json_extract(e.body,'$.workshopWin') is not null or json_extract(e.body,'$.pageAccessRequest') is not null)
          and coalesce(json_extract(e.body,'$.lane'),'')<>'operator'
          and not exists(select 1 from issue_build_chat b where b.task=e.task)
          and (e.kind!='text' or json_extract(e.body,'$.issueBatchWin')=1 or not exists(

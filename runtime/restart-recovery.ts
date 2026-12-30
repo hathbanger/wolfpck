@@ -1,5 +1,6 @@
 import { conversationHasUnconfirmedEffects, memberHasUnconfirmedEffects } from './conversation-work.ts'
 import { noteRestartResume } from './run-stops.ts'
+import { restingIdea, stoppedIdea } from './side-ideas.ts'
 import type { Pack } from './store.ts'
 import type { ToolId } from './toolkit/contracts.ts'
 import { heldWrites, holdUnknownWrites } from './unknown-writes.ts'
@@ -52,6 +53,7 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
     const task = p.rows(
       `select t.* from tasks t join roots r on r.id=t.root where t.id=? and t.epoch=? and t.state='interrupted' and r.cancelled=0
       and not exists(select 1 from task_pauses where task=t.id)
+      and not exists(${restingIdea('t')})
       and not exists(select 1 from conversation_work w where w.task=t.id and w.cancel_requested is not null)`,
       row.task,
       row.epoch,
@@ -93,7 +95,9 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
   return result
 }
 
-const pausable = `select 1 from tasks t join roots r on r.id=t.root where t.id=? and t.epoch=? and t.state='running' and r.cancelled=0
+const pausable =
+  () => `select 1 from tasks t join roots r on r.id=t.root where t.id=? and t.epoch=? and t.state='running' and r.cancelled=0
+  and not exists(${stoppedIdea('t')})
   and not exists(select 1 from conversation_work w where w.task=t.id and w.cancel_requested is not null)
   and not exists(select 1 from consultations where child=t.id and unavailable is not null)
   and not exists(select 1 from kit_activity k where k.root=t.root and k.outcome in ('running','queued')
@@ -111,7 +115,7 @@ export function pauseForUpdate(
   now = Date.now(),
 ) {
   return p.tx(() => {
-    if (!p.rows(pausable, task.id, task.epoch, now - crashWindow, restartLimit).length) return false
+    if (!p.rows(pausable(), task.id, task.epoch, now - crashWindow, restartLimit).length) return false
     // An owner update the agent has not read yet is settled against the whole job, and would stop here to ask the owner.
     const unread = p.rows('select 1 from conversation_work where task=? and revision>applied', task.id).length > 0
     if (

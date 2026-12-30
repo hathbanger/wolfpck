@@ -117,6 +117,7 @@ export function WorkspacePages({
           />
         ) : workspacePage === 'Dashboard' && data.workshop ? (
           <WorkshopHome
+            member={member}
             key={pack}
             pack={pack}
             alpha={data.workshop.alpha}

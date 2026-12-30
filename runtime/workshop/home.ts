@@ -18,6 +18,7 @@ import { humanize, stripFrontmatter } from './crew-feed.ts'
 import { installRepeatBlocks, repeatBlockBrief } from './repeat-blocks.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { workshopIdentity } from './workspace.ts'
+import { workshopBrief, workshopProgress } from './progress.ts'
 import { markWorkshopUpdatesRead } from '../pack-inbox.ts'
 
 const minute = 60_000
@@ -89,7 +90,7 @@ function habits(w: Pack, now: number): Habit[] {
     hasTable(w, 'improvement_proposals')
       ? w
           .rows(
-            "select scope,owner,name,problem,benefit from improvement_proposals where status='published' order by created",
+            "select scope,owner,name,problem,benefit from improvement_proposals where status in ('published','approved') order by created",
           )
           .map((row) => [keyOf(row), row])
       : [],
@@ -404,7 +405,7 @@ export function workshopHome(
   packs: Iterable<Pack>,
   items: HowlItem[],
   ledger: Pack,
-  options: { all?: boolean } = {},
+  options: { all?: boolean; days?: number } = {},
   now = Date.now(),
 ) {
   const known = habits(w, now)
@@ -448,6 +449,8 @@ export function workshopHome(
   )
   const waiting = stalled(w, byId, now)
   return {
+    ...workshopBrief(w),
+    progress: workshopProgress(w, byId, now, options.days === 28 || options.days === 14 ? options.days : 7),
     lead: lead ?? null,
     lessons: explained.filter((habit) => habit.id !== lead?.id).slice(0, 8),
     learned: known.length,

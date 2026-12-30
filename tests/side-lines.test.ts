@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openSides, sideWait, stripLines } from '../ui/side-lines.ts'
+import { openSides, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
 
 const sides = ['sleeping', 'working', 'stuck', 'needs you', 'working'].map((state, id) => ({ id, state }))
 
@@ -52,4 +52,13 @@ test('a stuck line offers a message only when that starts it again', () => {
   )
   for (const restart of ['pack-paused', 'unconfirmed', 'allowance', 'over'])
     assert.doesNotMatch(stuck({ restart }), /message|0a1b2c|^$/)
+})
+
+test('an ended session says whether its goal was met, and only a proven one', () => {
+  const label = (state: string, met?: boolean) => sideLabel({ state, met })
+  assert.equal(label('returned', true), 'Done')
+  assert.equal(label('returned', false), 'Ended before it was done')
+  assert.equal(label('stopped', false), 'Ended before it was done')
+  assert.equal(label('returned'), 'Ended')
+  assert.equal(label('sleeping'), 'Asleep')
 })

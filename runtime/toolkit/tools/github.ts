@@ -17,6 +17,8 @@ import {
   githubActor,
 } from './fields.ts'
 
+const sidePaths = z.array(z.string().min(1).max(360)).min(1).max(300)
+
 export const githubTools = {
   'github.repository': defineTool(
     tool(
@@ -346,6 +348,18 @@ export const githubTools = {
             .min(1)
             .max(16)
             .optional(),
+          takeTarget: sidePaths
+            .optional()
+            .describe(
+              'Merge check: files to take as they are on the target branch. Drops what the pull request changed there.',
+            ),
+          takePr: sidePaths
+            .optional()
+            .describe('Merge check: conflicted files to keep as they are in the pull request.'),
+          fromDraft: z
+            .uuid()
+            .optional()
+            .describe('Check: use the draft a teammate saved in work you assigned, by the id in their answer.'),
           tests: z.array(z.string().min(1).max(360)).max(4).optional(),
           title: z.string().trim().min(1).max(160).optional(),
           body: z.string().trim().min(1).max(4000).optional(),
@@ -363,6 +377,7 @@ export const githubTools = {
       text: str,
       checks: z.array(str),
       draftSaved: z.boolean().optional(),
+      unresolved: z.array(str).optional(),
       path: str.optional(),
       nextOffset: z.number().optional(),
       babysitting: z
@@ -556,7 +571,16 @@ export const prVariants = {
     description:
       'Test an inspected PR head or base revision in isolation without publishing. Omit edits to test the baseline. For conflicts supply baseRevision; to resume saved edits use reuseDraft with the same revision and target (or draftRevision when rebasing an unpublished draft).',
     input: prInput
-      .pick({ ...inspected, ...changes, baseRevision: true, draftRevision: true, draft: true })
+      .pick({
+        ...inspected,
+        ...changes,
+        baseRevision: true,
+        draftRevision: true,
+        draft: true,
+        takeTarget: true,
+        takePr: true,
+        fromDraft: true,
+      })
       .required({ revision: true }),
   },
   'github.pr_open': {

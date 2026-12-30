@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { body, defineTool, str, tool } from './fields.ts'
 
 const path = z.string().min(1).max(360)
+const sidePaths = z.array(path).min(1).max(300)
 
 export const prTools = {
   'github.pr': defineTool(
@@ -26,8 +27,19 @@ export const prTools = {
             .optional()
             .describe('Each replaces one unique before string. An empty before creates the file.'),
           tests: z.array(path).max(4).optional().describe('Test files to run.'),
+          takeTarget: sidePaths
+            .optional()
+            .describe('try with mergeTarget: files to take from the target, dropping what this PR changed there.'),
+          takePr: sidePaths.optional().describe('try with mergeTarget: conflicted files to keep as in this PR.'),
+          fromDraft: z
+            .uuid()
+            .optional()
+            .describe('try: the draft a teammate saved for you, by the id in their answer.'),
           startOver: z.boolean().optional().describe('Drop the saved edits first.'),
-          mergeTarget: z.boolean().optional().describe('Bring in the target branch. Without edits, shows conflicts.'),
+          mergeTarget: z
+            .boolean()
+            .optional()
+            .describe('Bring in the target branch. Alone, shows conflicts. Settle them over several tries.'),
           format: z.boolean().optional().describe('Fix formatting. Send without edits.'),
           title: z.string().trim().min(1).max(160).optional().describe('Commit title.'),
           reviewFix: z.record(z.string(), z.unknown()).optional().describe('Only when the assignment asks for it.'),

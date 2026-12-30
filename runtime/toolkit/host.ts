@@ -1,5 +1,5 @@
 import { endTurn } from '../side-turns.ts'
-import { sideRole } from '../side-sessions.ts'
+import { isIdeaJob, sideRole } from '../side-sessions.ts'
 import { limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, signedMessages } from '../side-origin.ts'
 import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
@@ -561,7 +561,7 @@ export function agentPrincipal(
     workshopAlpha: workshopOf(p) === p && !!p.rows("select 1 from sqlite_schema where type='table' and name='workshop_alpha'").length &&
       !!p.rows('select 1 from workshop_alpha where member=? and thread=?',c.owner,c.thread).length,
     actor: 'agent',
-    side: sideRole(p,c),
+    side: sideRole(p,c), idea: isIdeaJob(p,c),
     packCapacityAlpha: !c.parent && !c.peer && !c.grouped && !schedule && leadership.alpha?.member===c.owner && ownerLed(),
     packSecond: !c.grouped && !schedule && !!leadership.second && leadership.second.member===c.owner &&
       (!c.parent && !c.peer && ownerLed() || !!p.rows('select 1 from goal_consultations g join tasks child on child.id=g.child join tasks lead on lead.id=child.parent where g.child=? and lead.owner=?',c.id,leadership.alpha?.member ?? null).length),

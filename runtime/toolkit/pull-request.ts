@@ -16,13 +16,17 @@ import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
 import { openPrJobWorkspace, removePrJobAttempt } from './pr-job-workspace.ts'
 import { fetchMergeFiles } from './pr-merge-objects.ts'
+import { fetchMergeHistory } from './pr-merge-history.ts'
 import { dirname, join, relative, sep } from 'node:path'
 import { isScalar, isSeq, parseDocument } from 'yaml'
-import { stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
+import { passedCases, stagedReviewSuite, verifyRepairContract, verifyReviewCases, type BehaviorFix } from './review-suite.ts'
+import { nodeTestCommand, startsContainer } from './pr-test-command.ts'
+import { LeftToCi, leftToCi, needsDatabase, testFailure } from './pr-test-output.ts'
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure } from './pr-git-failure.ts'
-import { earlierDraft, savedDraftHint } from './pr-drafts.ts'
+import { earlierDraft, savedDraftHint, teammateDraft, unfitEdits } from './pr-drafts.ts'
+import { isProtected, protectedAdvice, remainingDiff, settleConflicts, settledRows, takeRows } from './pr-merge-sides.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
@@ -133,6 +137,16 @@ function missingTestDependency(error: unknown, scratch: string) {
   })
 }
 
+const failureOutput = (error: unknown) => {
+  const failure = error as {stdout?: string; stderr?: string}
+  return String(failure?.stdout ?? '') + '\n' + String(failure?.stderr ?? '')
+}
+const noContainers = /\bspawn(?:Sync)? (?:docker|podman) ENOENT\b/
+const typescriptSyntax = /ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX/
+const missingModules = (error: unknown) =>
+  [...failureOutput(error).matchAll(/Cannot find (?:module|package) '([^']+)'/g)].map(([,name]) => name)
+const suitePassed = (fix: BehaviorFix) => 'Passed '+fix.ciScript+' · '+fix.supportedTest+' · '+fix.restrictedTest
+
 // Run selected tests against a disposable copy of the staged tree. The test process
 // cannot read user accounts, access the network, or alter the commit being published.
 const isolatedTestLimit = 90_000
@@ -171,104 +185,201 @@ export async function runSelectedTests(
   const node = await fs.realpath(process.execPath)
   const py = '/usr/bin/python3'
   const git = appleDeveloperGit()
+  const tools = await fs.mkdtemp(join(dirname(scratch),'test-tools-'))
   const writable = behavior ? await fs.mkdtemp(join(dirname(scratch),'test-output-')) : scratch
-  const policy = testPolicy(node, py, scratch, writable)
   const results: string[] = []
+  const left = (path: string, why: string) => {
+    results.push(leftToCi(path,why))
+    output?.('status',leftToCi(path,why))
+  }
   const packagePaths = trustedLock ? await packageSuitePaths(scratch, paths) : []
-  const packageSuites = async () => {
-    if (!trustedLock || !packagePaths.length) return
-    const passed = await runPackageSuites(scratch, packagePaths, signal, trustedLock, record,output)
+  const separate = paths.filter(path=>!packagePaths.includes(path))
+  const packageSuites = async (selected = packagePaths, titles?: Set<string>) => {
+    if (!trustedLock || !selected.length) return
+    const passed = await runPackageSuites(scratch, selected, signal, trustedLock, record,output,titles)
     results.push(...passed.map(path=>'Passed '+path))
   }
-  // Package tests can write to the checkout. A behavior suite must see it unmodified, so it runs first.
-  if (!behavior) await packageSuites()
-  const runs = paths.filter(path=>!packagePaths.includes(path)).map(path => ({label:path,command:path.endsWith('.py')
-    ? [py,'-B','./'+path] : [node,'--test','--test-reporter=tap','./'+path],suite:false}))
-  if (behavior) {
-    const selectors = await stagedReviewSuite(scratch,behavior,reviewed)
-    runs.unshift({label:behavior.ciScript,command:[node,'--test','--test-reporter=tap',...selectors],suite:true})
-  }
-  // The package suites above already installed the locked packages.
-  let prepared = !behavior && packagePaths.length > 0
-  for (const run of runs) {
-    signal.throwIfAborted()
+  // Without a local answer the edit is not blocked: CI proves it, and the result names what is left.
+  const packageTests = (selected?: string[]) => packageSuites(selected).catch(error => {
+    if (!(error instanceof LeftToCi)) throw error
+    for (const path of selected ?? packagePaths) left(path,error.why)
+  })
+  let workspace: Awaited<ReturnType<typeof stagePnpmTestDependencies>> | undefined
+  // The package suites already installed the locked packages.
+  let prepared = false
+  type NodeRun = { label: string; dir: string; args: string[]; loader: boolean; named: boolean; suite?: Set<string> }
+  const loader = join(scratch,'node_modules/tsx/dist/loader.mjs')
+  const has = (file: string) => fs.lstat(file).then(() => true, () => false)
+  const prepare = async (label: string) => {
+    prepared = true
+    if (!trustedLock || label.endsWith('.py')) return false
+    const npm = await has(join(scratch,'package-lock.json'))
+    if (!npm && !await has(join(scratch,'pnpm-lock.yaml'))) return false
+    output?.('status','Preparing locked packages')
     try {
-      output?.('status','Running '+run.label)
-      const execute = (rules = policy, argv = run.command) => {
-        const running = runSandbox(rules, {
-          argv,
-          launch: (command, args) => execGroup(command, args, {
-            cwd: scratch,
-            env: {
-              HOME: writable,
-              TMPDIR: writable,
-              PATH: git ? dirname(git) + ':/usr/bin:/bin' : '/usr/bin:/bin',
-              CI: '1',
-              ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-            },
-            signal,
-            timeout: isolatedTestLimit,
-            maxBuffer: 160000,
-          }),
-        })
-        yieldToServer(running.child)
-        watchBuildOutput(running.child,output)
-        return running
-      }
-      const {stdout}=await execute().catch(async (error) => {
-        if (!trustedLock || prepared || run.label.endsWith('.py') || !missingTestDependency(error,scratch)) throw error
-        const has = (file: string) => fs.lstat(join(scratch, file)).then(() => true, () => false)
-        const npm = await has('package-lock.json')
-        if (!npm && !await has('pnpm-lock.yaml')) throw error
-        output?.('status','Preparing locked packages')
-        try {
-          if (npm) await stageNpmTestDependencies(scratch, signal, trustedLock)
-          else await stagePnpmTestDependencies(scratch, run.label, signal, trustedLock, output)
-        } catch (error) {
-          signal.throwIfAborted()
-          record?.(run.label, 'missing-dependency')
-          throw error
-        }
-        prepared = true
-        return execute().catch(async (error) => {
-          // The repository's own locked TypeScript loader resolves imports that Node alone does not.
-          const loader = join(scratch,'node_modules/tsx/dist/loader.mjs')
-          if (npm || !missingTestDependency(error,scratch) || !await has('node_modules/tsx/dist/loader.mjs')) throw error
-          const tools = git ? [dirname(dirname(git))] : []
-          return execute(packageTestPolicy(node, scratch, [scratch,writable,'/System','/usr/lib','/usr/share','/bin','/usr/bin',...tools],[writable],false),
-            [node,'--import',loader,...run.command.slice(1)])
-        })
-      })
-      if (run.suite && behavior) verifyReviewCases(stdout,behavior)
+      if (npm) await stageNpmTestDependencies(scratch, signal, trustedLock)
+      else workspace = await stagePnpmTestDependencies(scratch, label, signal, trustedLock, output)
+      return true
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof KitError) throw error
-      const failure = error as {killed?:boolean;code?:number;stdout?:string;stderr?:string}
-      const output = String(failure.stdout ?? '')+'\n'+String(failure.stderr ?? '')
-      const missing = missingTestDependency(error,scratch)
-      if (!run.suite) record?.(run.label, missing ? 'missing-dependency' : 'failed')
-      const denied = !missing && !run.suite && fixturePath === run.label && fixtureCases(error)
-      if (denied) throw new FixtureBindDenied(run.label,denied)
-      // Child test output may describe a denial, but never changes the runner's policy.
-      const detail = !missing && !failure.killed && !run.label.endsWith('.py') &&
-        /^  error: 'listen EPERM: operation not permitted 127\.0\.0\.1(?::\d+)?'$/m.test(failure.stdout ?? '')
-        ? ' Node reported a denied IPv4 loopback listen (EPERM); no local pass.' : ''
-      const cause = failure.killed ? `Reached the ${isolatedTestLimit/1000}-second test limit. Select fewer test files, or rely on this repository’s CI for this one.` :
-        missing ? 'A dependency is missing in the isolated checkout.' :
-        /(?:EPERM|Operation not permitted|PermissionError)/.test(output) ? 'The test requested an operation outside its sandbox.' :
-        /(?:ERR_ASSERTION|AssertionError)/.test(output) ? 'An assertion failed.' :
-        'The test process exited with '+(failure.code ?? 'an error')+'.'
-      throw new KitError(
-        'failed',
-        'Isolated test failed: '+run.label+'. '+cause+' Compare with the same test on the unmodified revision.'+detail,
-      )
+      if (!(error instanceof LeftToCi)) record?.(label, 'missing-dependency')
+      throw error
     }
-    if (!run.suite) record?.(run.label, 'passed')
-    results.push('Passed ' + run.label + (run.suite && behavior ? ' · '+behavior.supportedTest+' · '+behavior.restrictedTest : ''))
-    output?.('status','Passed '+run.label)
   }
-  if (behavior) await packageSuites()
-  return results
+  const execute = (run: NodeRun, loaded: boolean) => {
+    // The repository's own locked TypeScript loader starts a compiler from the checkout, as Jest and Vitest do.
+    const rules = loaded ? packageTestPolicy(node, scratch,
+      [scratch,writable,'/System','/usr/lib','/usr/share','/bin','/usr/bin',...(git ? [dirname(dirname(git))] : [])],[writable],false) : testPolicy(node, py, scratch, writable, !run.label.endsWith('.py'))
+    const running = runSandbox(rules, {
+      argv: run.label.endsWith('.py') ? [py,'-B',...run.args] :
+        [node,...(loaded ? ['--import',loader] : []),'--test','--test-reporter=tap',...run.args],
+      launch: (command, args) => execGroup(command, args, {
+        cwd: run.dir,
+        env: {
+          HOME: writable,
+          TMPDIR: writable,
+          PATH: tools + ':' + (git ? dirname(git) + ':' : '') + '/usr/bin:/bin',
+          CI: '1',
+          ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+        },
+        signal,
+        timeout: isolatedTestLimit,
+        maxBuffer: 160000,
+      }),
+    })
+    yieldToServer(running.child)
+    watchBuildOutput(running.child,output)
+    return running
+  }
+  const buildMissing = async (error: unknown, tested: string) => {
+    for (const name of missingModules(error)) if (await workspace?.buildMissing(name,tested)) return true
+    return false
+  }
+  // Each retry supplies one thing the first attempt lacked: the locked packages, the package's own build, or the loader.
+  const attempt = async (run: NodeRun) => {
+    if (run.loader && !prepared) await prepare(run.label)
+    let loaded = run.loader && await has(loader)
+    for (;;) {
+      try { return await execute(run,loaded) }
+      catch (error) {
+        signal.throwIfAborted()
+        const missing = missingTestDependency(error,scratch)
+        const syntax = !run.named && typescriptSyntax.test(failureOutput(error))
+        if (!prepared && (missing || syntax) && await prepare(run.label)) {
+          if (syntax && await has(loader)) loaded = true
+          continue
+        }
+        if (run.named && missing && await buildMissing(error,run.args.length ? relative(scratch,join(run.dir,run.args[0]!)) : run.label)) continue
+        if (!loaded && workspace && (missing || syntax) && await has(loader)) {
+          loaded = true
+          continue
+        }
+        if (missing && await buildMissing(error,run.args.length ? relative(scratch,join(run.dir,run.args[0]!)) : run.label)) continue
+        throw error
+      }
+    }
+  }
+  try {
+    await fs.symlink(node,join(tools,'node'))
+    // Package tests can write to the checkout. A behavior suite must see it unmodified, so it runs first.
+    if (!behavior) await packageTests()
+    prepared = !behavior && results.some(line => line.startsWith('Passed '))
+    const runs: NodeRun[] = []
+    if (behavior) {
+      const suite = await stagedReviewSuite(scratch,behavior,reviewed,paths)
+      const titles = new Set<string>()
+      const suiteFiles: string[] = []
+      for (const command of suite.commands) {
+        const files = command.files.map(file => relative(scratch,join(command.dir,file)))
+        if (command.program === 'node')
+          runs.push({label:behavior.ciScript,dir:command.dir,args:command.files,loader:command.loader,named:true,suite:titles})
+        else suiteFiles.push(...files)
+      }
+      if (suiteFiles.length) {
+        output?.('status','Running '+behavior.ciScript)
+        await packageSuites([...new Set([...suiteFiles,...packagePaths])],titles)
+        packagePaths.length = 0
+        prepared = true
+      }
+      if (!runs.length) {
+        verifyReviewCases(titles,behavior)
+        results.push(suitePassed(behavior))
+      }
+      if (suite.unconfirmed)
+        results.push('CI chooses its packages while it runs, so this could not confirm that it includes '+suite.unconfirmed+'.')
+      if (suite.rest.length) results.push('CI also runs, not run here: '+suite.rest.join(' && ').slice(0,200))
+    }
+    for (const path of separate) {
+      if (path.endsWith('.py')) {
+        runs.push({label:path,dir:scratch,args:['./'+path],loader:false,named:true})
+        continue
+      }
+      if (await startsContainer(scratch,path)) {
+        left(path,needsDatabase)
+        continue
+      }
+      const command = await nodeTestCommand(scratch,path)
+      runs.push({label:path,dir:command?.dir ?? scratch,args:['./'+relative(command?.dir ?? scratch,join(scratch,path))],
+        loader:!!command?.loader,named:!!command?.named})
+    }
+    const suites = runs.filter(run => run.suite)
+    for (const run of runs) {
+      signal.throwIfAborted()
+      try {
+        output?.('status','Running '+run.label)
+        const {stdout}=await attempt(run)
+        if (run.suite && behavior) {
+          for (const name of passedCases(stdout)) run.suite.add(name)
+          if (run !== suites.at(-1)) continue
+          verifyReviewCases(run.suite,behavior)
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof LeftToCi && !run.suite) {
+          left(run.label,error.why)
+          continue
+        }
+        if (!run.suite && noContainers.test(failureOutput(error))) {
+          left(run.label,needsDatabase)
+          continue
+        }
+        if (error instanceof KitError) throw error
+        const failure = error as {killed?:boolean;code?:number;stdout?:string;stderr?:string}
+        const output = failureOutput(error)
+        const missing = missingTestDependency(error,scratch)
+        if (!run.suite) record?.(run.label, missing ? 'missing-dependency' : 'failed')
+        const denied = !missing && !run.suite && fixturePath === run.label && fixtureCases(error)
+        if (denied) throw new FixtureBindDenied(run.label,denied)
+        // Child test output may describe a denial, but never changes the runner's policy.
+        const port = !missing && !failure.killed && !run.label.endsWith('.py') &&
+          /^\s*error: 'listen EPERM: operation not permitted (?:127\.0\.0\.1|::1?|0\.0\.0\.0)?(?::\d+)?'$/m.test(failure.stdout ?? '')
+        const cause = failure.killed ? `Reached the ${isolatedTestLimit/1000}-second test limit. Select fewer test files, or rely on this repository’s CI for this one.` :
+          missing ? 'A dependency is missing in the isolated checkout.' :
+          /(?:EPERM|Operation not permitted|PermissionError)/.test(output) ? 'The test requested an operation outside its sandbox.' :
+          /(?:ERR_ASSERTION|AssertionError)/.test(output) ? 'An assertion failed.' :
+          'The test process exited with '+(failure.code ?? 'an error')+'.'
+        const said = testFailure(output,scratch)
+        throw new KitError(
+          'failed',
+          'Isolated test failed: '+run.label+'. '+cause+' Compare with the same test on the unmodified revision.'+
+            (port ? ' It opens a local port, which is blocked here. Node reported a denied IPv4 loopback listen (EPERM); no local pass.' :
+              said ? ' It reported: '+said : ''),
+        )
+      }
+      if (!run.suite) record?.(run.label, 'passed')
+      results.push(run.suite && behavior ? suitePassed(behavior) : 'Passed ' + run.label)
+      output?.('status','Passed '+run.label)
+    }
+    if (behavior && packagePaths.length) {
+      await workspace?.close()
+      workspace = undefined
+      await packageTests()
+    }
+    return results
+  } finally {
+    await workspace?.close()
+    await fs.rm(tools,{recursive:true,force:true})
+  }
 }
 // Agents often write #17 for a pull request in the Pack's own repository. A read can follow that; a write needs the full URL.
 function shortPullRequest(c: Principal, input: Row) {
@@ -420,6 +531,13 @@ export async function pullRequest(
   if (input.draftRevision !== undefined && (!input.reuseDraft || action!=='check' || target ||
       !oid.test(input.draftRevision) || input.draftRevision===input.revision))
     throw new KitError('failed','Use draftRevision only to check an unpublished saved draft on a different base revision.')
+  const takes = takeRows(input)
+  let savedRows: Row[] = []
+  if ((takes.length || input.fromDraft) && action !== 'check')
+    throw new KitError('failed','Choose sides and use a teammate’s draft with check. Then publish what it saved with reuseDraft.')
+  if (takes.length && !syncBase) throw new KitError('failed','takeTarget and takePr settle a merge, so supply baseRevision too.')
+  if (input.fromDraft && !input.tests?.length && !syncBase)
+    throw new KitError('failed','Name the tests to run on that draft here.')
   if (input.reuseDraft) {
     if (!draftTask || action==='inspect' || !oid.test(input.revision))
       throw new KitError('failed','Use reuseDraft with check, open or update and the full revision the draft was made for.')
@@ -434,8 +552,19 @@ export async function pullRequest(
     if (!saved) throw new KitError('stale','This job has no staged edits for that branch and revision'+
       (syncBase ? ' and baseRevision.' : '.')+' Inspect it before preparing new edits.')
     if (input.draftRevision) sourceDraft = {scope:sourceScope,edits:saved.edits}
-    input = { ...input, edits:[...JSON.parse(saved.edits),...(input.edits ?? [])], ...(currentPR ? {} : {base:ref}) }
+    savedRows = JSON.parse(saved.edits)
+    if (!currentPR) input = { ...input, base:ref }
   }
+  let shared: ReturnType<typeof teammateDraft> | undefined
+  if (input.fromDraft) {
+    if (!draftTask || !oid.test(input.revision)) throw new KitError('failed','Use fromDraft in your own running job, with the full revision to try it on.')
+    const ref = currentPR?.head.ref ?? input.base ?? (await api('')).default_branch
+    shared = teammateDraft(p,c,draftTask,input.fromDraft,{repository:repo.toLowerCase(),target:target?.url ?? '',
+      branch:ref,revision:input.revision,into: syncBase ? currentPR!.base.ref : undefined})
+    if (!currentPR) input = { ...input, base:ref }
+  }
+  if (savedRows.length || shared || takes.length)
+    input = { ...input, edits:settledRows([...savedRows,...(shared?.rows ?? []),...takes,...(input.edits ?? [])]) }
   const assigned = currentPR && c.care && p.rows(`select w.snapshot from github_watches w join watch_care a on a.watch=w.id
     where w.id=? and w.member=? and a.task=? and lower(w.url)=? and w.status='watching'`,c.care.watch,c.member,c.care.task,target!.url)[0]
   const observed = assigned && JSON.parse(assigned.snapshot)
@@ -515,6 +644,7 @@ export async function pullRequest(
     text: '',
     checks: [] as string[],
     draftSaved: false,
+    unresolved: undefined as string[] | undefined,
     path: undefined as string | undefined,
     nextOffset: undefined as number | undefined,
   }
@@ -699,6 +829,24 @@ export async function pullRequest(
       !(await fs.lstat(join(objects,'info','alternates')).catch(()=>undefined))
     if (localObjects) await fs.writeFile(join(work,'.git','objects','info','alternates'),objects+'\n')
     const filters = localObjects ? ['--filter=blob:none'] : []
+    // A teammate's draft may have been made on other code, so say which of its edits no longer fit.
+    const fits = async <T>(applied: Promise<T>, onto: string) => applied.catch(async (error) => {
+      if (!shared || !(error instanceof KitError) || error.outcome !== 'conflict') throw error
+      const misfits = await unfitEdits(shared.edits, async (path) =>
+        await git('ls-tree',onto,'--',path) ? await git('show',onto+':'+path)+'\n' : undefined)
+      if (!misfits.length) throw error
+      throw new KitError('conflict',scrub(misfits.length+' of '+shared.edits.length+' edits in that draft no longer fit '+onto.slice(0,12)+
+        ': '+misfits.slice(0,20).join('; ')+(misfits.length>20 ? '; and '+(misfits.length-20)+' more' : '')+'. Nothing was saved. Read those files and send your own edits.'))
+    })
+    const saveDraft = async () => {
+      if (!draftTask || !input.edits?.length || sourceDraft) return
+      await check()
+      draftScope ??= [draftTask, repo.toLowerCase(), target?.url ?? '', base, sha, draftBase]
+      savedEdits = JSON.stringify(input.edits)
+      p.run(`insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,?,?,?,?,?,?)
+        on conflict(task,repository,target,branch,revision,base_revision) do update set edits=excluded.edits`,...draftScope,savedEdits)
+      result.draftSaved = true
+    }
     let conflicts: string[] = []
     if (syncBase) {
       const refs = ['refs/heads/'+base+':refs/wolfpack/head','refs/heads/'+currentPR.base.ref+':refs/wolfpack/base']
@@ -708,14 +856,12 @@ export async function pullRequest(
           throw new KitError('stale','The PR or target branch moved. Inspect both revisions before retrying.')
       }
       await verifyRefs()
-      if (!await git('merge-base',sha,input.baseRevision).catch(() => '')) {
-        await git('fetch','--no-tags','--deepen=128',...filters,'origin',...refs)
-        await verifyRefs()
-        if (!await git('merge-base',sha,input.baseRevision).catch(() => ''))
-          throw new KitError('limited','This is not a merge conflict: the isolated checkout found no common ancestor in the history it fetched. Update the branch from its target.')
-      }
+      const parted = (await api('compare/'+input.baseRevision+'...'+sha+'?per_page=1').catch(() => null))?.merge_base_commit?.sha
+      signal.throwIfAborted()
+      if (!await fetchMergeHistory(git,work,{head:sha,base:input.baseRevision,refs,parted: oid.test(parted ?? '') ? parted : undefined},verifyRefs))
+        throw new KitError('limited','This is not a merge conflict: the two branches share no history. Update the branch from its target.')
       await git('checkout','--detach','-q',sha)
-      if (localObjects) await fetchMergeFiles(git,sha,input.baseRevision)
+      await fetchMergeFiles(git,sha,input.baseRevision)
       const problem = await git('merge','--no-ff','--no-commit','--no-edit',input.baseRevision).then(() => undefined,error => error)
       if (problem) {
         signal.throwIfAborted()
@@ -746,12 +892,16 @@ export async function pullRequest(
       }
       conflicts = conflicts.filter(path => !resolvedTriggers.has(path))
       if (conflicts.length && action==='check' && !input.edits?.length) {
-        const locked = conflicts.filter(file => { try { editablePath(file,reviewed); return false } catch { return true } })
+        const locked = conflicts.filter(file => isProtected(file,reviewed))
         const path = input.path ?? conflicts.find(file => !locked.includes(file)) ?? conflicts[0]
         if (!conflicts.includes(path)) throw new KitError('failed','Choose an unresolved path from this merge.')
-        const blocked = locked.length ? 'Cannot be edited here, so resolve on the branch: '+scrub(JSON.stringify(locked))+'\n' : ''
-        if (locked.includes(path))
-          throw new ReviewFileDenied(path,'Merge conflict. Unresolved files: '+scrub(JSON.stringify(conflicts))+'. '+blocked.trim())
+        const blocked = locked.length ? protectedAdvice(locked,base)+'\n' : ''
+        result.unresolved = conflicts
+        if (locked.includes(path)) {
+          result.text = scrub('Unresolved files: '+JSON.stringify(conflicts)+'\n'+blocked.trim())
+          await verifyCurrentPull()
+          return result
+        }
         const {body} = await confinedText(work,join(work,path),editableFileLimit).catch(handoff)
         const offset = input.offset ?? 0
         const text = scrub(body)
@@ -759,7 +909,7 @@ export async function pullRequest(
         if (offset>text.length) throw new KitError('failed','The offset exceeds the conflict file.')
         result.path = path
         result.nextOffset = end<text.length ? end : undefined
-        result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+blocked+path+' at offset '+offset+
+        result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+scrub(blocked)+path+' at offset '+offset+
           (end<text.length ? ' · next offset '+end : '')+'\n'+text.slice(offset,end)
         await verifyCurrentPull()
         return result
@@ -769,29 +919,35 @@ export async function pullRequest(
         result.text = 'The PR already contains the assigned base revision.'
         return result
       }
-      const edits: Row[] = input.edits ?? []
-      if (edits.some(edit=>!conflicts.includes(edit.path)) || conflicts.some(path=>!edits.some(edit=>edit.path===path)))
-        throw new KitError('conflict','Supply a resolution for each unresolved file only: '+JSON.stringify(conflicts))
-      if (edits.length) {
-        await applyEdits(work,edits,reviewed).catch(handoff)
-        await git('add','--',...conflicts)
-        try { await git('diff','--cached','--check','--',...conflicts) }
-        catch { throw new KitError('failed','The resolution contains whitespace errors or conflict markers.') }
-        result.checks.push('Passed git diff --check on conflict resolutions')
+      const settled = await fits(settleConflicts(git,work,{head:sha,base:input.baseRevision,conflicts,autoResolved:resolvedTriggers},
+        input.edits ?? [],edits => applyEdits(work,edits,reviewed),reviewed),shared?.onTarget ? input.baseRevision : sha).catch(handoff)
+      result.checks.push(...settled.notes)
+      if (settled.open.length) {
+        if (action==='update') throw new KitError('conflict','Supply a resolution for each unresolved file only: '+JSON.stringify(settled.open))
+        await verifyCurrentPull()
+        await saveDraft()
+        const locked = settled.open.filter(file => isProtected(file,reviewed))
+        result.unresolved = settled.open
+        result.text = scrub(settled.open.length+' of '+conflicts.length+' conflicts left: '+JSON.stringify(settled.open)+
+          (locked.length ? '\n'+protectedAdvice(locked,base) : '')+'\nNo tests ran yet.')
+        return result
       }
       // A clean merge may synthesize a protected file even when no conflict was reported.
       const stagedChanges = async (revision: string) =>
         (await git('diff','--cached','--no-renames','--name-only','-z',revision)).split('\0').filter(Boolean)
       const [fromPR, fromBase] = await Promise.all([stagedChanges(sha), stagedChanges(input.baseRevision)])
       const basePaths = new Set(fromBase)
-      for (const path of fromPR) {
-        if (!basePaths.has(path)) continue
-        try { editablePath(path,reviewed) }
-        catch (error) {
-          if (!(error instanceof ReviewFileDenied)) throw error
-          throw new KitError('conflict','The integration changes a protected path in both revisions: '+scrub(JSON.stringify(path))+'. Preserve one existing version.')
-        }
+      const held = fromPR.filter(path => basePaths.has(path) && isProtected(path,reviewed))
+      if (held.length) {
+        const why = 'The integration changes a protected path in both revisions: '+JSON.stringify(held)+'. '+protectedAdvice(held,base)
+        if (action==='update') throw new KitError('conflict',scrub(why))
+        await verifyCurrentPull()
+        await saveDraft()
+        result.unresolved = held
+        result.text = scrub(why)+'\nNo tests ran yet.'
+        return result
       }
+      if (action==='check') result.text = scrub(await remainingDiff(git,input.baseRevision))
       if (action==='update' && !input.tests?.length) {
         const changes = (await git('diff','--cached','--name-only','-z',input.baseRevision)).split('\0').filter(Boolean)
         if (!changes.length || changes.some(path => !resolvedTriggers.has(path)))
@@ -827,7 +983,7 @@ export async function pullRequest(
     if (!baseline && !syncBase) {
       let paths: string[] = []
       if (input.edits?.length) {
-        await applyEdits(work, input.edits,reviewed).catch(handoff)
+        await fits(applyEdits(work, input.edits,reviewed),sha).catch(handoff)
         paths = input.edits.map((e: Row) => editablePath(e.path,reviewed))
         result.checks.push(...await formatEditedFiles(work,paths,signal,homebase,reviewed))
       }
@@ -858,14 +1014,14 @@ export async function pullRequest(
       result.checks.push('Passed git diff --check')
       output?.('status','Passed git diff --check')
     }
-    if (draftTask && input.edits?.length && !sourceDraft) {
-      await check()
-      draftScope ??= [draftTask, repo.toLowerCase(), target?.url ?? '', base, sha, draftBase]
-      savedEdits = JSON.stringify(input.edits)
-      p.run(`insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,?,?,?,?,?,?)
-        on conflict(task,repository,target,branch,revision,base_revision) do update set edits=excluded.edits`,...draftScope,savedEdits)
-      result.draftSaved = true
+    if (shared) {
+      const onto = syncBase ? input.baseRevision : sha
+      if (shared.revision!==onto) result.checks.push('The draft was made on '+shared.revision.slice(0,12)+'. Its edits also apply exactly to '+onto.slice(0,12)+'.')
+      const patch = scrub(await git('diff','--cached','--no-ext-diff','--no-textconv','--no-renames',onto))
+      result.text = [result.text,'What it would publish:\n'+patch.slice(0,12000)+
+        (patch.length>12000 ? '\n(first 12,000 of '+patch.length+' characters)' : '')].filter(Boolean).join('\n')
     }
+    await saveDraft()
     const checkedTree = publication ? await git('write-tree') : undefined
     if (input.tests?.length || behavior) {
       const scratch = join(temp, 'tests')
@@ -886,7 +1042,12 @@ export async function pullRequest(
           return /^[a-f0-9]{40}$/.test(lockRevision) &&
             (await api('contents/'+file+'?ref='+lockRevision).catch(() => null))?.sha === oid
         },output,fixturePath)
-      try { result.checks.push(...await execute(scratch)) }
+      try {
+        const ran = await execute(scratch)
+        if (syncBase && action==='update' && !ran.some(line => line.startsWith('Passed ')))
+          throw new KitError('failed','None of these tests can run here, and a merge needs one that passed. '+ran.join(' ')+' Add a test that needs no database or changed packages.')
+        result.checks.push(...ran)
+      }
       catch (error) {
         if (!fixture || !(error instanceof FixtureBindDenied)) throw error
         let before: unknown
@@ -906,7 +1067,8 @@ export async function pullRequest(
       }
       if (hostedRequired) output?.('status','Hosted CI required; the exact candidate did not pass the registered test locally.')
     }
-    result.text = hostedRequired ? 'Hosted CI required · no local pass for '+fixture!.path : changed || 'Selected PR files already satisfy Prettier.'
+    result.text = hostedRequired ? 'Hosted CI required · no local pass for '+fixture!.path :
+      [changed || 'Selected PR files already satisfy Prettier.',result.text].filter(Boolean).join('\n')
     await check()
     if (sourceDraft && draftScope) {
       if (await targetRevision(base)!==sha) throw new KitError('stale','The base changed during draft checks. Inspect it again.')
@@ -950,7 +1112,8 @@ export async function pullRequest(
       let acknowledged = false
       try {
         rememberAuthor(p,target!.url,c.member)
-        await git('push', '--force-with-lease=' + ref + ':' + sha, 'origin', 'HEAD:' + ref)
+        // Older history here has no folder listings. A thin push would fetch each one to save a few bytes.
+        await git('push', '--no-thin', '--force-with-lease=' + ref + ':' + sha, 'origin', 'HEAD:' + ref)
         acknowledged = true
       } catch {
         signal.throwIfAborted()
