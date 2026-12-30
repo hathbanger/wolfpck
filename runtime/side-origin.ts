@@ -4,6 +4,9 @@ import type { Row } from './toolkit/contracts.ts'
 // A side session has only the rights of the job that started it. These find that job. A merge it set up is checked again
 // after it returned, so only stopping it ends the link.
 
+/** Nothing was accepted. The app gives the typed text back with this reason. */
+export class SideRefused extends Error {}
+
 /** What the owner types to start one themselves. The goal is their own words. */
 export const typedSide = /^\s*\/side(?:\s+([\s\S]*))?$/i
 
@@ -33,6 +36,38 @@ export function openedBy(p: Pack, task: Row): Row {
 
 /** The same for everything done under one job, such as a teammate's part of it. */
 export const openingRoot = (p: Pack, root: string): string => sideOfRoot(p, root)?.origin_root ?? root
+
+/**
+ * The owner's messages behind a job, oldest first: those on the job itself and, for a side session, those on the job that
+ * started it. A goal, a steer and a teammate's answer are not among them, because the owner did not write those.
+ */
+export function ownerMessages(p: Pack, task: Row): Row[] {
+  const jobs = new Map([task, openedBy(p, task)].map((job) => [String(job.id), String(job.thread)]))
+  return p.rows(
+    `select e.id,e.task,e.thread,e.body from json_each(?) job join events e on e.task=job.key and e.thread=job.value
+      where e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,
+    JSON.stringify(Object.fromEntries(jobs)),
+  )
+}
+
+/** The chat a schedule belongs to. One that a side session sets goes on in the main chat after the session ends. */
+export const homeChat = (p: Pack, thread: string): string =>
+  p.rows('select parent from side_sessions where thread=?', thread)[0]?.parent ?? thread
+
+/** Whether the request behind a job was made in the agent's own app chat, not in Slack, Telegram or a group. */
+export const inOwnChat = (p: Pack, task: Row) =>
+  p.rows(
+    'select 1 from app_threads where id=? and owner=? and peer is null and id not in (select id from groups)',
+    openedBy(p, task).thread,
+    task.owner,
+  ).length > 0
+
+/** Those the owner sent from a signed-in device of theirs, or from their paired Slack. */
+export const signedMessages = (p: Pack, task: Row, slack = false) =>
+  ownerMessages(p, task).filter(({ body }) => {
+    const { peopleOwner, slackOwnerDM } = JSON.parse(body)
+    return peopleOwner === 1 || (slack && slackOwnerDM === 1)
+  })
 
 /** What the owner wrote in the session itself. */
 export const ownerInSide = (p: Pack, side: Row): string[] =>

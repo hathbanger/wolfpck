@@ -1,4 +1,5 @@
 import type { TaskFeedHistoryItem, TaskFeedItem } from '../runtime/task-trace.ts'
+import { toolLabels } from '../runtime/tool-labels.ts'
 
 const phrases: Record<string, [string, string, string]> = {
   'browser.verify': ['Checking the website', 'Checked the website', 'Website check'],
@@ -33,6 +34,7 @@ const status: Record<string, string> = {
 export function taskFeedLabel(item: TaskFeedItem): string {
   if (item.kind === 'update') return item.text
   const [active, completed, neutral] = Object.hasOwn(phrases, item.tool) ? phrases[item.tool] :
+    Object.hasOwn(toolLabels, item.tool) ? Array<string>(3).fill(toolLabels[item.tool]) :
     [`Using ${item.tool}`, `Used ${item.tool}`, item.tool]
   if (item.outcome === 'running') return active + '…'
   if (item.outcome === 'ok') return completed

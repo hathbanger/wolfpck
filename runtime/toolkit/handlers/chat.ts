@@ -1,3 +1,4 @@
+import { ownerSinceFork, sideOfJob, signedMessages } from '../../side-origin.ts'
 import type { ToolHandler } from './index.ts'
 import { agentLiveMessage } from '../../live-messages.ts'
 import { manageChatRoutines } from '../../chat-routines.ts'
@@ -85,13 +86,15 @@ async function routineChatTool(inv: InvokeState) {
 
 async function pagesAccessTool(inv: InvokeState) {
   const { p, c, a, result } = inv
-  const task = p.rows('select t.id,t.root,t.parent,t.thread from tasks t join segments s on s.task=t.id where s.id=?', c.run)[0]
+  const task = p.rows('select t.* from tasks t join segments s on s.task=t.id where s.id=?', c.run)[0]
   if (c.slackOwnerDM && !currentSlackOwnerDM(p, c.slackOwnerDM)) throw new KitError('denied', 'The Slack owner pairing changed. Ask again.')
   if (!task || task.parent) throw new KitError('denied', 'Only the agent the owner asked can use Page access.')
   const channel = c.externalConversation && !c.slackOwnerDM ? slackChannelTask(p, task.root) : undefined
   const messages: string[] = channel ? (channel.task === task.id && slackPairedOwner(p, channel.scope) ? [channel.text] : [])
-    : p.rows(`select json_extract(body,'$.text') text from events where task=? and thread=? and author='owner' and kind='text'
-        and (json_extract(body,'$.peopleOwner')=1 or json_extract(body,'$.slackOwnerDM')=1)`, task.id, task.thread).map((row) => String(row.text ?? ''))
+    : signedMessages(p, task, true).map(({ body }) => String(JSON.parse(body).text ?? ''))
+  // In a side session, whatever the owner wrote in either chat since can take the request back.
+  const side = messages.length ? sideOfJob(p, task) : undefined
+  if (side) messages.push(...ownerSinceFork(p, side).filter((text) => !messages.includes(text)))
   if (!messages.length) throw new KitError('denied', 'Page access needs a direct request from the owner.')
   if (!broker) throw new KitError('setup_required', 'Page sign-in is unavailable.')
   const token = String(a.page).match(/[a-f0-9]{48}(?![a-f0-9])/)![0]

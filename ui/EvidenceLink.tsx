@@ -62,13 +62,12 @@ export function EvidenceLink({
       visible = false,
       loading = false,
       timer: ReturnType<typeof setTimeout>,
-      last: Status | undefined
+      last: Status | undefined,
+      asked = 0
     const update = async () => {
       if (!live || !visible || loading) return
       const next = last
-        ? last.checked +
-          (last.state === 'Unavailable' ? 120000 : 600000) -
-          Date.now()
+        ? asked + (last.state === 'Unavailable' ? 120000 : ['Open', 'Draft'].includes(last.state) ? 60000 : 600000) - Date.now()
         : 0
       if (next > 0) {
         clearTimeout(timer)
@@ -76,6 +75,7 @@ export function EvidenceLink({
         return
       }
       loading = true
+      asked = Date.now()
       last = await read(pack, canonical)
       loading = false
       if (live) {

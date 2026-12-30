@@ -19,6 +19,7 @@ export function useMessageActions({
   sendToAgent,
   canSendToAgent,
   fail,
+  panel = false,
 }: {
   thread: string
   pack: string
@@ -29,9 +30,11 @@ export function useMessageActions({
   packIcon?: string | null
   senderName: (author: string) => string
   reply: (message: Row) => void
-  sendToAgent: (message: Row) => void
+  sendToAgent?: (message: Row) => void
   canSendToAgent?: (message: Row) => boolean
   fail: (text: string) => void
+  /** Beside the chat: only its own messages and composer answer keys, and its messages are not removed. */
+  panel?: boolean
 }) {
   const [selected, select] = useState('')
   const [menu, open] = useState<(MenuAnchor & { message: Row }) | null>(null)
@@ -88,8 +91,8 @@ export function useMessageActions({
       if (
         !onMessage &&
         !atComposer &&
-        target !== document.body &&
-        !target.matches('.rail-agent')
+        (panel ||
+          (target !== document.body && !target.matches('.rail-agent')))
       )
         return
       const index = onMessage
@@ -106,7 +109,7 @@ export function useMessageActions({
       } else if (onMessage && e.key === 'Escape') {
         e.preventDefault()
         highlight('')
-      } else if (onMessage && (e.key === 'Delete' || e.key === 'Backspace')) {
+      } else if (!panel && onMessage && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault()
         if (!e.repeat) void remove(selected)
       }
@@ -158,16 +161,16 @@ export function useMessageActions({
         anchor={menu}
         close={() => open(null)}
       >
-        <div className="message-reactions" role="group" aria-label="Reactions">
+        {!panel && <div className="message-reactions" role="group" aria-label="Reactions">
         {choices.map(value => <button key={value} role="menuitem" aria-label={'React with ' + (value.startsWith('Gi') ? iconLabel(value) : value)} onClick={() => {
           const key = reactionKey(menu.message.id)
           if (ownerInput(pack, key) === value) setOwnerInput(pack, key, null)
           else setOwnerInput(pack, key, value)
           open(null)
         }}>{badge(value)}</button>)}
-        </div>
+        </div>}
         <button role="menuitem" onClick={() => { open(null); reply(menu.message); composer.current?.focus() }}><Reply />Reply</button>
-        {(canSendToAgent?.(menu.message) ?? true) && <button role="menuitem" onClick={()=>{open(null);sendToAgent(menu.message)}}>
+        {sendToAgent && (canSendToAgent?.(menu.message) ?? true) && <button role="menuitem" onClick={()=>{open(null);sendToAgent(menu.message)}}>
           <Send />
           Send to agent
         </button>}
@@ -190,14 +193,14 @@ export function useMessageActions({
           <Copy />
           Copy message
         </button>
-        <button
+        {!panel && <button
           role="menuitem"
           className="danger"
           onClick={() => remove(menu.message.id)}
         >
           <Trash2 />
           Delete from chat
-        </button>
+        </button>}
       </ActionMenu>
     )
   const undo = active &&

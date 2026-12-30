@@ -6,7 +6,7 @@ import type { TranscriptViewState } from './useTranscriptView'
 import type { ShellState } from './useShell'
 import type { CouncilRoomState } from './useCouncilRoom'
 import type { OverlaysState } from './useOverlays'
-import type { ChatAppsState } from './useChatApps'
+import type { ComposerApps } from './useChatApps'
 
 export function useComposer({
   shell,
@@ -19,11 +19,11 @@ export function useComposer({
 }: {
   shell: ShellState
   overlays: OverlaysState
-  view: TranscriptViewState
+  view: Pick<TranscriptViewState, 'composer' | 'scroll' | 'follow' | 'previousTop'>
   compose: ComposerDraftState
   attachments: FileDraftsState
-  sittings: CouncilRoomState
-  agentApps: ChatAppsState
+  sittings: Pick<CouncilRoomState, 'showCouncilResults'>
+  agentApps: ComposerApps
 }) {
   const { page, thread, ch, agent, modal, E } = shell
   const { uploads, removing, palette } = overlays

@@ -5,7 +5,9 @@ import { digest, uid, type Pack } from './store.ts'
 import { attachmentType, imageExtension, uploadLimits } from './upload-types.ts'
 import { validateChatFiles } from './chat-file-format.ts'
 import type { RequestFiles } from './request-files.ts'
-import { SideRefused, isSideCommand, ownerStartsSide, sideAlone } from './side-owner.ts'
+import { SideRefused, isSideCommand, ownerStartsSide, sideAlone, sideOnlyMessage } from './side-owner.ts'
+import { sideOfThread } from './side-sessions.ts'
+import { filesToSide } from './side-work.ts'
 import { scrub, type Row } from './toolkit/contracts.ts'
 import { assertSameMentions, checkMentions, readMentions, saveMessageDisplay } from './agent-mentions.ts'
 
@@ -69,7 +71,9 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
       size,
       hash,
     }))
-    const send = !!caption || input.send === true
+    const session = sideOfThread(p, thread)
+    if (session && (groupRecipient || input.linkedMessage || input.appSelection)) throw new SideRefused(sideOnlyMessage)
+    const send = !!caption || input.send === true || !!session
     const quote = intakeMessage(p,input.linkedMessage)
     if (groupRecipient && !send) throw Error('Send the attachment to choose a group member.')
     const captionRef = quote ? [caption, fresh, quote.thread, quote.event] : [caption, fresh]
@@ -98,6 +102,13 @@ export function attachFiles(p: Pack, input: Record<string, unknown>, onAccept?: 
         file.raw,
       )
     if (!send) return p.event(thread, null, 'owner', 'upload', body, key)
+    if (session)
+      return filesToSide(p, session, key, caption, {peopleOwner:input.peopleOwner===true}, (task, message) => {
+        if (message) saveMessageDisplay(p, message, mentions, suppressLinkPreview)
+        const event = p.event(thread, task, 'owner', 'upload', message ? { ...body, captionEvent: message } : body, key)
+        onAccept?.(task)
+        return event
+      })
     const side = isSideCommand(caption)
     if (side && (groupRecipient || quote || input.appSelection)) throw new SideRefused(sideAlone)
     const task = side
@@ -232,12 +243,14 @@ export function turnAttachments(p: Pack, thread: string, task: string) {
     "select id,thread,body from events where thread=? and task=? and kind='upload' and author='owner' order by rowid", thread, task))
 }
 
-/** A side session opens the files of the request it was started from, at every step, until the owner hides them. */
-export function sideAttachments(p: Pack, side: { parent: string; origin: string }) {
-  return attachmentsFor(p, 'the owner message this side session was started from', p.rows(
-    `select id,thread,body from events where thread=? and task=? and kind='upload' and author='owner'
+/** A side session opens what the owner sent it, newest first, and the files of the request it was started from, at every step, until the owner hides them. */
+export function sideAttachments(p: Pack, side: { parent: string; origin: string; thread: string }) {
+  const uploads = p.rows(
+    `select id,thread,body from events where (thread=?1 or thread=?2 and task=?3) and kind='upload' and author='owner'
       and not exists(select 1 from hidden_messages h where h.event=events.id or h.event=json_extract(events.body,'$.captionEvent'))
-      and not expired_task(task) order by rowid`, side.parent, side.origin))
+      and (thread=?1 or not expired_task(task)) order by thread=?1 desc,rowid desc`, side.thread, side.parent, side.origin)
+  return { ...attachmentsFor(p, 'this side session: what the owner sent it, newest first, then the files of the message it was started from', uploads),
+    opened: uploads.map(({id}) => id as string) }
 }
 
 function attachmentsFor(p: Pack, message: string, uploads: Row[]) {

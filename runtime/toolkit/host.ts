@@ -1,5 +1,6 @@
+import { endTurn } from '../side-turns.ts'
 import { sideRole } from '../side-sessions.ts'
-import { limitsRoot, openingRoot } from '../side-origin.ts'
+import { limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, signedMessages } from '../side-origin.ts'
 import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
@@ -460,7 +461,7 @@ export function agentPrincipal(
   const execution = !telegram && !c.grouped && (!c.parent ? !c.peer : !!handoff) && !schedule?.watch &&
     !care && !issueBuild && !batchReview && !batchRepair ? ownerExecution(p,c,!!schedule) : undefined
   const standingRead = !c.parent && !c.peer && !c.grouped && !telegram && (!schedule || ownerRoutineOccurrence) &&
-    (ownerRoutineOccurrence || !!p.rows("select 1 from events where task=? and thread=? and author='owner' and kind='text' and json_extract(body,'$.ownerReportAuthorized')=1",c.id,c.thread).length)
+    (ownerRoutineOccurrence || ownerMessages(p,c).some(({body}) => JSON.parse(body).ownerReportAuthorized === 1))
   const pluginRead = workshopOf(p)===p && (standingRead || execution) ? (resource:string) => {
     // A redirect also stops use of a saved route in this attempt. The saved
     // route itself remains available for a fresh request.
@@ -614,10 +615,7 @@ export function agentPrincipal(
       where s.thread=? and json_extract(e.body,'$.slackOwnerDM')=1
       order by e.rowid desc limit 1`,c.owner,c.id,c.thread)[0] as Principal['slackOwnerDM'] : undefined,
     externalConversation: !!p.rows('select 1 from slack_conversations where thread=?', c.thread).length,
-    ownerPeople: !c.parent && !c.peer && !c.grouped && !!p.rows(`select 1 from events e
-      join app_threads chat on chat.id=e.thread and chat.peer is null
-      where e.task=? and chat.owner=? and e.author='owner' and e.kind='text' and json_extract(e.body,'$.peopleOwner')=1 limit 1`,
-      c.id,c.owner).length,
+    ownerPeople: !c.parent && !c.peer && !c.grouped && inOwnChat(p,c) && signedMessages(p,c).length > 0,
     privateAccess: !c.peer && !c.parent && !c.grouped,
     council: isCouncil(p, c.thread),
     councilTurn: councilTurn(p, c.id)?.kind,
@@ -846,17 +844,19 @@ export const chromeOwnerRequestHint = 'Ask the owner to send a new request in th
 export const windowOwnerRequestHint = 'Stop retrying this call. No window was opened or read. If the work needs window access, ask the owner to initiate the request in Wolfpack desktop chat with this agent and approve the window on the Mac.'
 
 export function ownerRequest(p: Pack, c: Principal, denied = 'Send the request from the Wolfpack desktop chat.') {
+  const task = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and t.thread=?', c.run, c.session)[0]
+  // A side session's request is the one it was started for, in the chat the owner has open.
+  const opened = task && openedBy(p, task)
   const ownerEvents = p.rows(`select coalesce(json_extract(e.body,'$.requestKey'),upload.id,e.id) key,
-      json_extract(e.body,'$.request') request from segments s
-    join events e on e.task=s.task and e.thread=s.thread
+      json_extract(e.body,'$.request') request from events e
     left join events upload on upload.task=e.task and upload.thread=e.thread and upload.author='owner'
       and upload.kind='upload' and json_extract(upload.body,'$.captionEvent')=e.id
-    where s.id=? and s.thread=? and e.author='owner' and e.kind='text' order by e.rowid desc`, c.run, c.session)
+    where e.id in (select value from json_each(?)) order by e.rowid desc`, JSON.stringify(task ? ownerMessages(p,task).map(({id}) => id) : []))
   const origin = ownerEvents.find(event => !event.request)?.key
   const resume = ownerEvents[0]?.request
   if (!origin && !resume) throw new KitError('denied',denied,undefined,undefined,{code:'job_scope'})
   p.run("update segments set manifest=json_set(manifest,'$.privatePeerReply',1) where id=? and thread=?", c.run, c.session)
-  return { origin, resume, root:c.root, pack:p.id, thread:c.session, run:c.run }
+  return { origin, resume, root:c.root, pack:p.id, thread:opened!.thread, run:c.run }
 }
 
 /** Answers the owner gave while this run was working. One can approve a merge, so read that approval again. */
@@ -1520,7 +1520,8 @@ export async function invoke(
     parseToolInput(inv)
     refuseCommandWhileHeld(p,c.root,t)
     noteInspection(p,key,c.root,t,inv.a)
-    if (holdForSide(inv) || await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
+    const held = holdForSide(inv)
+    if ((held instanceof Promise ? await held : held) || await inSlot(change=>readingInSlot(key,change),()=>toolHandler(t)(inv)) === 'settled') return result
     await recordUse(inv)
   } catch (e) {
     explainFailure(inv, e)
@@ -1528,6 +1529,7 @@ export async function invoke(
     running.get(key)?.clock.pause()
     running.delete(key)
     queued.delete(key)
+    endTurn(p,key)
     settleInvocation(inv)
   }
   return {...envelope.parse(result), ...((result.outcome==='ok' || (t==='computer.chrome' && !!inv.desktopReadback && result.outcome==='unknown')) && inv.visualImage ? {visualImage:inv.visualImage} : {})}

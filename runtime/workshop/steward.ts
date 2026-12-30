@@ -149,7 +149,7 @@ const stopReasons: [RegExp, string][] = [
   [/sign in with chatgpt|codex sign-in expired|codex login/i, 'The model account was signed out.'],
   [/usage limit|out of credits|quota/i, 'The model plan ran out.'],
   [/model-call or runtime budget|toolkit allowance exhausted|time allowance/i, 'The job used up its allowance.'],
-  [/not permitted to assign work/i, 'A handoff to a teammate was refused.'],
+  [/not permitted to assign work|could not hand this work to a teammate/i, 'A handoff to a teammate was refused.'],
   [/^goal not yet verified/i, 'A goal was waiting for evidence.'],
   [/before returning a complete reply|operation was aborted/i, 'The model run ended early.'],
 ]

@@ -114,3 +114,9 @@ export function useChatApps({
 }
 
 export type ChatAppsState = ReturnType<typeof useChatApps>
+
+type Apps = ChatAppsState['apps']
+/** What a composer needs from the app beside it: the item picked there, if any. */
+export type ComposerApps = {
+  apps: Partial<Pick<Apps, 'attachment'>> & Pick<Apps, 'resolveAttachment' | 'clearDraftItem' | 'detach'>
+}

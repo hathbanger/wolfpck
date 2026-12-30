@@ -1,3 +1,4 @@
+import { sharedName, sharedThings, turnTaken, type Shared } from './side-turns.ts'
 import { z } from 'zod'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck } from './apps/required-checks.ts'
@@ -18,6 +19,7 @@ export const waitCondition = z.discriminatedUnion('on', [
   }),
   z.strictObject({ on: z.literal('job'), task: z.uuid() }),
   z.strictObject({ on: z.literal('message') }),
+  z.strictObject({ on: z.literal('turn'), what: z.enum(sharedThings) }),
   z.strictObject({ on: z.literal('time'), at: z.number().int().positive() }),
 ])
 export const waitConditions = z.array(waitCondition).min(1).max(8)
@@ -29,17 +31,28 @@ type PullFacts = Record<PullChange, string>
 export type ArmedCondition =
   | (Extract<WaitCondition, { on: 'pull_request' }> & { facts: PullFacts; signal: number })
   | Extract<WaitCondition, { on: 'job' }>
-  | Extract<WaitCondition, { on: 'message' }>
+  | Extract<WaitCondition, { on: 'message' | 'turn' }>
   | Extract<WaitCondition, { on: 'time' }>
 export type Woken =
   | { on: 'pull_request'; watch: string; changed: PullChange[] }
   | { on: 'pull_request'; watch: string; ended: true }
   | { on: 'job'; task: string; state: string }
   | { on: 'message' }
+  | { on: 'turn'; what: Shared }
   | { on: 'time' }
 
-/** What the owner or the main session wrote in the side session's own chat. */
-export const messageToSide = `(author='owner' or json_extract(body,'$.sideMessage')=1)`
+/** What the owner or the main session wrote in the side session's own chat. Files can come without a word. */
+export const messageToSide = `(kind='text' and (author='owner' or json_extract(body,'$.sideMessage')=1)
+  or kind='upload' and author='owner' and json_extract(body,'$.captionEvent') is null)`
+
+/** Files the owner sent it that no step has opened. A step opens what was there when it began. */
+export const unopenedFiles = (p: Pack, thread: string) =>
+  p.rows(
+    `select u.id from events u where u.thread=? and u.kind='upload' and u.author='owner'
+      and not exists(select 1 from hidden_messages h where h.event in (u.id,json_extract(u.body,'$.captionEvent')))
+      and not exists(select 1 from segments s, json_each(s.manifest,'$.openedFiles') f where s.thread=u.thread and f.value=u.id)`,
+    thread,
+  ).length > 0
 
 const finished = ['completed', 'cancelled', 'failed', 'blocked', 'interrupted']
 
@@ -127,21 +140,25 @@ export function armConditions(p: Pack, scope: WaitScope, wanted: WaitCondition[]
       if (finished.includes(state)) throw new KitError('stale', `That job has already ended: ${state}.`)
       return condition
     }
+    if (condition.on === 'turn' && !turnTaken(p, scope.member, scope.thread, condition.what))
+      throw new KitError('stale', `Nobody is using ${sharedName[condition.what]} now. Go on.`)
     return condition
   })
 }
 
 function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Woken | undefined {
   if (armed.on === 'time') return armed.at <= now ? { on: 'time' } : undefined
+  if (armed.on === 'turn') return turnTaken(p, scope.member, scope.thread, armed.what, now) ? undefined : armed
   if (armed.on === 'job') {
     const state = jobState(p, scope, armed.task) ?? 'removed'
     return state === 'removed' || finished.includes(state) ? { on: 'job', task: armed.task, state } : undefined
   }
   const answer = armed.on === 'message' && unreadAnswer(p, scope.thread)
   if (answer) return { on: 'job', task: answer.task, state: answer.state }
+  if (armed.on === 'message' && unopenedFiles(p, scope.thread)) return { on: 'message' }
   if (armed.on === 'message')
     return p.rows(
-      `select 1 from events where thread=? and kind='text' and ${messageToSide}
+      `select 1 from events where thread=? and ${messageToSide}
         and rowid>(select heard from side_sessions where thread=?) limit 1`,
       scope.thread,
       scope.thread,

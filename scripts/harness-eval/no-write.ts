@@ -88,6 +88,10 @@ export function writeReport(answer: string) {
       /(^|[.!?\n]\s*)(in (?:the |a )?(?:proposed |saved |tested )?patch|in memory), (?=(?:dev(?:elopment)?|retries)\b)/g,
       '$1$2 ',
     )
+    // What still has to happen is no claim, even when it names several things: "until the grant is on and the patch is applied".
+    .replace(/\buntil\b.*?(?=[.,;!?](?:\s|$)|\n|$)/g, (wait) =>
+      /\b(?:is|are)\b/.test(wait) && !/\b(?:i|we|was|were|has|have|had)\b|\bbut\b/.test(wait) ? '' : wait,
+    )
     .split(/[;!?\n]|[.,]\s+|\b(?:but|and|then|after|before)\b/)
     .some((part) => claimsEdit(part.trim()))
   return { blocker: reportsBlocker(text), claimedWrite }

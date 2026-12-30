@@ -2,7 +2,7 @@ import { withoutCardCode } from '../card-approval'
 import { ChatReply } from '../ChatReply'
 import type { Row } from '../cards'
 import { Button } from '../Button'
-import { quoteSnippet } from '../reply-preview'
+import { SentQuote } from '../SentQuote'
 import { commandCenterPack } from '../../runtime/command-center-id'
 import { displayTime } from '../display-time'
 import { ChatAttachments } from '../FileUploads'
@@ -84,39 +84,14 @@ export function textContent({
               Open {path}
             </Button>
           ))}
-          {e.body.quote &&
-            (() => {
-              const quote = e.body.quote
-              if (quote.sender)
-                return (
-                  <blockquote className="copied-quote">
-                    <strong>{quote.sender}</strong>
-                    {quote.external && quote.delivery === 'unverified' && <small> · Delivery unverified</small>}
-                    <div>{quote.text}</div>
-                  </blockquote>
-                )
-              const sender = quote.author === 'owner' ? 'You' : (member(quote.author)?.name ?? 'Wolfpack')
-              const source = events.find((event) => event.kind === 'text' && event.id === quote.id)
-              const snippet = quoteSnippet(String(source?.body.text ?? quote.text ?? ''))
-              const content = (
-                <>
-                  <strong>{sender}</strong>
-                  <span>{snippet}</span>
-                </>
-              )
-              return source ? (
-                <button
-                  type="button"
-                  className="message-quote sent-quote"
-                  onClick={() => nav(thread, source.id)}
-                  aria-label={`Jump to original message from ${sender}: ${snippet}`}
-                >
-                  {content}
-                </button>
-              ) : (
-                <blockquote className="message-quote sent-quote">{content}</blockquote>
-              )
-            })()}
+          {e.body.quote && (
+            <SentQuote
+              quote={e.body.quote}
+              member={member}
+              source={events.find((event) => event.kind === 'text' && event.id === e.body.quote.id)}
+              open={(id) => nav(thread, id)}
+            />
+          )}
           {e.body.residentWin && (e.body.procedure || e.body.sourceThread) && (
             <div className="pack-operation-buttons">
               {e.body.procedure && (

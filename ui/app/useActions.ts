@@ -1,9 +1,9 @@
 import { type Row, api } from '../cards'
 import { commandCenterPack } from '../../runtime/command-center-id'
-import { deploymentDrainMessage } from '../../runtime/deployment-maintenance'
 import type { AuditTarget } from '../../runtime/workshop/homebase-audit'
 import { openOwnerInputs, ownerInput, setOwnerInput } from '../owner-inputs'
 import { assignmentAnswerNotice } from '../assignment-answer'
+import { commandRunner } from './commandRunner'
 import type { ShellState } from './useShell'
 import type { OverlaysState } from './useOverlays'
 import type { NavigationState } from './useNavigation'
@@ -42,43 +42,7 @@ export function useActions({
     E('')
     M('Ask a teammate')
   }
-  async function act(
-    op: string,
-    args: Row = {},
-    refreshAfterAcceptance = false,
-    rejectComposerSend?: () => Promise<boolean>,
-  ) {
-    try {
-      E('')
-      const command =
-        op === 'message' && pack === commandCenterPack && args.thread === thread && !args.recipient
-          ? 'chiefMessage'
-          : op
-      const composerSendReceipt =
-        (command === 'chiefMessage' || command === 'message' || command === 'attachFiles') && !!rejectComposerSend
-      const result = await api.command(command, { pack, ...args, ...(composerSendReceipt && { composerSendReceipt }) })
-      if (composerSendReceipt && result?.composerSend === 'rejected-before-acceptance') {
-        const released = await rejectComposerSend?.()
-        const reason = result.message === deploymentDrainMessage ? deploymentDrainMessage : `${result.message}.`
-        E(
-          released && result.explained
-            ? result.message
-            : released
-              ? `Wolfpack didn’t send this message. ${reason} Check the reply, task settings, or selected item and try again.`
-              : `Wolfpack rejected this retry, but the earlier send is still unconfirmed. Check the conversation. ${reason}`,
-        )
-        return false
-      }
-      if (refreshAfterAcceptance) {
-        // Refresh failure cannot turn an acknowledged send into a failed send.
-        void refresh().catch(() => {})
-      } else await refresh()
-      return result ?? true
-    } catch (e) {
-      E((e as Error).message)
-      return false
-    }
-  }
+  const act = commandRunner({ pack, chiefThread: pack === commandCenterPack ? thread : undefined, E, refresh })
   async function openAuditDraft(target: AuditTarget, home: string, brief: string) {
     const origin = active.current
     const snapshot = await api.command('snapshot', { pack: target.pack, history: 'window' })

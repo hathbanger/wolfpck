@@ -18,7 +18,7 @@ function savedTags(value: string | null): Omit<DraftTags, 'scope'> {
   return { text: '', mentions: [] }
 }
 
-export function useComposerDraft({ shell, view }: { shell: ShellState; view: TranscriptViewState }) {
+export function useComposerDraft({ shell, view }: { shell: ShellState; view: Pick<TranscriptViewState, 'composer'> }) {
   const { pack, thread, data } = shell
   const { composer } = view
   const [draft, S] = useState('')

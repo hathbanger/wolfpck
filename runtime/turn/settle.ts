@@ -350,7 +350,8 @@ export function settleTurn(
       noteStop(p, t, 'unassigned')
       p.event(t.thread, t.id, 'system', 'error', {
         cause: 'unassigned',
-        text: `Blocked: ${name} was not permitted to assign work (team.consult), so nothing was assigned. ${refused}`,
+        text: `${name} could not hand this work to a teammate, so nobody is working on it. Retry it, or tell ${name} how to go on.`,
+        detail: refused,
       })
       p.finish(t, 'blocked')
       return

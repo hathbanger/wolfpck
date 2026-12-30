@@ -153,12 +153,12 @@ test('a side session on hold says so to the owner and to the main session', asyn
   const notes = () =>
     f.p.rows("select 1 from events where thread=? and author='system' and kind='outcome'", thread).length
   const before = notes()
-  f.p.tx(() => ownerToSide(f.p, f.side(id), uuid(), 'Look at the nightly run', true))
+  f.p.tx(() => ownerToSide(f.p, f.side(id), uuid(), 'Look at the nightly run', { peopleOwner: true }))
   assert.equal(notes(), before, 'one that can run answers for itself')
   f.p.run("update tasks set state='waiting_for_input' where id=?", origin)
   f.p.tx(() => f.p.setTaskPaused(origin, true))
   const key = uuid()
-  for (const _ of [1, 2]) f.p.tx(() => ownerToSide(f.p, f.side(id), key, 'Carry on here', true))
+  for (const _ of [1, 2]) f.p.tx(() => ownerToSide(f.p, f.side(id), key, 'Carry on here', { peopleOwner: true }))
   assert.equal(notes(), before + 1)
   f.ask('Tell it to go on')
   await f.run(async (call) => {

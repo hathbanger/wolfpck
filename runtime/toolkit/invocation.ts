@@ -1,3 +1,4 @@
+import { StoppedForMainChat } from '../side-turns.ts'
 import { pausableTimeout } from './slots.ts'
 import { recordPluginRead } from '../workshop/permissions-cases.ts'
 import { recordRefusal, type Refusal } from '../authority/refusals.ts'
@@ -501,15 +502,17 @@ export function explainFailure(inv: InvokeState, e: unknown) {
         ? 'stale'
         : 'failed'
   result.summary = signal.aborted
-    ? result.outcome === 'unknown'
-      ? t === 'desktop.app' || t === 'computer.chrome' || t === 'computer.window'
-        ? 'Desktop action interrupted. Inspect the destination before trying again.'
-        : t === 'computer.terminal'
-          ? 'Command interrupted. Inspect the destination before trying again.'
-          : inv.remoteWrite
-            ? inv.remoteWrite.service + ' write interrupted. Inspect the destination before trying again.'
-            : 'Preview interrupted. Inspect the destination before retrying the action.'
-      : 'Call cancelled or timed out.'
+    ? signal.reason instanceof StoppedForMainChat
+      ? signal.reason.message
+      : result.outcome === 'unknown'
+        ? t === 'desktop.app' || t === 'computer.chrome' || t === 'computer.window'
+          ? 'Desktop action interrupted. Inspect the destination before trying again.'
+          : t === 'computer.terminal'
+            ? 'Command interrupted. Inspect the destination before trying again.'
+            : inv.remoteWrite
+              ? inv.remoteWrite.service + ' write interrupted. Inspect the destination before trying again.'
+              : 'Preview interrupted. Inspect the destination before retrying the action.'
+        : 'Call cancelled or timed out.'
     : e instanceof KitError
       ? e.message
       : ended === 'changed'

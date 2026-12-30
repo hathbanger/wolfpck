@@ -209,6 +209,8 @@ export function stopOrphanedSides(p: Pack) {
 
 /** The conditions of a wait without the facts they are compared with. */
 export const sideWakeTimes = (conditions: Row[]) =>
-  conditions.flatMap(({ on, watch, changes, at, task }) =>
-    on === 'message' ? [] : [{ on, watch, changes, task, ...(at && { at: new Date(at).toISOString() }) }],
+  conditions.flatMap(({ on, watch, changes, at, task, what }) =>
+    on === 'message'
+      ? []
+      : [{ on, watch, changes, task, ...(what && { what }), ...(at && { at: new Date(at).toISOString() }) }],
   )

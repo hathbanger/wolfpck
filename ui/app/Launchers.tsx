@@ -1,4 +1,3 @@
-import { attachmentTypes } from '../../runtime/upload-types'
 import { commandCenterPack } from '../../runtime/command-center-id'
 import { ChiefProjectPicker } from '../ChiefProjectPicker'
 import { CommandPalette } from '../CommandPalette'
@@ -6,6 +5,7 @@ import { InviteTeammate } from '../InviteTeammate'
 import { UploadSheet } from '../FileUploads'
 import type { FileDraftsState } from './useFileDrafts'
 import type { ProjectChoiceState } from './useProjectChoice'
+import { FilePicker } from './FilePicker'
 import type { ShellState } from './useShell'
 import type { ConversationLinksState } from './useConversationLinks'
 import type { OverlaysState } from './useOverlays'
@@ -42,25 +42,11 @@ export function Launchers({
   const { projectChoice, closeProjectChoice } = project
   const { nav, inspect, goWorkspace, M, selectPack } = navigation
   const { openChiefProject } = links
-  const { filePicker, receiveFiles } = attachments
+  const { filePicker } = attachments
   const { askTeammate } = actions
   return (
     <>
-      <input
-        hidden
-        ref={filePicker}
-        type="file"
-        multiple
-        aria-label="Choose chat attachments"
-        accept={Object.keys(attachmentTypes)
-          .map((ext) => '.' + ext)
-          .join(',')}
-        onChange={(e) => {
-          const files = Array.from(e.target.files ?? [])
-          e.target.value = ''
-          if (files.length) receiveFiles(files)
-        }}
-      />
+      <FilePicker attachments={attachments} label="Choose chat attachments" />
       {projectChoice &&
         pack === commandCenterPack &&
         centerAccess.chief &&

@@ -1,9 +1,10 @@
 import { commandCenterPack } from './command-center-id.ts'
 import { bringBack } from './side-returns.ts'
 import { sideSummaries } from './side-prompt.ts'
-import { sideEntries } from './side-read.ts'
-import { typedSide as typed } from './side-origin.ts'
-import { sideById, sideSessionsOn, sideState, startSide, type SideSession } from './side-sessions.ts'
+import { SideRefused, typedSide as typed } from './side-origin.ts'
+import { sideRecord } from './side-read.ts'
+import { sideById, sideSessionsOn, sideState, sideTask, startSide, type SideSession } from './side-sessions.ts'
+import { ownerWaits, sideStatus } from './side-status.ts'
 import { endSide } from './side-work.ts'
 import { limits, type Pack } from './store.ts'
 import type { Row } from './toolkit/contracts.ts'
@@ -11,8 +12,7 @@ import { githubItemLink } from './toolkit/evidence-url.ts'
 
 // What the owner does with side sessions from the apps. Reading uses no model and wakes nobody.
 
-/** Nothing was started. The app gives the typed text back with this reason. */
-export class SideRefused extends Error {}
+export { SideRefused }
 
 function shown(p: Pack, id: string): SideSession {
   const side = sideById(p, id)
@@ -33,6 +33,8 @@ function onlyPull(goal: string) {
 }
 
 export const sideAlone = 'Send /side with its goal and files only, without a reply, a recipient or a selected item.'
+export const sideOnlyMessage =
+  'Send a side session a message, files, agent tags or a reply to one of its messages. Use the main chat for anything else.'
 export const sideNotChief = 'Chief doesn’t start side sessions. Send this in the chat of the agent that should do it.'
 export const isSideCommand = (text: string) => typed.test(text)
 
@@ -86,27 +88,54 @@ export function listSides(p: Pack, thread: string) {
   p.one('select id from app_threads where id=?', thread)
   return {
     on: sideSessionsOn(p),
-    sides: sideSummaries(p, thread, 40).map((side) => ({ ...side, thread: sideById(p, side.id)!.thread })),
+    sides: sideSummaries(p, thread, 40).map((summary) => {
+      const side = sideById(p, summary.id)!
+      return { ...summary, thread: side.thread, ...sideStatus(p, side) }
+    }),
   }
 }
 
 /** What a chat already shows of its own work: what was said and which tools ran, without their input and results. */
-const visible = ({ input: _, result: __, inputCut: ___, resultCut: ____, details: _____, ...entry }: Row): Row => entry
+function visible(p: Pack, { entry, event }: ReturnType<typeof sideRecord>[number]): Row {
+  const { input: _, result: __, inputCut: ___, resultCut: ____, details, ...shown } = entry
+  if (shown.type === 'wait') return { ...shown, for: ownerWaits(p, shown.for) }
+  const said = shown.type === 'text' && event ? { id: event.id } : {}
+  if (!details) return { ...shown, ...said }
+  return {
+    ...shown,
+    ...said,
+    ...(details.quote && { quote: details.quote }),
+    ...(details.mentions && { mentions: details.mentions }),
+    ...(details.suppressLinkPreview && { suppressLinkPreview: true }),
+    ...(whole.includes(shown.type) && { event: { ...event, kind: shown.type, author: shown.from, body: details } }),
+    ...(details.sideGoal && { goal: true }),
+    ...(details.sideMessage && { steered: true }),
+    ...(details.watchNotice && { notice: true }),
+    ...(details.deckResumed && { resumed: true }),
+    ...(details.cause && { cause: details.cause }),
+    ...(details.detail && { detail: details.detail }),
+    ...(details.defaultView === 'full' && { full: true }),
+  }
+}
+// Events the chat needs whole: cards the owner can answer, and files it opens by their event.
+const whole = ['card', 'approval', 'report', 'upload']
 
 const page = 60
 /** The newest entries, or everything since an entry the app already shows. */
 export function showSide(p: Pack, id: string, from?: number) {
   const side = shown(p, id)
-  const entries = sideEntries(p, side)
+  const entries = sideRecord(p, side)
   const start = from ?? Math.max(0, entries.length - page)
   return {
     id,
     thread: side.thread,
+    task: sideTask(p, side).id,
     goal: side.goal,
     state: sideState(p, side),
+    ...sideStatus(p, side),
     subject: side.subject,
     open: !side.closed,
-    entries: entries.slice(start).map(visible),
+    entries: entries.slice(start).map((entry) => visible(p, entry)),
     from: start,
   }
 }

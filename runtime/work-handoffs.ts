@@ -1,5 +1,6 @@
 // Handoffs store versioned pointers to shared evidence. Resolve them for the
 // actual participants each time the brief is opened or supplied to a worker.
+import { openedBy } from './side-origin.ts'
 import { chainBriefs } from './lead-brief.ts'
 import { requestFiles, type RequestFiles } from './request-files.ts'
 import type { Pack } from './store.ts'
@@ -95,7 +96,7 @@ export function consultationReplies(p: Pack, task: string, ids: string[], audien
        and not exists(select 1 from hidden_messages where event=e.id)
        and not expired_task(source.id)
      order by e.rowid`,
-    JSON.stringify(ids), task,
+    JSON.stringify(ids), openedBy(p, p.one('select * from tasks where id=?', task)).id,
   )
   const results = p.rows(`select e.id,json_extract(e.body,'$.text') text,child.input,child.id task,s.id segment,
     child.owner author,step.read_only readOnly

@@ -1,7 +1,7 @@
 import { PanelRight, Reply, X } from 'lucide-react'
 import { quoteSnippet } from '../reply-preview'
 import { DraftAttachments } from '../FileUploads'
-import type { ChatAppsState } from './useChatApps'
+import type { ComposerApps } from './useChatApps'
 import type { ComposerDraftState } from './useComposerDraft'
 import type { FileDraftsState } from './useFileDrafts'
 import type { TranscriptViewState } from './useTranscriptView'
@@ -17,11 +17,11 @@ export function DraftTray({
   agentApps,
 }: {
   shell: ShellState
-  view: TranscriptViewState
+  view: Pick<TranscriptViewState, 'composer' | 'jumpToChatMessage'>
   compose: ComposerDraftState
   attachments: FileDraftsState
-  lineup: ChatTimelineEntriesState
-  agentApps: ChatAppsState
+  lineup: Pick<ChatTimelineEntriesState, 'timeline'>
+  agentApps: ComposerApps
 }) {
   const { member } = shell
   const { composer, jumpToChatMessage } = view

@@ -21,6 +21,7 @@ let app: Awaited<ReturnType<typeof launchDesktop>> | undefined
 const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side sessions proof')
 try {
   const thread = p.agent('Bolt', 'Engineer', 'B', { provider: 'ollama', model: 'fixture' })
+  p.agent('Maya', 'Designer', 'M', { provider: 'ollama', model: 'fixture' })
   p.run('update pack set paused=1')
   setSideSessions(p, true)
   p.tx(() => {
@@ -113,11 +114,15 @@ try {
   await start('Flaky importer test has a known cause')
   await expect(lines).toHaveCount(3, { timeout: 20_000 })
   set(parser, 'waiting_for_event', { missing: 'The checks on the parser fix' })
-  await expect(strip.getByText('The checks on the parser fix')).toBeVisible({ timeout: 20_000 })
+  await expect(strip.getByText(/^waiting until /)).toBeVisible({ timeout: 20_000 })
+  await expect(strip.getByText('The checks on the parser fix')).toHaveCount(0)
   await shot('strip-3')
 
   const stuck = await start('The staging database has the new index')
-  set(stuck, 'waiting_for_event', { missing: 'Access to the staging database', stuck: true })
+  set(stuck, 'waiting_for_event', {
+    missing: 'Access to the staging database. ' + 'Head 5f3c9a1e, run 4417, lane b2. '.repeat(20),
+    stuck: true,
+  })
   const asks = await start('Ana has answered about the invoice')
   p.event(asks.thread, null, asks.member, 'text', { text: 'Which address should I use for Ana?' })
   set(asks, 'waiting_for_input')
@@ -132,7 +137,19 @@ try {
   await page.keyboard.press('Enter')
   const panel = page.getByRole('complementary', { name: 'Side session' })
   await expect(panel.getByRole('heading', { name: stuck.goal })).toBeVisible()
-  await expect(panel.getByText('Access to the staging database')).toHaveCount(1)
+  await expect(panel.getByText('It can go on once the Pack is resumed')).toBeVisible()
+  const note = panel.getByText('Access to the staging database')
+  await expect(note).toBeHidden()
+  // With the Pack running, a message starts it. Everything else is put to sleep first, so no model is called.
+  p.run("update tasks set state='waiting_for_event' where state='queued'")
+  p.run('update pack set paused=0')
+  await expect(panel.getByText('Send a message to start it again')).toBeVisible({ timeout: 20_000 })
+  await shot('stuck-dark')
+  p.run('update pack set paused=1')
+  await panel.getByText('own note').focus()
+  await page.keyboard.press('Enter')
+  await expect(note).toBeVisible()
+  await shot('stuck-note-dark')
   const box = panel.getByRole('textbox', { name: 'Message this side session' })
   await box.fill('Use the read replica')
   await box.press('Enter')
@@ -195,6 +212,230 @@ try {
   await expect(panel.locator('.side-now')).toHaveText('Stopped', { timeout: 20_000 })
   await page.keyboard.press('Escape')
 
+  // Its record reads like the main chat: work in groups, the current step, and a question answered in place.
+  const chat = await start('The release notes list every change since 0.9')
+  const job = p.one('select * from tasks where root=?', chat.root)
+  const segment = randomUUID()
+  const call = (tool: string, outcome: string, summary = '') => {
+    const id = randomUUID()
+    p.run(
+      "insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome) values(?,'agent',?,'default',?,?,?,?,'core',1,?,?)",
+      id,
+      job.owner,
+      chat.thread,
+      segment,
+      job.root,
+      tool,
+      Date.now(),
+      outcome,
+    )
+    if (outcome !== 'running')
+      p.run(
+        "insert into side_calls(invocation,side,task,tool,input,result,outcome,summary,at) values(?,?,?,?,'','',?,?,?)",
+        id,
+        chat.id,
+        job.id,
+        tool,
+        outcome,
+        summary,
+        Date.now(),
+      )
+  }
+  const say = (text: string) => p.event(chat.thread, job.id, job.owner, 'text', { text })
+  let question = ''
+  // The record is in the order things happened.
+  const later = () => page.waitForTimeout(5)
+  p.run('insert into segments(id,thread,task) values(?,?,?)', segment, chat.thread, job.id)
+  await later()
+  call('source.read', 'ok', 'Read 40 lines')
+  await later()
+  call('computer.run', 'ok', 'Command exited with code 0')
+  await later()
+  call('github.pr', 'stale', 'Nothing was changed. There are new messages you had not read.')
+  await later()
+  p.event(chat.thread, job.id, 'system', 'task_continuation', {
+    token: 'side-wait/1',
+    text: 'The time you set has come.',
+  })
+  await later()
+  call('team.consult', 'denied', 'This was not an access problem.')
+  await later()
+  call('computer.run', 'failed', 'Command exited with code 1')
+  await later()
+  say('Two changes were missing. I added both, with a link to each pull request.')
+  await later()
+  call('workspace.edit', 'ok', 'Edited 1 file')
+  p.run("update tasks set state='running' where id=?", job.id)
+  await later()
+  call('source.read', 'running')
+  await lines.filter({ hasText: chat.goal }).click()
+  const record = panel.getByRole('log')
+  await expect(record.getByText('Worked · 6 steps')).toBeVisible({ timeout: 20_000 })
+  await expect(record.getByText('Reading project files…')).toBeVisible({ timeout: 20_000 })
+  await expect(record.getByText('Command exited with code 1')).toBeHidden()
+  await shot('chat-working')
+  await record.getByText('Worked · 6 steps').focus()
+  await page.keyboard.press('Enter')
+  await expect(record.getByText('Command exited with code 1')).toBeVisible()
+  await expect(record.getByText('Woke up to check again')).toBeVisible()
+  for (const inner of ['Nothing was changed', 'The time you set', 'not an access problem', 'exited with code 0'])
+    await expect(record.getByText(inner)).toHaveCount(0)
+  await shot('chat-steps')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot('chat-steps-dark')
+  p.tx(() => {
+    p.run("update kit_activity set outcome='ok',finished=? where run=? and outcome='running'", Date.now(), segment)
+    question = p.askOwner(job, 'Should I leave out [internal changes](https://example.com/list) like `ci`?', [
+      'Leave them out',
+      'Keep them',
+    ])
+    p.run("update tasks set state='waiting_for_input' where id=?", job.id)
+  })
+  const option = record.getByRole('button', { name: 'Leave them out' })
+  await expect(option).toBeVisible({ timeout: 20_000 })
+  await shot('chat-question-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await shot('chat-question')
+  await box.focus()
+  await page.keyboard.type('First line')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('Second line')
+  await expect(box).toHaveValue('First line\nSecond line')
+  await shot('chat-two-lines')
+  await box.fill('')
+  await page.setViewportSize({ width: 620, height: 700 })
+  await shot('chat-question-narrow')
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await option.focus()
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() => p.one('select state from cards where id=?', question).state, { timeout: 15_000 })
+    .toBe('submitted')
+  await expect(record.getByText('Leave them out').first()).toBeVisible()
+  await shot('chat-answered')
+
+  // The panel writes with the chat's own composer: tags, replies and files, each kept apart from the chat's.
+  const chatBox = page.locator('.chat-composer-dock .composer')
+  const sideBox = panel.locator('.composer')
+  const sent = () =>
+    p
+      .rows("select id,kind,body from events where thread=? and author='owner' order by rowid", chat.thread)
+      .map((row) => ({ id: row.id, kind: row.kind, ...JSON.parse(row.body) }))
+  await expect(panel.getByText('Start a new task')).toHaveCount(0)
+  await box.pressSequentially('Ask @Ma')
+  await expect(panel.getByRole('option', { name: /Maya/ })).toBeVisible()
+  await shot('compose-mention')
+  await box.press('Enter')
+  await expect(box).toHaveValue('Ask @Maya ')
+  await box.pressSequentially('for the colours')
+  await box.press('Enter')
+  await expect(record.getByText('for the colours')).toBeVisible({ timeout: 20_000 })
+  await expect(box).toHaveValue('')
+  assert.equal(sent().at(-1).mentions[0].name, 'Maya')
+
+  await record.getByText('Two changes were missing').click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: 'Message actions' })
+  await expect(menu.getByRole('menuitem')).toHaveText(['Reply', 'Copy message'])
+  await menu.getByRole('menuitem', { name: 'Copy message' }).click()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  await record.getByText('Two changes were missing').click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Reply' }).click()
+  await expect(sideBox.getByRole('group', { name: 'Reply preview' })).toContainText('Bolt')
+  await expect(chatBox.getByRole('group', { name: 'Reply preview' })).toHaveCount(0)
+  await expect(box).toBeFocused()
+  await box.press('Escape')
+  await expect(sideBox.getByRole('group', { name: 'Reply preview' })).toHaveCount(0)
+  await expect(panel).toBeVisible()
+  await record.getByText('Two changes were missing').click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Reply' }).click()
+  await box.fill('Which two?')
+  await shot('compose-reply')
+  await box.press('Enter')
+  await expect(record.getByRole('button', { name: /Jump to original message from Bolt/ })).toBeVisible({
+    timeout: 20_000,
+  })
+  await expect(sideBox.getByRole('group', { name: 'Reply preview' })).toHaveCount(0)
+  assert.match(sent().at(-1).quote.text, /Two changes were missing/)
+
+  const drop = (target: typeof box, name: string) =>
+    target.evaluate((element, name) => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File(['Dropped ' + name], name, { type: 'text/plain' }))
+      for (const type of ['dragenter', 'dragover', 'drop'])
+        element.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }))
+    }, name)
+  await record.evaluate((element) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['x'], 'x.txt'))
+    for (const type of ['dragenter', 'dragover'])
+      element.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByText('Drop into this message')).toHaveCount(1)
+  await expect(sideBox).toHaveClass(/drop-target/)
+  await expect(page.getByText('Drop files here')).toHaveCount(0)
+  await shot('compose-dropping')
+  await drop(record, 'side.txt')
+  await expect(sideBox.getByText('side.txt')).toBeVisible()
+  await expect(chatBox.getByText('side.txt')).toHaveCount(0)
+  await drop(composer, 'main.txt')
+  await expect(chatBox.getByText('main.txt')).toBeVisible()
+  await expect(sideBox.getByText('main.txt')).toHaveCount(0)
+  await panel
+    .getByLabel('Choose side session files')
+    .setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: png }])
+  await expect(sideBox.getByText('shot.png')).toBeVisible()
+  await expect(chatBox.getByText('shot.png')).toHaveCount(0)
+  await box.fill('Both notes are in here')
+  await composer.fill('Still my own draft')
+  await shot('compose-files')
+
+  // A send that fails keeps everything, also when the panel is closed, and goes out once.
+  const before2 = sent().length
+  p.db.exec("create trigger refuse before insert on events begin select raise(abort,'The disk is full.'); end")
+  await box.press('Enter')
+  await expect(panel.getByRole('alert')).toContainText('The disk is full. Check', { timeout: 20_000 })
+  await expect(box).toHaveValue('Both notes are in here')
+  await expect(sideBox.getByText('side.txt')).toBeVisible()
+  await expect(sideBox.getByText('shot.png')).toBeVisible()
+  await shot('compose-failed')
+  await page.setViewportSize({ width: 620, height: 700 })
+  await shot('compose-failed-narrow')
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await panel.getByRole('button', { name: 'Close' }).click()
+  await lines.filter({ hasText: chat.goal }).click()
+  await expect(box).toHaveValue('Both notes are in here')
+  await expect(sideBox.getByText('side.txt')).toBeVisible()
+  p.db.exec('drop trigger refuse')
+  await panel.getByRole('button', { name: 'Send' }).click()
+  await expect(record.getByRole('button', { name: /side\.txt/ })).toBeVisible({ timeout: 20_000 })
+  await expect(box).toHaveValue('')
+  await expect(sideBox.getByText('side.txt')).toHaveCount(0)
+  const [caption, upload, ...extra] = sent().slice(before2)
+  assert.deepEqual(extra, [])
+  assert.equal(caption.text, 'Both notes are in here')
+  assert.equal(upload.captionEvent, caption.id)
+  assert.deepEqual(
+    upload.files.map(({ name }: { name: string }) => name),
+    ['side.txt', 'shot.png'],
+  )
+  await expect(composer).toHaveValue('Still my own draft')
+  await expect(chatBox.getByText('main.txt')).toBeVisible()
+  // Hidden labels in either list may not make the window itself scroll.
+  assert.deepEqual(
+    await page.locator('.app').evaluate((app) => [app.scrollTop, app.scrollHeight - app.clientHeight]),
+    [0, 0],
+  )
+  await shot('compose-sent')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot('compose-sent-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await record.getByRole('button', { name: /side\.txt/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Attachment preview' }).getByText('Dropped side.txt')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await chatBox.getByRole('button', { name: /Remove main\.txt/ }).click()
+  await composer.fill('')
+  await panel.getByRole('button', { name: 'Close' }).click()
+
   while (p.one('select count(*) n from side_sessions where closed is null').n < limits.openSideSessions)
     await page.evaluate(
       ([pack, thread]) =>
@@ -226,7 +467,7 @@ try {
   await expect(tray.getByText('notes.txt')).toBeVisible()
   await expect(tray.getByText('shot.png')).toBeVisible()
   await shot('files-refused')
-  assert.equal(p.one("select count(*) n from events where kind='upload'").n, 0)
+  assert.equal(p.one("select count(*) n from events where kind='upload' and thread=?", thread).n, 0)
   await lines.nth(0).click()
   await panel.getByRole('button', { name: 'Bring back' }).click()
   await expect(panel.locator('.side-now')).toHaveText('Brought back', { timeout: 20_000 })
@@ -240,7 +481,7 @@ try {
   assert.deepEqual(given.images, [{ type: 'image', mimeType: 'image/png', data: png.toString('base64') }])
   await shot('files-sent')
   console.log(
-    'PASS strip, typing without movement, order, /side, record, message, bring back, stop, files and a refused start',
+    'PASS strip, typing without movement, order, /side, record, steps, live step, question, message, tags, reply, dropped files, a failed send, bring back, stop, files and a refused start',
   )
 } catch (error) {
   if (shots) await (await app?.firstWindow())?.screenshot({ path: join(shots, 'failed.png') })

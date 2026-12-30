@@ -15,6 +15,10 @@ type Status = {
 const cached = new WeakMap<Pack, Map<string, Status>>()
 const exec = promisify(execFile)
 const ttl = 10 * 60_000
+// An open pull request leaves draft, merges or closes at any moment. Reads without a sign-in are rationed, so those keep.
+const openTtl = 45_000
+const keepFor = (status: Status, signedIn: boolean) =>
+  status.state === 'Unavailable' ? 120_000 : signedIn && ['Open', 'Draft'].includes(status.state) ? openTtl : ttl
 // Other repositories can expose public status without presenting the Mac’s GitHub credentials.
 let publicWindow = 0,
   publicReads = 0,
@@ -77,7 +81,15 @@ export async function cachedGithubLinkStates(p: Pack, urls: string[]) {
   }
   return result
 }
-export async function githubLinkStates(p: Pack, input: unknown) {
+const askGithub = async (query: string) =>
+  (
+    await exec(await ghBin(), ['api', 'graphql', '-f', 'query=' + query], {
+      env: environment(),
+      timeout: 8000,
+      maxBuffer: 200000,
+    })
+  ).stdout
+export async function githubLinkStates(p: Pack, input: unknown, ask = askGithub) {
   const urls = z.array(z.string().max(500)).max(32).parse(input)
   const refs = urls.map(githubItemLink).filter((r) => r !== undefined)
   const cache = cached.get(p) ?? new Map<string, Status>()
@@ -85,18 +97,6 @@ export async function githubLinkStates(p: Pack, input: unknown) {
   const result: Record<string, Status> = {}
   const now = Date.now(),
     { homebase } = storedWorkspace(p)
-  const pending = refs.filter((r) => {
-    const hit = cache.get(homebase + ' ' + r.url)
-    if (
-      hit &&
-      now - hit.checked < (hit.state === 'Unavailable' ? 120000 : ttl)
-    ) {
-      result[r.url] = hit
-      return false
-    }
-    return true
-  })
-  if (!pending.length) return result
   const allowed = new Set(
     p
       .rows(
@@ -111,6 +111,15 @@ export async function githubLinkStates(p: Pack, input: unknown) {
       AbortSignal.timeout(4000),
     ).catch(() => []))
       if (remote.github) allowed.add(remote.github.toLowerCase())
+  const pending = refs.filter((r) => {
+    const hit = cache.get(homebase + ' ' + r.url)
+    if (hit && now - hit.checked < keepFor(hit, allowed.has(r.repo))) {
+      result[r.url] = hit
+      return false
+    }
+    return true
+  })
+  if (!pending.length) return result
   const local = pending.filter((r) => allowed.has(r.repo))
   let data: Record<string, any> = {}
   if (local.length) {
@@ -129,12 +138,7 @@ export async function githubLinkStates(p: Pack, input: unknown) {
       )
     })
     try {
-      const { stdout } = await exec(
-        await ghBin(),
-        ['api', 'graphql', '-f', 'query=query {' + fields.join(' ') + '}'],
-        { env: environment(), timeout: 8000, maxBuffer: 200000 },
-      )
-      data = JSON.parse(stdout).data ?? {}
+      data = JSON.parse(await ask('query {' + fields.join(' ') + '}')).data ?? {}
     } catch (e) {
       try {
         data = JSON.parse(String((e as { stdout?: string }).stdout)).data ?? {}

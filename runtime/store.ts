@@ -941,6 +941,15 @@ export class Pack {
       union all select 1 from slack_conversations s join app_threads h on h.id=s.home
       where s.thread=? and ?=1 and instr(s.team,':')=0 and h.peer is null and not exists(select 1 from groups where id=h.id)`,thread,thread,thread,Number(pairedSlack)).length > 0
   }
+  /** The message in this chat a reply answers, as it is saved with the reply. */
+  quoted(thread: string, id: string) {
+    const source = this.rows(`select author,body from events where thread=? and id=? and kind='text'
+      and not exists(select 1 from hidden_messages h where h.event=events.id)
+      and not expired_task(events.task)
+      and not context_expired(json_extract(events.body,'$.segment'))`, thread, id)[0]
+    if (!source) throw Error('The selected message is no longer available in this conversation.')
+    return { id, author: source.author, text: String(JSON.parse(source.body).text).slice(0, 160) }
+  }
   message(
     thread: string,
     text: string,
@@ -953,12 +962,7 @@ export class Pack {
     foreground?: { accept?: (member: string, body: Record<string, unknown>) => never; source?: string; requestKey?: string; mentions?: AgentMention[]; teamMessages?: boolean; connectedOwner?: boolean; peopleOwner?: boolean },
     groupRecipient?: string,
   ) {
-    const sourceMessage = replyTo && this.rows(`select author,body from events where thread=? and id=? and kind='text'
-      and not exists(select 1 from hidden_messages h where h.event=events.id)
-      and not expired_task(events.task)
-      and not context_expired(json_extract(events.body,'$.segment'))`, thread, replyTo)[0]
-    if (replyTo && !sourceMessage) throw Error('The selected message is no longer available in this conversation.')
-    const quote = sourceMessage ? { id: replyTo, author: sourceMessage.author, text: String(JSON.parse(sourceMessage.body).text).slice(0, 160) } : copiedQuote
+    const quote = replyTo ? this.quoted(thread, replyTo) : copiedQuote
     const ownerEvent = (task: string, body: Record<string,unknown>) => {
       if (!foreground?.source) return this.event(thread,task,'owner','text',{
         ...body,

@@ -1,6 +1,6 @@
 import { commandLineLosses, setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
 import { ownerToSide } from '../side-work.ts'
-import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone } from '../side-owner.ts'
+import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone, sideOnlyMessage } from '../side-owner.ts'
 import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
 import { answerable } from '../answerable.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
@@ -254,7 +254,13 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           throw Error('Send the request from Chief’s chat in Command Center.')
         const thread = slack ? slackConversation(p, rt.slackWorkspace.parse(a.team), home) : home
         const side = slack ? undefined : sideOfThread(p, thread)
-        if (side) return ownerToSide(p, side, uid(a.key), rt.str(a.text), a.peopleOwner === true)
+        if (side) {
+          if (a.den !== undefined || a.draft || a.recipient || a.groupRecipient || a.appSelection || a.incomingShare || a.linkedMessage)
+            throw new SideRefused(sideOnlyMessage)
+          const quote = a.replyTo === undefined ? copiedChatQuote.optional().parse(a.copiedQuote) : p.quoted(thread, uid(a.replyTo))
+          return ownerToSide(p, side, uid(a.key), rt.str(a.text), {
+            peopleOwner: a.peopleOwner === true, connectedOwner: a.connectedOwner === true, quote})
+        }
         if (!slack) p.one('select id from app_threads where id=?', thread)
         const key = uid(a.key)
         const text=rt.str(a.text)

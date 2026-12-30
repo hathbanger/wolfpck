@@ -224,6 +224,12 @@ export async function runCommand(
             /* Group already exited. */
           }
         }
+        // A process that left the group can hold the pipes open for as long as it lives.
+        if (deadline.aborted)
+          setTimeout(() => {
+            child.stdout.destroy()
+            child.stderr.destroy()
+          }, 1000).unref()
       }
       const collect = (chunks: Buffer[], data: Buffer) => {
         bytes += data.length

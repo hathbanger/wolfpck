@@ -7,12 +7,15 @@ import type { Principal, Row } from './toolkit/contracts.ts'
 // counts as read once that run makes a later call or finishes. A run that dies in between has read nothing.
 
 const roomFor = 30_000
-const fields = `rowid position,author,json_extract(body,'$.text') text,json_extract(body,'$.steer') steer,at`
-const visible = `kind='text' and id not in (select event from hidden_messages)`
+const fields = `id,rowid position,author,json_extract(body,'$.text') text,json_extract(body,'$.steer') steer,
+  json_extract(body,'$.quote.text') quote,at,(select json_group_array(json_extract(f.value,'$.name'))
+    from events u, json_each(u.body,'$.files') f where u.thread=events.thread and u.kind='upload' and u.author='owner'
+      and (u.id=events.id or json_extract(u.body,'$.captionEvent')=events.id)) files`
+const visible = `id not in (select event from hidden_messages)`
 
 const fromOwner = (p: Pack, side: SideSession, after: number) =>
   p.rows(
-    `select ${fields} from events where thread=? and rowid>? and author='owner' and ${visible} order by rowid`,
+    `select ${fields} from events where thread=? and rowid>? and author='owner' and kind='text' and ${visible} order by rowid`,
     side.parent,
     after,
   )
@@ -23,22 +26,24 @@ export const unreadMessages = (p: Pack, side: SideSession, after = side.heard) =
     after,
   )
 
-const plain = ({ author, text, at, steer }: Row) => ({
+const plain = ({ author, text, at, steer, quote, files }: Row) => ({
   at: new Date(at).toISOString(),
   from: author === 'owner' ? 'owner' : 'your main session',
-  text,
+  ...(text && { text }),
+  ...(quote && { inReplyTo: quote }),
+  ...(files !== '[]' && { files: JSON.parse(files) }),
   ...(steer && { changed: JSON.parse(steer) }),
 })
 
 /** The oldest first, so what does not fit is newer than everything that was shown. */
 function fitting(rows: Row[], room: number) {
   let used = 0
-  const over = rows.findIndex((row, at) => (used += String(row.text).length) > room && at > 0)
+  const over = rows.findIndex((row, at) => (used += String(row.text ?? '').length) > room && at > 0)
   return over < 0 ? rows : rows.slice(0, over)
 }
 
 /** Everything it has not read, or with onlyNew what this run was not given either. */
-export function giveNews(p: Pack, side: SideSession, run: string, onlyNew = false) {
+export function giveNews(p: Pack, side: SideSession, run: string, onlyNew = false, midStep = true) {
   const given = onlyNew && side.given_run === run
   const after = {
     owner: given ? Math.max(side.seen_owner, side.given_owner) : side.seen_owner,
@@ -59,6 +64,8 @@ export function giveNews(p: Pack, side: SideSession, run: string, onlyNew = fals
   const left = waiting.owner.length - owner.length + waiting.messages.length - messages.length
   return {
     ...(messages.length && { messages: messages.map(plain) }),
+    ...(messages.some(({ files }) => files !== '[]') &&
+      midStep && { filesOpen: 'The files open in your next step, which starts as soon as this one ends.' }),
     ...(owner.length && { ownerInMainChat: owner.map(plain) }),
     ...(left && { more: `${left} newer messages did not fit. They come with your next call, before any change.` }),
   }

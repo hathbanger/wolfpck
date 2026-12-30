@@ -15,6 +15,7 @@ readOnlyEffects,
 type Row
 } from '../contracts.ts'
 import { publicBase } from '../../pages.ts'
+import { inOwnChat, signedMessages } from '../../side-origin.ts'
 import { sendMailInput } from '../../agentmail.ts'
 import { access,broker,type InvokeState } from '../host.ts'
 
@@ -107,13 +108,11 @@ export async function slackPostTool(inv: InvokeState): Promise<void> {
 
 export async function peopleLookupTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "people.invite" | "people.lookup" | "people.remember" | "people.suggest"
-      const owner = inv.p.rows(`select e.id, json_extract(e.body,'$.text') text, m.name
-        from segments s join events e on e.task=s.task and e.thread=s.thread
-        join app_threads chat on chat.id=s.thread and chat.peer is null
-        join active_agents m on m.id=chat.owner
-        where s.id=? and s.thread=? and chat.owner=? and e.author='owner' and e.kind='text'
-          and (json_extract(e.body,'$.peopleOwner')=1 or json_extract(e.body,'$.slackOwnerDM')=1) and not exists(select 1 from groups where id=chat.id)
-        order by e.rowid limit 1`, inv.c.run,inv.c.session,inv.c.member)[0]
+      const asker = inv.p.rows(`select t.*,m.name from segments s join tasks t on t.id=s.task join active_agents m on m.id=t.owner
+        where s.id=? and s.thread=? and t.owner=? and t.parent is null`,
+        inv.c.run,inv.c.session,inv.c.member)[0]
+      const said = asker && inOwnChat(inv.p,asker) ? signedMessages(inv.p,asker,true).map(({id,body}) => ({id,text:JSON.parse(body).text,name:asker.name})) : []
+      const owner = t === 'people.suggest' ? said.find(({text,name}) => typeof text === 'string' && requestsPersonSuggestion(text,name)) ?? said[0] : said[0]
       if (!owner) throw new KitError('denied','Use People from a direct owner conversation.')
       const root = join(inv.p.dir,'..','..')
       if (t === 'people.invite') {

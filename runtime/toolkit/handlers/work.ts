@@ -1,3 +1,4 @@
+import { openedBy } from '../../side-origin.ts'
 import type { ToolHandler } from './index.ts'
 import { swarmBoard } from '../../swarm-board.ts'
 import { jobCoordination } from '../../job-coordination.ts'
@@ -38,15 +39,17 @@ export async function assignmentBriefTool(inv: InvokeState): Promise<void> {
           // A normal owner request also has a brief. Recover only the visible
           // directive in the currently running conversation, never earlier chat
           // history, a hidden request, or an unselected source attachment.
+          // A side session's request is the one it was started for. Its goal may be an agent's wording.
+          const opened = openedBy(inv.p, inv.p.one('select * from tasks where id=?',task.id))
           const events = inv.p.rows(`select id,author,json_extract(body,'$.text') text from events
             where task=? and thread=? and kind='text' and json_type(body,'$.text')='text'
             and not exists(select 1 from hidden_messages h where h.event=events.id)
             and (author='owner' or (author='system' and (json_type(body,'$.chiefAssignment') is not null
               or json_type(body,'$.alphaAssignment') is not null or json_extract(body,'$.workBrief')=1)))
-            order by rowid`,task.id,inv.c.session)
+            order by rowid`,opened.id,opened.thread)
           text = events.map(event=>event.text).join('\n\n')
           if (text) {
-            origin={task:task.id,thread:inv.c.session,events:events.map(event=>({id:event.id,author:event.author}))}
+            origin={task:opened.id,thread:opened.thread,events:events.map(event=>({id:event.id,author:event.author}))}
             inv.result.summary='Read the current visible directive. There is no Pack builder assignment brief in this session.'
           }
         }

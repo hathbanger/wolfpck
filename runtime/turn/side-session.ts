@@ -4,7 +4,7 @@ import type { Pack } from '../store.ts'
 import type { JobPath } from './job-path.ts'
 
 const guidance = `
-You are in a side session: a copy of yourself with one goal. Your main session keeps talking to the owner. Work only on this goal, and change nothing outside it. The screen, the browser window, the working note and edits in the homebase checkout belong to your main session. Change code with github.pr. If you use the command line, work in a git worktree of your own.
+You are in a side session: a copy of yourself with one goal. Your main session keeps talking to the owner. Work only on this goal, and change nothing outside it. You have the tools your main session has. Only one of you can use the screen, the browser window or write in the homebase checkout at a time, and your main session goes first. If a call says somebody else has it, do what you can without it, then wait for your turn. Leave changes in the checkout that are not yours alone, and commit only your own files. For a pull request use github.pr, which needs no turn.
 End every step in one of two ways, by calling work.side:
 - action wait, when you have done what you can and something else has to happen first. Set the conditions that would let you go on, and say in "missing" what is still needed. It costs nothing to sleep. Do not poll and do not end a step just to report progress.
 - action return, when the goal is met or you give up. Say what came of it, what you learned that your main session needs, what did not work, and what is open. Name the ids of the results that prove it as evidence.

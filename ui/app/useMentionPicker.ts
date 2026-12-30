@@ -12,7 +12,7 @@ export function useMentionPicker({
   readOnly,
 }: {
   shell: ShellState
-  view: TranscriptViewState
+  view: Pick<TranscriptViewState, 'composer'>
   compose: ComposerDraftState
   readOnly: boolean
 }) {

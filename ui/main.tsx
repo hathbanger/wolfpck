@@ -189,7 +189,7 @@ function App() {
       </main>
       {reviewTask && <ReviewExecution pack={pack} task={reviewTask} close={()=>setReviewTask('')} openWorkshop={()=>{setReviewTask('');void openWorkshop(true).catch(e=>E(e.message))}}/>}
       {apps.current && apps.current.placement!=='inline' && appView}
-      <SidePanels shell={shell} root={root} overlays={overlays} view={view} compose={compose} navigation={navigation} links={links} actions={actions} sittings={sittings} room={room} agentApps={agentApps} models={models} />
+      <SidePanels shell={shell} root={root} overlays={overlays} feed={feed} view={view} compose={compose} navigation={navigation} links={links} actions={actions} sittings={sittings} room={room} agentApps={agentApps} models={models} decisions={decisions} />
       {messageActions.actions}
       <Browse pack={pack} packName={data?.pack.name ?? 'this Pack'} agents={agents.map((a) => ({ id: String(a.id), name: String(a.name) }))} />
       <WorkspaceDialogs shell={shell} overlays={overlays} navigation={navigation} actions={actions} agentApps={agentApps} models={models} />

@@ -21,12 +21,35 @@ test('the strip keeps its height while somebody types', () => {
   assert.deepEqual([stripLines([], 2).lines, stripLines([], 2).more], [2, 0])
 })
 
-test('a line says what it waits for', () => {
-  assert.equal(sideWait({ state: 'sleeping', missing: 'The review' }), 'The review')
+test('a line says what it waits for, never what the session wrote to itself', () => {
+  const pull = (changes: string[], number?: number) => ({ on: 'pull_request', changes, number })
+  const line = (...waits: object[]) =>
+    sideWait({ state: 'sleeping', waits, note: 'Head 0a1b2c', missing: 'Head 0a1b2c' })
+  assert.equal(line(pull(['checks', 'review', 'head', 'merged'], 15508)), 'waiting for checks and reviews on #15508')
+  assert.equal(line(pull(['head', 'merged'], 7), { on: 'job' }), 'waiting for a change on #7 or a teammate')
+  const at = new Date()
+  at.setHours(15, 40)
+  assert.match(line({ on: 'time', at: at.toISOString() }), /^waiting until \S*3?:?\S*40/)
+  assert.match(
+    line(pull(['comment'], 7), { on: 'time', at: at.toISOString() }),
+    /^waiting for comments on #7, or until /,
+  )
+  assert.equal(line(), 'waiting for a message')
   assert.equal(
-    sideWait({ state: 'sleeping', waitingFor: [{ on: 'pull_request' }, { on: 'job' }] }),
-    'a pull request or a teammate',
+    sideWait({ state: 'needs you', question: '**Which** [one](https://example.com)?', lastSaid: 'Thinking' }),
+    'Which one?',
   )
   assert.equal(sideWait({ state: 'needs you', lastSaid: 'Which one?' }), 'Which one?')
-  assert.equal(sideWait({ state: 'working', missing: 'The review' }), '')
+  assert.equal(sideWait({ state: 'working', note: 'The review' }), '')
+})
+
+test('a stuck line offers a message only when that starts it again', () => {
+  const stuck = (more: object) => sideWait({ state: 'stuck', note: 'Head 0a1b2c', ...more })
+  assert.equal(stuck({ restart: 'message' }), 'Send a message to start it again')
+  assert.equal(
+    stuck({ restart: 'job-paused', heldBy: 'The release' }),
+    'On hold while “The release” is paused in the main chat',
+  )
+  for (const restart of ['pack-paused', 'unconfirmed', 'allowance', 'over'])
+    assert.doesNotMatch(stuck({ restart }), /message|0a1b2c|^$/)
 })

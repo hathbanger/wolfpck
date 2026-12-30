@@ -32,12 +32,14 @@ export function useFileDrafts({
   view,
   compose,
   navigation,
+  dropZone,
 }: {
   shell: ShellState
   overlays: OverlaysState
-  view: TranscriptViewState
+  view: Pick<TranscriptViewState, 'composer'>
   compose: ComposerDraftState
-  navigation: NavigationState
+  navigation: Pick<NavigationState, 'nav'>
+  dropZone?: string
 }) {
   const { data, thread, pack, E, active, page } = shell
   const { setPalette, setUploads } = overlays
@@ -153,7 +155,7 @@ export function useFileDrafts({
         fileBatch.files.filter((_, i) => i !== index),
       )
   }
-  const { dropping, fileTarget } = useFileDrop(receiveFiles, E)
+  const { dropping, fileTarget } = useFileDrop(receiveFiles, E, dropZone)
   return {
     pendingFile,
     fileBatch,

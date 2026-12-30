@@ -1,3 +1,4 @@
+import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance } from './job-budget-renewals.ts'
 import { renewSpentWindow } from './open-questions.ts'
@@ -5,6 +6,7 @@ import { forgetRefusals } from './refused-assignment.ts'
 import { pausedBy } from './paused-jobs.ts'
 import { expireSideCalls } from './side-calls.ts'
 import { unreadMessages } from './side-news.ts'
+import { SideRefused } from './side-origin.ts'
 import { bringBack, closeReturned, noteStuck } from './side-returns.ts'
 import {
   currentWait,
@@ -19,6 +21,7 @@ import {
   armConditions,
   describePull,
   metConditions,
+  unopenedFiles,
   nothingComes,
   progressMark,
   type ArmedCondition,
@@ -56,7 +59,7 @@ export function setWait(
   p.run("delete from side_returns where side=? and kind='return'", side.id)
   const last = p.rows('select * from side_waits where side=? order by id desc limit 1', side.id)[0]
   const progress = progressMark(p, scopeOf(side), conditions)
-  const answered = last && (JSON.parse(last.woken) as Woken[]).some(({ on }) => on === 'job' || on === 'message')
+  const answered = last && (JSON.parse(last.woken) as Woken[]).some(({ on }) => ['job', 'message', 'turn'].includes(on))
   const repeats = last && !answered && last.progress === progress ? last.repeats + 1 : 0
   p.run(
     'insert into side_waits(side,task,epoch,conditions,missing,progress,repeats,stuck,at) values(?,?,?,?,?,?,?,?,?)',
@@ -96,6 +99,8 @@ function resumeWaits(p: Pack, now: number) {
     })
 }
 
+const hasNews = (p: Pack, side: SideSession) => unreadMessages(p, side).length > 0 || unopenedFiles(p, side.thread)
+
 function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   let wait = p.rows(
     'select * from side_waits where side=? and slept is null and task=? and epoch=?',
@@ -105,6 +110,18 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   )[0]
   if (!wait) {
     // It ended its step with neither a wait nor a return. Work it handed out can still finish.
+    const news = hasNews(p, side)
+    // It was told somebody else has the screen, the browser or the homebase, so that is what it waits for.
+    const missed = missedTurns(
+      side.thread,
+      p.rows('select id from segments where task=? order by rowid desc limit 1', t.id)[0]?.id,
+    )
+    const taken = missed.filter((what) => turnTaken(p, side.member, side.thread, what, now))
+    const turns: WaitCondition[] = taken.length
+      ? taken.map((what) => ({ on: 'turn', what }))
+      : missed.length
+        ? [{ on: 'time', at: now }]
+        : []
     const jobs = p.rows(
       "select id from tasks where parent=? and state not in ('completed','cancelled','failed','blocked','interrupted')",
       t.id,
@@ -113,11 +130,16 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
       p,
       side,
       t as { id: string; epoch: number },
-      jobs.slice(0, 7).map(({ id }) => ({ on: 'job' as const, task: id as string })),
-      'The last step ended without saying what it waits for.',
+      [...jobs.slice(0, 7 - turns.length).map(({ id }) => ({ on: 'job' as const, task: id as string })), ...turns],
+      news
+        ? 'What arrived while the last step was ending.'
+        : missed.length
+          ? `Its turn with ${missed.map((what) => sharedName[what]).join(' and ')}.`
+          : 'The last step ended without saying what it waits for.',
       now,
     )
-    if (!jobs.length) p.run('update side_waits set stuck=1 where side=? and slept is null', side.id)
+    if (!jobs.length && !news && !missed.length)
+      p.run('update side_waits set stuck=1 where side=? and slept is null', side.id)
     wait = currentWait(p, side.id)!
   }
   p.finish(t, 'queued')
@@ -134,7 +156,7 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
     stopSide(p, current, stopped, now)
   } else if (current.stage === 'returning') closeReturned(p, current, t, text, now)
   // Something arrived after its last look. It goes on instead of closing over an unread message.
-  else if (reported && !unreadMessages(p, current).length) closeReturned(p, current, t, text, now)
+  else if (reported && !hasNews(p, current)) closeReturned(p, current, t, text, now)
   else {
     if (reported) p.run("delete from side_returns where side=? and kind='return'", side.id)
     fallAsleep(p, current, t, now)
@@ -144,6 +166,7 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
 function describe(woken: Woken) {
   if (woken.on === 'time') return 'The time you set has come.'
   if (woken.on === 'message') return 'There is a message for you.'
+  if (woken.on === 'turn') return `It is your turn with ${sharedName[woken.what]}.`
   if (woken.on === 'job') return `Job ${woken.task} ended: ${woken.state}.`
   return 'ended' in woken
     ? 'The watch on the pull request ended.'
@@ -156,7 +179,7 @@ function reasons(p: Pack, side: SideSession, wait: Row, now: number) {
   const met = metConditions(p, scopeOf(side), armed, now)
   if (!met.length || !wait.stuck) return met
   const moved = progressMark(p, scopeOf(side), armed) !== wait.progress
-  return met.filter((woken) => woken.on === 'job' || woken.on === 'message' || (woken.on === 'pull_request' && moved))
+  return met.filter((woken) => ['job', 'message', 'turn'].includes(woken.on) || (woken.on === 'pull_request' && moved))
 }
 
 function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number) {
@@ -340,16 +363,40 @@ export function endSide(p: Pack, side: SideSession, now = Date.now()) {
   else stopSide(p, side, stopped, now)
 }
 
+type OwnerWords = { peopleOwner: boolean; connectedOwner?: boolean; quote?: Row }
+
 /** What the owner writes in its chat is an owner message like any other. */
-export function ownerToSide(p: Pack, side: SideSession, key: string, text: string, peopleOwner: boolean) {
+export function ownerToSide(p: Pack, side: SideSession, key: string, text: string, from: OwnerWords) {
+  return deliverToSide(p, side, key, (task) =>
+    p.event(side.thread, task, 'owner', 'text', {
+      text,
+      requestKey: key,
+      ...(from.quote && { quote: from.quote }),
+      ...(from.peopleOwner && { peopleOwner: 1 }),
+      ...(from.connectedOwner && !from.quote && { ownerReportAuthorized: 1 }),
+    }),
+  )
+}
+
+/** Files for a side session, with or without a message. They belong to its one job, so every later step opens them. */
+export function filesToSide(
+  p: Pack,
+  side: SideSession,
+  key: string,
+  caption: string,
+  from: OwnerWords,
+  save: (task: string, message?: string) => string,
+) {
+  const message = caption ? ownerToSide(p, side, key, caption, from) : undefined
+  const task = sideTask(p, side).id
+  return message ? save(task, message) : deliverToSide(p, side, key, (job) => save(job))
+}
+
+function deliverToSide(p: Pack, side: SideSession, key: string, write: (task: string) => string) {
   const prior = p.rows('select result from commands where id=?', key)[0]
   if (prior) return prior.result as string
-  if (side.closed) throw Error('This side session has ended. Write in the main chat.')
-  const event = p.event(side.thread, sideTask(p, side).id, 'owner', 'text', {
-    text,
-    requestKey: key,
-    ...(peopleOwner && { peopleOwner: 1 }),
-  })
+  if (side.closed) throw new SideRefused('This side session has ended. Write in the main chat.')
+  const event = write(sideTask(p, side).id)
   p.run('insert into commands values(?,?)', key, event)
   restart(p, side)
   const held = pausedBy(p, sideTask(p, side).id)

@@ -8,7 +8,7 @@ test('the chat composer shrinks when an accepted attachment clears its wrapped c
   // textarea stand-in. React runs layout effects after committing the value.
   const read = (file: string) => readFileSync(new URL('../ui/app/' + file, import.meta.url), 'utf8')
   const source = read('useComposer.ts')
-  const value = read('ComposerDock.tsx').match(/ref=\{composer\}[\s\S]*?\bvalue=\{([^}]+)\}/)?.[1]
+  const value = read('ComposerBox.tsx').match(/ref=\{composer\}[\s\S]*?\bvalue=\{([^}]+)\}/)?.[1]
   const sizing = source.match(/useLayoutEffect\(\(\) => \{\n    const field = composer\.current[\s\S]*?\n  \}, \[[^\n]*\]\)/)?.[0]
   const declaration = source.match(/^  const composerValue = .+$/m)?.[0] ?? ''
   assert.ok(value && sizing, 'find the chat textarea value and layout effect')

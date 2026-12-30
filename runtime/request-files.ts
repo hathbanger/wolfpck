@@ -13,16 +13,18 @@ export type RequestFiles = { files: RequestFile[]; withdrawn: number }
 
 // A run that already has the files keeps them when only the lead's sources moved on.
 function ownerFiles(p: Pack, job: string, running: boolean): RequestFile[] {
+  // A side session has the files of the request that started it, and what the owner sent it since.
   const lead = openedBy(p, p.one('select * from tasks where id=?', job)).id
   const rows = p.rows(
     `select u.id event,u.body,said.id origin,said.body said,t.thread,t.root from tasks lead
-      join tasks t on t.root=lead.root and t.thread=lead.thread and t.owner=lead.owner and t.parent is null
+      join tasks t on t.owner=lead.owner and t.parent is null and (t.root=lead.root and t.thread=lead.thread or t.id=?)
       join active_threads h on h.id=t.thread
       join events u on u.task=t.id and u.thread=t.thread and u.author='owner' and u.kind='upload'
       join events said on said.id=json_extract(u.body,'$.captionEvent') and said.task=t.id and said.thread=t.thread
         and said.author='owner' and said.kind='text'
       where lead.id=? and lead.parent is null and (?=1 or not expired_task(t.id))
         and not exists(select 1 from hidden_messages where event in (said.id,u.id)) order by u.rowid`,
+    job,
     lead,
     Number(running),
   )

@@ -8,7 +8,7 @@ import { displayTime } from './display-time'
 import { workingPhrases } from './activity-phrases'
 import './conversation-task.css'
 
-function useTaskFeed(pack: string, task: string, running: boolean, version: number) {
+export function useTaskFeed(pack: string, task: string, running: boolean, version: number) {
   const target = useRef<HTMLElement>(null)
   const [visible, setVisible] = useState(false)
   const [items, setItems] = useState<TaskFeedItem[]>([])
@@ -110,8 +110,8 @@ const actionIcons = {
   code: Code2, coding: Code2, workspace: FolderOpen, routine: Clock3, docs: FileText,
 }
 
-function HistoryRow({ item }: { item: TaskFeedItem }) {
-  if (item.kind === 'update') return <li className="task-history-item"><MessageSquare className="task-history-kind" size={13} aria-hidden="true" /><span>{item.text}</span></li>
+export function HistoryRow({ item, icon: UpdateIcon = MessageSquare, note }: { item: TaskFeedItem; icon?: typeof MessageSquare; note?: string }) {
+  if (item.kind === 'update') return <li className="task-history-item"><UpdateIcon className="task-history-kind" size={13} aria-hidden="true" /><span>{item.text}</span></li>
   const group = item.tool.split('.')[0] as keyof typeof actionIcons
   const ActionIcon = Object.hasOwn(actionIcons, group) ? actionIcons[group] : Wrench
   const Outcome = item.outcome === 'ok' ? CircleCheck
@@ -119,7 +119,7 @@ function HistoryRow({ item }: { item: TaskFeedItem }) {
     : ['cancelled', 'interrupted'].includes(item.outcome) ? CirclePause
     : item.outcome === 'unknown' ? CircleHelp : CircleAlert
   return <li className="task-history-item" data-outcome={item.outcome}>
-    <ActionIcon className="task-history-kind" size={13} aria-hidden="true" /><span>{taskFeedLabel(item)}</span>
+    <ActionIcon className="task-history-kind" size={13} aria-hidden="true" /><span>{taskFeedLabel(item)}{note && <small className="task-history-note">{note}</small>}</span>
     <Outcome className="task-history-outcome" size={13} aria-hidden="true" />
   </li>
 }

@@ -1,3 +1,5 @@
+import { turnOf } from '../side-tool.ts'
+import { takeTurn } from '../../side-turns.ts'
 import type { ToolHandler } from './index.ts'
 import { fullAccessRun } from '../../full-access.ts'
 import { listCommands } from '../computer.ts'
@@ -455,6 +457,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       const {useWorkspace,source} = checkCommandSource(inv.p,inv.c,t,inv.a)
       const files: {path:string;body:string}[] = []
       let workspace: CommandWorkspace | undefined
+      let reading: string | undefined
       if (source) {
         running.get(inv.key)!.source = source.id
         inv.projectResources.add('source.read')
@@ -470,8 +473,12 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
             else excluded.push(s.location)
           }
           const held = !patch && commandHeld(inv.p,inv.c.root)
-          const writable = !held && canEditWorkspace(inv.p,inv.c)
-          if (patch && !writable) deny()
+          const mayWrite = !held && canEditWorkspace(inv.p,inv.c)
+          if (patch && !mayWrite) deny()
+          // While another chat of this agent has the homebase, a side session's command can read it and not write.
+          reading = !patch && mayWrite ? await takeTurn(turnOf(inv,'homebase',true),'homebase') : undefined
+          access(inv.p,inv.c,t)
+          const writable = mayWrite && !reading
           // Path limits on this agent cannot be enforced without the sandbox, so they keep it on.
           const full = !patch && writable && !excluded.length && fullAccessRun(inv.p,inv.c)
           workspace = {root,excluded,readOnly:!writable,...(writable && {gitDirs:await gitDirectories(root)}),...(full && {full})}
@@ -561,6 +568,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
         +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
         +(!patch && !webkit && !elsewhere && !workspace?.full && data.exitCode!==0 && !noMatches ? commandPermissionHint(data.log?.stderr ?? data.stderr) : '')
+      if (reading) inv.result.summary += `. ${reading} is using the homebase checkout, so this could not write there. To write, wait for {"on":"turn","what":"homebase"} with work.side.`
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
     }

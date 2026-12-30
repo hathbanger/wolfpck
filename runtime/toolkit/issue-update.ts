@@ -1,3 +1,4 @@
+import { openedBy, ownerMessages } from '../side-origin.ts'
 import { neverArrived, noteSend, settleEarlierSends, settleSend } from '../unknown-writes.ts'
 import { finishesPull } from '../apps/pr-finish.ts'
 import { checkReadOnlyAction, readOnlyEffects } from './contracts.ts'
@@ -140,13 +141,13 @@ async function earlierSlackPost(p: Pack, c: Principal, token: string, app: Slack
 function authorizesDraftRetirement(p: Pack, c: Principal, draft: string, replacement: string) {
   if (!c.privateAccess || c.goalRecipient || c.scheduled || c.care || readOnlyEffects(c) || c.monitorAssist) return false
   if (c.actor === 'owner' || finishesPull(p, c.run, c.member, draft)) return true
-  const ownerRequest = p.rows(`select t.input from segments s join tasks t on t.id=s.task
-    join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
+  const job = p.rows(`select t.* from segments s join tasks t on t.id=s.task
     join active_threads h on h.id=t.thread and h.peer is null
     where s.id=? and s.thread=? and t.owner=? and t.root=? and t.state='running' and t.parent is null
-    and json_extract(e.body,'$.text')=t.input and not exists(select 1 from groups where id=h.id) limit 1`,
+    and not exists(select 1 from groups where id=h.id) limit 1`,
     c.run,c.session,c.member,c.root,
-  )[0]?.input as string | undefined
+  )[0]
+  const ownerRequest = job && ownerMessages(p,job).map(({body}) => String(JSON.parse(body).text ?? '')).find(text => text === openedBy(p,job).input)
   if (!ownerRequest || !/^(?:please\s+)?(?:close|retire)\s+/i.test(ownerRequest.trim())) return false
   const urls = new Set((ownerRequest.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*\b/gi) ?? []).map(url => url.toLowerCase()))
   return urls.has(draft) && urls.has(replacement)

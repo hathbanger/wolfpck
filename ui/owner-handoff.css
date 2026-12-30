@@ -40,6 +40,7 @@
 
 .owner-handoff .handoff-next,
 .owner-handoff .handoff-answer {
+  position: relative;
   margin-block: 8px 0;
   color: var(--quiet);
   font-size: .88em;

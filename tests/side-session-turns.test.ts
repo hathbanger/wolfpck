@@ -217,7 +217,8 @@ test('the owner can write in it directly, once per message', async (t) => {
   const id = await f.start('Watch the build')
   await f.sleep()
   const key = randomUUID()
-  const write = () => f.p.tx(() => ownerToSide(f.p, f.side(id), key, 'Look at the nightly build too', true))
+  const write = () =>
+    f.p.tx(() => ownerToSide(f.p, f.side(id), key, 'Look at the nightly build too', { peopleOwner: true }))
   assert.equal(write(), write())
   assert.equal(wakeAt(f, 0), 1)
   await f.run((_, prompt) => {

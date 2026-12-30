@@ -112,6 +112,7 @@ export async function designFiles(files: File[]) {
 export function useFileDrop(
   onFiles: (files: File[], thread?: string) => void,
   fail: (error: string) => void,
+  zone?: string,
 ) {
   const [over, setOver] = useState<false | 'files' | 'credential'>(false)
   const [fileTarget, setFileTarget] = useState<string>()
@@ -130,7 +131,9 @@ export function useFileDrop(
         ? 'credential'
         : 'files'
     const localOwnsDrop = (e: DragEvent) =>
-      (e.target as Element)?.closest?.('[data-quick-agent-drop], [data-agent-builder-drop]')
+      zone
+        ? !(e.target as Element)?.closest?.(zone)
+        : (e.target as Element)?.closest?.('[data-quick-agent-drop], [data-agent-builder-drop], [data-side-drop]')
     function indicate(e: DragEvent) {
       if (localOwnsDrop(e)) {
         reset()
@@ -388,7 +391,7 @@ export function ChatAttachments({
 }: {
   event: Row
   pack: string
-  addText: (text: string) => void
+  addText?: (text: string) => void
   sendStored?: () => Promise<unknown>
   sendToChief?: () => void
 }) {
@@ -488,7 +491,7 @@ export function ChatAttachments({
               <small>Showing the first 6,000 characters.</small>
             )}
             <div className="actions">
-              {text && (
+              {text && addText && (
                 <Button
                   onClick={() => {
                     select(null)

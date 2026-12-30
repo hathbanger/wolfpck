@@ -74,6 +74,12 @@ export function noticeContent({
         </Button>
       )}
       {text}
+      {typeof e.body.detail === 'string' && (
+        <details>
+          <summary>Details</summary>
+          {e.body.detail}
+        </details>
+      )}
       {typeof e.body.side === 'string' && (
         <button type="button" className="side-record-link" onClick={() => shell.openSide(e.body.side)}>
           Open record

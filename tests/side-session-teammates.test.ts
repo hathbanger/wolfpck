@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { useSharingReader } from '../runtime/authority/sharing.ts'
-import { ownerStartsSide } from '../runtime/side-owner.ts'
+import { ownerStartsSide, showSide } from '../runtime/side-owner.ts'
 import { stopSide } from '../runtime/side-sessions.ts'
 import { endSide, ownerToSide, tickSides, wakeSides } from '../runtime/side-work.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
@@ -158,7 +158,7 @@ test('a goal the owner typed is the owner’s words, and so is what they write i
   const from = { peopleOwner: true, connectedOwner: false }
   f.p.tx(() => ownerStartsSide(f.p, f.thread, 'side/1', '/side Get the importer reviewed', from))
   const { id } = f.p.one('select id from side_sessions')
-  f.p.tx(() => ownerToSide(f.p, f.side(id), 'side/2', 'Start with the retry code', true))
+  f.p.tx(() => ownerToSide(f.p, f.side(id), 'side/2', 'Start with the retry code', { peopleOwner: true }))
   await f.run(async (call) => {
     const quote = async (member: string, topic: string) => {
       const sent = await f.consult(call, { member, mode: 'assign', topic })
@@ -181,7 +181,7 @@ test('a limit the owner set before or after the fork holds back a handoff', asyn
     ownerLimit(f.p, limit)
     if (when === 'main') f.p.event(f.thread, null, 'owner', 'text', { text: limit })
     await f.run(async (call) => {
-      if (when === 'side') f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), limit, true))
+      if (when === 'side') f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), limit, { peopleOwner: true }))
       // A new message holds the first change back until it was read.
       if (when === 'side')
         assert.equal((await f.consult(call, { mode: 'assign', note: 'Look at it' })).outcome, 'stale')
@@ -300,4 +300,22 @@ test('a session an earlier version blocked over a refusal sleeps on its saved wa
   tickSides(f.pack.p)
   assert.equal(f.state(id), 'sleeping')
   assert.equal(wakeSides(f.pack.p, Date.now() + 11 * 3600_000), 1)
+})
+
+test('a session that stopped over a refusal shows the owner why, and the exact reason beside it', async (t) => {
+  const f = team(t)
+  const id = await f.open()
+  deny(f)
+  for (const _ of [1, 2])
+    await f
+      .run(async (call) => {
+        assert.equal((await call('team.consult', refused)).outcome, 'denied')
+        return ''
+      })
+      .catch((error) => assert.match(String(error.message), /could not hand this work/))
+  assert.equal(f.state(id), 'stuck')
+  const stop = showSide(f.p, id).entries.find(({ type }) => type === 'error')!
+  assert.match(stop.text, /could not hand this work to a teammate/)
+  assert.doesNotMatch(stop.text, /team\.consult/)
+  assert.ok(stop.detail)
 })

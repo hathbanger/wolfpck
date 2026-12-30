@@ -27,11 +27,13 @@ function callEntry(call: Row) {
   }
 }
 
-/** Everything in the session's record, oldest first. Only reads, so it never wakes or changes the session. */
-export function sideEntries(p: Pack, side: SideSession) {
+type Recorded = { order: number; entry: Row; event?: { id: string; task: string | null } }
+
+/** The record with the event behind each message, for whoever shows it. */
+export function sideRecord(p: Pack, side: SideSession): Recorded[] {
   const events = p
     .rows(
-      `select e.rowid,e.author,e.kind,e.body,e.at,json_extract(e.body,'$.sideMessage') steered,coalesce((select 1 from hidden_messages where event=e.id),0) hidden,
+      `select e.rowid,e.id,e.task,e.author,e.kind,e.body,e.at,json_extract(e.body,'$.sideMessage') steered,coalesce((select 1 from hidden_messages where event=e.id),0) hidden,
         ${runRevoked("json_extract(e.body,'$.segment')")} revoked from events e where e.thread=? order by e.rowid`,
       side.thread,
     )
@@ -43,6 +45,7 @@ export function sideEntries(p: Pack, side: SideSession) {
       const { text, segment: _, ...rest } = JSON.parse(event.body)
       return {
         order: event.at,
+        event: { id: event.id, task: event.task },
         entry: {
           ...about,
           text,
@@ -74,8 +77,11 @@ export function sideEntries(p: Pack, side: SideSession) {
     order: row.at,
     entry: { type: row.kind, at: time(row.at), delivered: row.state === 'delivered', ...bodyOfReturn(p, side, row) },
   }))
-  return [...events, ...calls, ...waits, ...returns].sort((a, b) => a.order - b.order).map(({ entry }) => entry)
+  return [...events, ...calls, ...waits, ...returns].sort((a, b) => a.order - b.order)
 }
+
+/** Everything in the session's record, oldest first. Only reads, so it never wakes or changes the session. */
+export const sideEntries = (p: Pack, side: SideSession) => sideRecord(p, side).map(({ entry }) => entry)
 
 /** One page of the full record. Offset counts characters, so a very long entry is still read to its end. */
 export function readSide(p: Pack, side: SideSession, offset = 0) {

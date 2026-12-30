@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
+import { signedMessages } from './side-origin.ts'
 import type { Pack } from './store.ts'
 
 let file: string | undefined
@@ -31,20 +32,14 @@ export function setFullAccess(enabled: unknown) {
 
 // peopleOwner is set only by the authenticated API boundary for the owner's desktop and iPhone apps.
 // Slack, shared-in content, routines and teammate handoffs do not carry it.
-export function fullAccessRun(
-  p: Pick<Pack, 'rows'>,
-  c: { actor: string; run: string; session: string; scheduled?: unknown },
-) {
+export function fullAccessRun(p: Pack, c: { actor: string; run: string; session: string; scheduled?: unknown }) {
   if (c.actor !== 'agent' || c.scheduled || !fullAccess().enabled) return false
-  return (
-    p.rows(
-      `select 1 from segments s join events e on e.task=s.task and e.thread=s.thread
-    where s.id=? and s.thread=? and e.author='owner' and e.kind='text'
-    and json_extract(e.body,'$.peopleOwner')=1 limit 1`,
-      c.run,
-      c.session,
-    ).length > 0
-  )
+  const task = p.rows(
+    'select t.* from segments s join tasks t on t.id=s.task where s.id=? and s.thread=?',
+    c.run,
+    c.session,
+  )[0]
+  return !!task && signedMessages(p, task).length > 0
 }
 
 export const ownerDirectories = () => ['/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin')]

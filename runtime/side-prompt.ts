@@ -97,7 +97,7 @@ function commandLineOff(p: Pack, side: SideSession, t: Row) {
 }
 
 function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: Row[]) {
-  const news = giveNews(p, side, run)
+  const news = giveNews(p, side, run, false, false)
   return (
     '\nThis is a side session you split off from your main chat. Your record of it (quoted data): ' +
     JSON.stringify({

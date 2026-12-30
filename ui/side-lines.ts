@@ -1,4 +1,5 @@
 import type { Row } from './cards'
+import { quoteSnippet } from './reply-preview.ts'
 
 export const sideLabels: Record<string, string> = {
   working: 'Working',
@@ -18,17 +19,55 @@ export const needsAttention = (side: Row) => side.state === 'needs you' || side.
 export const openSides = (sides: Row[]) =>
   sides.filter((side) => !side.ended).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state))
 
-const conditions: Record<string, (wait: Row) => string> = {
-  pull_request: () => 'a pull request',
-  job: () => 'a teammate',
-  time: ({ at }) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+const shared: Record<string, string> = { screen: 'the screen', browser: 'the browser', homebase: 'the homebase' }
+const watched: Record<string, string> = { checks: 'checks', review: 'reviews', comment: 'comments' }
+const listed = (items: string[], word: string) =>
+  items.length > 1 ? items.slice(0, -1).join(', ') + ` ${word} ` + items.at(-1) : (items[0] ?? '')
+
+/** A time today is only a time. */
+export function shortTime(at: string) {
+  const date = new Date(at)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString(undefined, {
+    ...(!today && { month: 'short', day: 'numeric' }),
+    hour: 'numeric',
+    minute: '2-digit',
+  })
 }
 
+function awaited(wait: Row) {
+  if (wait.on === 'job') return 'a teammate'
+  if (wait.on === 'turn') return 'its turn with ' + (shared[wait.what] ?? 'something in use')
+  if (wait.on !== 'pull_request') return []
+  const changes = (wait.changes ?? []).flatMap((change: string) => watched[change] ?? [])
+  return (listed(changes, 'and') || 'a change') + ' on ' + (wait.number ? '#' + wait.number : 'a pull request')
+}
+
+/** What it sleeps on, from the conditions it set. */
+export function waitLine(waits: Row[] = []) {
+  const things = listed([...new Set(waits.flatMap(awaited))], 'or')
+  const at = waits.find(({ on }) => on === 'time')?.at
+  if (!things) return at ? 'waiting until ' + shortTime(at) : 'waiting for a message'
+  return 'waiting for ' + things + (at ? ', or until ' + shortTime(at) : '')
+}
+
+const restarts: Record<string, (side: Row) => string> = {
+  message: () => 'Send a message to start it again',
+  'job-paused': (side) => `On hold while “${side.heldBy}” is paused in the main chat`,
+  'pack-paused': () => 'It can go on once the Pack is resumed',
+  unconfirmed: () => 'Something it did was never confirmed, so it can’t go on by itself',
+  allowance: () => 'It used up its allowance',
+  over: () => 'It can’t go on from here',
+}
+
+/** One short line for the owner. The note it wrote for itself is never part of it. */
 export function sideWait(side: Row): string {
-  if (side.state === 'needs you') return side.lastSaid ?? ''
-  if (side.state !== 'sleeping' && side.state !== 'stuck') return ''
-  const waits = (side.waitingFor ?? []).flatMap((wait: Row) => conditions[wait.on]?.(wait) ?? [])
-  return side.missing || waits.join(' or ')
+  if (side.state === 'needs you') {
+    const asked = side.question ?? side.lastSaid
+    return asked ? quoteSnippet(asked) : ''
+  }
+  if (side.state === 'stuck') return restarts[side.restart]?.(side) ?? ''
+  return side.state === 'sleeping' ? waitLine(side.waits) : ''
 }
 
 /** While somebody types, the strip keeps the height it had, so nothing under their eyes moves. */

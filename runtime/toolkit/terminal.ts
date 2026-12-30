@@ -84,7 +84,14 @@ export function runTerminal({ command, args = [], cwd, stdin = '' }: TerminalInp
         return
       }
       kill('SIGTERM')
-      killTimer = setTimeout(() => kill('SIGKILL'), 1500)
+      killTimer = setTimeout(() => {
+        kill('SIGKILL')
+        // A process that left the group can hold the pipes open for as long as it lives.
+        setTimeout(() => {
+          child.stdout.destroy()
+          child.stderr.destroy()
+        }, 1000).unref()
+      }, 1500)
       killTimer.unref()
     }
     const finish = (result: TerminalResult) => {

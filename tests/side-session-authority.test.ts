@@ -82,7 +82,8 @@ test('a hold the owner writes after the fork wins, wherever they write it', asyn
     await f.fork('Merge #42', async (task, c, id) => {
       assert.equal(await merge(f, task), 'approved')
       if (where === 'main') f.say('Do not merge #42 yet')
-      else f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'Do not merge #42 yet', true))
+      else
+        f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'Do not merge #42 yet', { peopleOwner: true }))
       assert.equal(recordedMergeAuthority(f.p, task, pull), undefined, 'the saved answer no longer counts')
       assert.equal(await merge(f, task), 'held')
     })
@@ -135,7 +136,7 @@ test('the goal and brief are read as one handoff, which holds back only what cam
       assert.equal(await read(''), 'ask')
       assert.equal(await read('yes'), 'approved')
       quote = 'Go ahead and merge #42'
-      f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), quote, true))
+      f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), quote, { peopleOwner: true }))
       assert.equal(await read('no'), 'approved')
     },
     goal,
@@ -146,7 +147,7 @@ test('what the owner writes in the side session itself can approve', async (t) =
   const f = authority(t)
   await f.fork('Look after the importer', async (task, c, id) => {
     assert.equal(await merge(f, task), 'ask')
-    f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'Merge #42', true))
+    f.p.tx(() => ownerToSide(f.p, f.side(id), crypto.randomUUID(), 'Merge #42', { peopleOwner: true }))
     assert.equal(await merge(f, task), 'approved')
   })
 })

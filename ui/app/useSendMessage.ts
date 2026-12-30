@@ -8,7 +8,7 @@ import type { ComposerDraftState } from './useComposerDraft'
 import type { FileDraftsState, SavedFiles } from './useFileDrafts'
 import type { ShellState } from './useShell'
 import type { ChatEventsState } from './chatEvents'
-import type { ChatAppsState } from './useChatApps'
+import type { ComposerApps } from './useChatApps'
 import type { ActionsState } from './useActions'
 import type { PackSnapshotState } from './usePackSnapshot'
 import type { GroupRoomStateState } from './groupRoom'
@@ -25,14 +25,14 @@ export function useSendMessage({
   agentApps,
 }: {
   shell: ShellState
-  view: TranscriptViewState
+  view: Pick<TranscriptViewState, 'displayed' | 'setTranscriptFollow' | 'scroll' | 'transcriptMotion'>
   compose: ComposerDraftState
-  feed: PackSnapshotState
+  feed: Pick<PackSnapshotState, 'refresh'>
   attachments: FileDraftsState
-  actions: ActionsState
-  room: GroupRoomStateState
-  talk: ChatEventsState
-  agentApps: ChatAppsState
+  actions: Pick<ActionsState, 'act'>
+  room: Pick<GroupRoomStateState, 'groupRoom'>
+  talk?: Pick<ChatEventsState, 'events'>
+  agentApps: ComposerApps
 }) {
   const { thread, pack, data, E, council } = shell
   const { displayed, setTranscriptFollow, scroll, transcriptMotion } = view
@@ -66,7 +66,7 @@ export function useSendMessage({
   } = attachments
   const { act } = actions
   const { groupRoom } = room
-  const { events } = talk
+  const events = talk?.events
   const { apps } = agentApps
   function followAfterSend(sentThread: string) {
     if (displayed.current !== sentThread) return
@@ -104,7 +104,7 @@ export function useSendMessage({
       return true
     }
     let reservation: Awaited<ReturnType<typeof reserveComposerSend>> | undefined
-    if (!fileBatch && /^show (?:them|the variants) again[.!]?$/i.test(draft.trim())) {
+    if (events && !fileBatch && /^show (?:them|the variants) again[.!]?$/i.test(draft.trim())) {
       const last = [...events]
         .reverse()
         .find((e) => e.kind === 'card' && data?.cards.find((c: Row) => c.id === e.body.id)?.kind === 'choice')

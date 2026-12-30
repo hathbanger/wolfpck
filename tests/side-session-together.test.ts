@@ -131,30 +131,3 @@ test(
     assert.equal(new Set(readdirSync(here).map((pid) => readFileSync(join(here, pid), 'utf8'))).size, 3)
   },
 )
-
-test('what only one session can use at a time stays with the main session', (t) => {
-  const { p, jobs } = three(t)
-  const [main, side] = jobs.map((job) => {
-    const run = randomUUID()
-    p.run(
-      'insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',
-      run,
-      job.thread,
-      job.id,
-      '{}',
-      '{"workingWrite":true,"workingBase":"x"}',
-    )
-    return { job, run, c: agentPrincipal(p, job as never, run) }
-  })
-  const refused = ['desktop.app', 'computer.chrome', 'workspace.edit', 'workspace.push', 'work.watch'] as const
-  for (const tool of refused) {
-    assert.equal(sessionAllows({ ...main!.c, privateAccess: true }, tool), true, tool)
-    assert.equal(sessionAllows({ ...side!.c, privateAccess: true }, tool), false, tool)
-  }
-  const write = ({ job, run }: typeof side) => agentWorking(p, job, run, 'Next: look again')
-  assert.throws(() => write(side), /unavailable in the selected Pack/)
-  assert.throws(
-    () => write(main),
-    (error) => !/unavailable in the selected Pack/.test(String(error)),
-  )
-})

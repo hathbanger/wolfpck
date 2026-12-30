@@ -7,6 +7,7 @@ import type { ShellState } from './useShell'
 import type { NavigationState } from './useNavigation'
 import type { ActionsState } from './useActions'
 import type { ChatAppsState } from './useChatApps'
+import type { DecisionCardsState } from './decisionCards'
 import type { AppRootState } from './useAppRoot'
 import type { GroupRoomStateState } from './groupRoom'
 import type { ConversationModelState } from './useConversationModel'
@@ -14,12 +15,14 @@ import type { TranscriptViewState } from './useTranscriptView'
 import type { CouncilRoomState } from './useCouncilRoom'
 import type { ComposerDraftState } from './useComposerDraft'
 import type { OverlaysState } from './useOverlays'
+import type { PackSnapshotState } from './usePackSnapshot'
 import type { ConversationLinksState } from './useConversationLinks'
 
 export function SidePanels({
   shell,
   root,
   overlays,
+  feed,
   view,
   compose,
   navigation,
@@ -29,10 +32,12 @@ export function SidePanels({
   room,
   agentApps,
   models,
+  decisions,
 }: {
   shell: ShellState
   root: AppRootState
   overlays: OverlaysState
+  feed: PackSnapshotState
   view: TranscriptViewState
   compose: ComposerDraftState
   navigation: NavigationState
@@ -42,6 +47,7 @@ export function SidePanels({
   room: GroupRoomStateState
   agentApps: ChatAppsState
   models: ConversationModelState
+  decisions: DecisionCardsState
 }) {
   const { details, data, pack, thread, connection, setInspected, ch, agent, err, council, agents } = shell
   const { appRoot } = root
@@ -72,8 +78,10 @@ export function SidePanels({
           id={shell.inspected.slice('side:'.length)}
           agent={agent?.name ?? ''}
           version={data}
+          host={{ shell, overlays, feed, navigation }}
           editable={connection.role !== 'viewer'}
           open={shell.openSide}
+          card={(event) => decisions.decisionContent(event)}
           close={() => {
             selectInspection('')
             composer.current?.focus({ preventScroll: true })

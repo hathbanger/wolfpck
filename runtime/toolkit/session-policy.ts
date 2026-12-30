@@ -270,16 +270,17 @@ const modelReviewTools = new Set<ToolId>(['toolkit.list', 'toolkit.check'])
 
 export const mayEditWorkspace = (c: Principal) => sessionAllows(c, 'workspace.edit')
 
-// One session at a time can use the screen, the browser window and the shared checkout. A side session waits with
-// work.side, and its main session decides what repeats.
-const mainSessionOnly = new Set<ToolId>([
-  'desktop.app',
-  'computer.chrome',
-  'computer.window',
-  'workspace.edit',
-  'workspace.push',
-  'work.watch',
-  'routine.chat',
+// Nothing reads the owner's "wait" before these send yet, and a side session goes on long after the owner last looked.
+// Its main session sends for it.
+const slackWrites = new Set<ToolId>([
+  'slack.dm',
+  'slack.post',
+  'slack.reply',
+  'slack.edit',
+  'slack.delete',
+  'slack.react',
+  'slack.upload',
+  'slack.alert_watch',
 ])
 
 export function sessionAllows(c: Principal, t: ToolId): boolean {
@@ -293,7 +294,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.council &&
       !c.externalConversation
     )
-  if (c.side === 'side' && mainSessionOnly.has(t)) return false
+  if (c.side === 'side' && slackWrites.has(t)) return false
   if (
     c.planWork &&
     ![

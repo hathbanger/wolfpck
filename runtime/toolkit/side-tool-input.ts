@@ -1,3 +1,4 @@
+import { sharedThings } from '../side-turns.ts'
 import { z } from 'zod'
 
 export const pullChanges = ['checks', 'review', 'comment', 'head', 'target', 'merged', 'closed'] as const
@@ -30,6 +31,7 @@ export const sideInput = {
           watch: z.uuid().describe('watchId from github.watch start'),
           changes: z.array(z.enum(pullChanges)).min(1).max(pullChanges.length),
         }),
+        z.strictObject({ on: z.literal('turn'), what: z.enum(sharedThings) }),
         z.strictObject({ on: z.literal('time'), minutes: z.number().int().min(1).max(43_200) }),
       ]),
     )

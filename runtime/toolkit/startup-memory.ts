@@ -1,3 +1,4 @@
+import { limitsRoot } from '../side-origin.ts'
 import { createHash } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import type { Source } from '../source-context.ts'
@@ -93,7 +94,7 @@ export function startupMemoryInScope(p: Pack, c: Principal) {
   // Room and connector jobs can post to readers who have no Pack membership.
   // Check the whole root so handing a job to a teammate cannot widen its scope.
   return !p.rows(
-    `select 1 from tasks t where t.root=? and (
+    `select 1 from tasks t where t.root in (?,?) and (
     exists(select 1 from slack_conversations s where s.thread=t.thread) or
     exists(select 1 from watering_jobs w where w.task=t.id) or
     exists(select 1 from watering_deliveries w where w.task=t.id) or
@@ -102,6 +103,7 @@ export function startupMemoryInScope(p: Pack, c: Principal) {
       (json_extract(e.body,'$.lane')='operator' or json_extract(e.body,'$.chiefConnector') is not null
         or json_extract(e.body,'$.connectedOwner')=1))) limit 1`,
     c.root,
+    limitsRoot(p, c.root),
   ).length
 }
 

@@ -1,3 +1,4 @@
+import { homeChat, openedBy } from './side-origin.ts'
 import { randomUUID } from 'node:crypto'
 import { connectedScheduleIntent } from './connected-message.ts'
 import { setTaskTier } from './model-usage.ts'
@@ -134,15 +135,16 @@ export function manageChatRoutines(
   c.guard()
   if (c.actor !== 'agent' || !c.privateAccess || c.goalRecipient || c.scheduled)
     deny()
-  if (a.action === 'list') return { routines: chatRoutineList(p, c.session) }
+  const chat = homeChat(p, c.session)
+  if (a.action === 'list') return { routines: chatRoutineList(p, chat) }
   if (a.action === 'stop') {
     if (!a.id)
       throw new KitError(
         'failed',
         'List the routines and supply the ID to stop.',
       )
-    stopChatRoutine(p, a.id, c.session)
-    return { routines: chatRoutineList(p, c.session, a.id) }
+    stopChatRoutine(p, a.id, chat)
+    return { routines: chatRoutineList(p, chat, a.id) }
   }
   if (!a.everyMinutes)
     throw new KitError(
@@ -151,12 +153,14 @@ export function manageChatRoutines(
     )
   // Bind each schedule to its originating owner message. Replayed
   // tool calls for the same request return the existing schedule.
+  const job = p.rows('select t.* from segments s join tasks t on t.id=s.task where s.id=? and t.thread=?', c.run, c.session)[0]
   const request = p.rows(
-    `select t.id,t.input,e.body,m.name from segments s join tasks t on t.id=s.task join active_agents m on m.id=t.owner
+    `select t.id,t.input,e.body,m.name from tasks t join active_agents m on m.id=t.owner
     join events e on e.thread=t.thread and e.task=t.id and e.author='owner' and e.kind='text'
-    where s.id=? and t.thread=? and t.owner=? and t.parent is null and json_extract(e.body,'$.text')=t.input limit 1`,
-    c.run,
-    c.session,
+    where t.id=? and t.thread=? and t.owner=? and t.parent is null and json_extract(e.body,'$.text')=t.input
+      and not exists(select 1 from hidden_messages where event=e.id) limit 1`,
+    job ? openedBy(p, job).id : null,
+    chat,
     c.member,
   )[0]
   if (!request)
@@ -181,7 +185,7 @@ export function manageChatRoutines(
     values(?,?,?,?,?,?,?,?,?) on conflict(request_task,every_minutes) do update set request_task=excluded.request_task returning id`,
     randomUUID(),
     c.member,
-    c.session,
+    chat,
     request.id,
     instruction,
     a.everyMinutes,
@@ -189,7 +193,10 @@ export function manageChatRoutines(
     first,
     first,
   )
-  return { routines: chatRoutineList(p, c.session, row.id) }
+  const routines = chatRoutineList(p, chat, row.id)
+  if (c.side === 'side' && routines[0]?.instruction !== instruction)
+    throw new KitError('conflict', 'This request already has a different routine at that interval.')
+  return { routines }
 }
 
 // Claim an occurrence and enqueue its normal agent turn in one transaction.

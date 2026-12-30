@@ -1,3 +1,4 @@
+import { homeChat } from './side-origin.ts'
 import { goalForTask, signalOwnerGoal } from './durable-goals.ts'
 import { chatRoutineList, manageChatRoutines, stopChatRoutine } from './chat-routines.ts'
 import { publishNativeLiveMessage } from './live-messages.ts'
@@ -244,12 +245,13 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
 
   if (c.scheduled) throw new KitError('denied','Scheduled checks can only report on their current watch. Use action=report without a watch ID.')
   if (c.workHandoff) deny()
-  if (action === 'list') return { watches: chatRoutineList(p,c.session).filter(row => row.watchTitle) }
+  const chat = homeChat(p,c.session)
+  if (action === 'list') return { watches: chatRoutineList(p,chat).filter(row => row.watchTitle) }
   if (action === 'stop') {
-    const watch = chatRoutineList(p,c.session,input.id)[0]
+    const watch = chatRoutineList(p,chat,input.id)[0]
     if (!input.id || !watch?.watchTitle) throw new KitError('failed','Choose a watch in this chat.')
-    stopChatRoutine(p,watch.id,c.session)
-    return { watches: chatRoutineList(p,c.session,watch.id) }
+    stopChatRoutine(p,watch.id,chat)
+    return { watches: chatRoutineList(p,chat,watch.id) }
   }
   const title = watchText(input.title,'a title')
   const condition = watchText(input.condition,'a finish condition')
@@ -261,7 +263,10 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
   }
   const instruction = `Check the work watch “${title}”. The finish condition is “${condition}”. Use authorized tools to collect current evidence. Call work.watch with action=report and provide the observation and receipt IDs returned by your evidence tools. Report done only when the evidence satisfies the finish condition. Ask the owner only for a decision they need to make. Keep updates to changes, blockers and completion.`
   return p.tx(() => {
-    if (input.githubWatch && !workWatchSource(p,input.githubWatch,c.member,c.session))
+    // The check outlives a side session, so the pull request it follows has to as well.
+    if (input.githubWatch && chat !== c.session)
+      p.run('update github_watches set thread=? where id=? and member=? and thread=?',chat,input.githubWatch,c.member,c.session)
+    if (input.githubWatch && !workWatchSource(p,input.githubWatch,c.member,chat))
       throw new KitError('failed','Choose an active GitHub watch owned by this agent in this chat.')
     const { routines } = manageChatRoutines(p,c,{action:'start',everyMinutes:workWatchFirstCheckMinutes(input.everyMinutes,!!input.githubWatch),instruction},now)
     const id = routines[0].id
@@ -278,6 +283,6 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
     if (!inserted.changes && (p.rows('select github from work_watch_sources where routine=?',id)[0]?.github ?? null) !== (input.githubWatch ?? null))
       throw new KitError('conflict','This request already created a watch with a different change source.')
     publishWorkWatchStatus(p,id)
-    return { watches: chatRoutineList(p,c.session,id) }
+    return { watches: chatRoutineList(p,chat,id) }
   })
 }

@@ -1,3 +1,4 @@
+import { sharedBy, sharedName, takeTurn, type Shared } from '../side-turns.ts'
 import { pausedBy } from '../paused-jobs.ts'
 import { holdChange } from '../side-calls.ts'
 import { sideSummaries } from '../side-prompt.ts'
@@ -7,17 +8,62 @@ import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSessio
 import type { WaitCondition } from '../side-waits.ts'
 import { currentFacts, endSide, setWait, steerSide } from '../side-work.ts'
 import { KitError, type Row } from './contracts.ts'
-import type { InvokeState } from './invocation.ts'
+import { readingInSlot, type InvokeState } from './invocation.ts'
+import { running } from './host.ts'
+import { recordPublicTaskUpdate } from '../task-trace.ts'
 import { outsideReaders } from './outside-readers.ts'
 import { readOnlyEffects } from './session-policy.ts'
 
 const minute = 60_000
 
-export function holdForSide(inv: InvokeState) {
-  const held = holdChange(inv.p, inv.c, inv.tool, inv.a, inv.key)
+/** Before a call changes anything: what a side session has not read yet, and whose turn it is. Only a turn takes time. */
+export function holdForSide(inv: InvokeState): boolean | Promise<boolean> {
+  const { p, c, tool, a, key } = inv
+  const held = holdChange(p, c, tool, a, key)
   if (held) Object.assign(inv.result, held)
-  return !!held
+  if (held) return true
+  // Nothing reads the owner's "wait" before a message leaves an app on the screen either.
+  if (c.side === 'side' && tool === 'desktop.app' && a.action === 'send')
+    throw new KitError('denied', 'Your main session sends messages. Give it the text in your return.', 'context')
+  const what = sharedBy(tool)
+  return what ? refusedTurn(inv, what) : false
 }
+
+/** Edits, pushes and window calls are short and always finish. A terminal command can run for minutes. */
+async function refusedTurn(inv: InvokeState, what: Shared) {
+  const { p, c, result, tool } = inv
+  const other = await takeTurn(turnOf(inv, what, tool === 'computer.terminal'), what)
+  c.guard()
+  if (other) Object.assign(result, { outcome: 'conflict', summary: notYourTurn(other, what), data: null })
+  return !!other
+}
+
+/**
+ * How a call asks for its turn. Waiting never counts against its own time limit, and the owner sees what it waits for
+ * instead of a step that seems stuck.
+ */
+export function turnOf({ p, c, key, signal }: InvokeState, what: Shared, stoppable: boolean) {
+  let tell: NodeJS.Timeout | undefined
+  return {
+    p,
+    c,
+    key,
+    signal,
+    ...(stoppable && { stop: (why: Error) => running.get(key)?.abort.abort(why) }),
+    waiting(on: boolean) {
+      readingInSlot(key, on ? 1 : -1)
+      clearTimeout(tell)
+      if (!on) return
+      tell = setTimeout(() => {
+        const task = running.has(key) && p.rows('select task from segments where id=?', c.run)[0]?.task
+        if (task) recordPublicTaskUpdate(p, task, `Waiting for a side session to finish with ${sharedName[what]}`)
+      }, 500)
+    },
+  }
+}
+
+const notYourTurn = (who: string, what: Shared) =>
+  `Nothing was done. ${who} is using ${sharedName[what]}. Do what you can without it, then use work.side wait with {"on":"turn","what":"${what}"}: you wake when it is free.`
 
 const currentTask = ({ p, c }: InvokeState) =>
   p.one('select t.* from segments s join tasks t on t.id=s.task where s.id=? and t.owner=?', c.run, c.member)

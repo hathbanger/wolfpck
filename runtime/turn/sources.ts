@@ -166,6 +166,7 @@ export function trackSources(
         file,
         JSON.stringify({
           ...manifest,
+          ...('opened' in plan.attachments && { openedFiles: plan.attachments.opened }),
           promptMeasure: { ...plan.promptMeasure, at: Date.now() },
           toolContext: {
             consult: principal.consultationMembers?.map(({ id }) => id) ?? [],

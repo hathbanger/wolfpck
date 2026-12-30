@@ -126,9 +126,9 @@ test('a refused assignment with nothing handed out ends blocked and names the ac
   assert.deepEqual(run.outcomes, ['denied'])
   assert.equal(run.children, 0)
   assert.equal(run.state, 'blocked')
-  assert.match(run.errors.join('\n'), /Lead was not permitted to assign work \(team\.consult\)/)
+  assert.match(run.errors.join('\n'), /Lead could not hand this work to a teammate/)
   assert.equal(waited(run.id, run.state)?.code, exitCodes.failed)
-  assert.match(run.messages, /Lead was not permitted to assign work \(team\.consult\)/)
+  assert.match(run.messages, /Lead could not hand this work to a teammate/)
 })
 
 test('a successful question after a refused assignment does not count as assigned work', async (t) => {
