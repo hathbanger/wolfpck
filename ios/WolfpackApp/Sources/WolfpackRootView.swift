@@ -2119,7 +2119,7 @@ struct WolfpackRootView: View {
         guard selectedPack?.id == id else { return }
         read += 1
         let request = read
-        let result = try await model.client.snapshot(pack: id, rev: force ? nil : snapshot?.rev)
+        let result = try await model.client.snapshot(pack: id, rev: force ? nil : snapshot?.rev, held: snapshot)
         guard !Task.isCancelled, selectedPack?.id == id, read == request else { return }
         let openingTranscript = snapshot == nil
         let wasPreview = showingChatPreview

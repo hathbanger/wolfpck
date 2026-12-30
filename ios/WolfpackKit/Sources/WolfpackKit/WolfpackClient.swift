@@ -877,10 +877,11 @@ public actor WolfpackClient {
     }
 
     /// Pass the last rev you rendered; the server answers `.unchanged` when nothing moved.
-    public func snapshot(pack: String, rev: Int? = nil) async throws -> SnapshotResult {
+    /// `held` is what the caller shows. A result it dropped is sent again instead of reported as unchanged.
+    public func snapshot(pack: String, rev: Int? = nil, held: PackSnapshot? = nil) async throws -> SnapshotResult {
         let request = UUID()
         snapshotRequests[pack] = request
-        if rev != nil, let synced = await syncWindow(pack: pack, request: request) { return synced }
+        if rev != nil, let synced = await syncWindow(pack: pack, request: request, held: held) { return synced }
         guard snapshotRequests[pack] == request else { return .unchanged(rev: windows[pack]?.snapshot.rev ?? 0) }
         let base = snapshotSectionBases[pack]
         var args: [String: JSONValue] = ["pack": .string(pack), "history": .string("window"),
@@ -912,7 +913,7 @@ public actor WolfpackClient {
         return .snapshot(SnapshotHistory.merge(next, older: olderByPack[pack] ?? [:]))
     }
 
-    private func syncWindow(pack: String, request: UUID) async -> SnapshotResult? {
+    private func syncWindow(pack: String, request: UUID, held: PackSnapshot?) async -> SnapshotResult? {
         guard let window = windows[pack], let seq = SyncFeed.seq(of: window.snapshot),
               let fetched = windowFetchedAt[pack], Date().timeIntervalSince(fetched) < Self.windowRefreshInterval,
               let data = try? await commandData("sync", ["pack": .string(pack), "since": .number(seq)], timeout: 8),
@@ -922,7 +923,7 @@ public actor WolfpackClient {
         guard let next = SyncFeed.apply(delta, to: current, older: &older) else { return nil }
         windows[pack] = next
         olderByPack[pack] = older
-        if delta.isEmpty { return .unchanged(rev: next.snapshot.rev) }
+        if delta.isEmpty, held.map({ SyncFeed.seq(of: $0) == seq }) ?? true { return .unchanged(rev: next.snapshot.rev) }
         return .snapshot(SnapshotHistory.merge(next, older: older))
     }
 

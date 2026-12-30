@@ -75,6 +75,21 @@ final class SyncFeedTests: XCTestCase {
         XCTAssertEqual(StubProtocol.requests.compactMap { (body($0)["args"] as? [String: Any])?["since"] as? Int }, [10, 14])
     }
 
+    func testAReadWhoseResultWasDroppedDoesNotHideItsChange() async throws {
+        let c = client()
+        serve(window: window(events: [event("e1")])) { since in
+            ["seq": 14, "rev": 6, "events": since == 10 ? [self.event("e2", at: 2)] : [], "removedEvents": [], "tasks": []]
+        }
+        _ = try await c.unlock()
+        let first = try snapshot(try await c.snapshot(pack: "p1"))
+        _ = try await c.snapshot(pack: "p1", rev: first.rev, held: first)
+        guard case .snapshot(let again) = try await c.snapshot(pack: "p1", rev: first.rev, held: first) else {
+            return XCTFail("the dropped change is sent again")
+        }
+        XCTAssertEqual(again.events.map(\.id), ["e1", "e2"])
+        guard case .unchanged = try await c.snapshot(pack: "p1", rev: again.rev, held: again) else { return XCTFail("nothing new") }
+    }
+
     func testOldEditsReachLoadedPagesAndOtherwiseWaitForTheirPage() async throws {
         let c = client()
         serve(window: window(events: [event("e5", at: 5), event("e6", at: 6)], cursors: ["t1": "e5"]),
