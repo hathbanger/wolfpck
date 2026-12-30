@@ -17,7 +17,7 @@ import {
 } from '../toolkit/github-repository.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import { finishHold,finishPolicy,landingHold,unreadLanding } from './pr-finish.ts'
-import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,repositoryReviewBots,reviewSetupStep,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
+import { authorizesExistingIssuePR,batchWatchLead,endedBatchMerge,issueReviewsRequired,pausedBatchMerge,repositoryReviewBots,reviewSetupStep,waitForBatchReview,waitForFinishReview } from '../issue-autonomy.ts'
 
 const sha = /^[a-f0-9]{40}$/
 const connections = {
@@ -467,6 +467,7 @@ export async function checkWatchMerge(
   }
   const saved = () => savedMergeApproval(p,w.id,policy.consent)
   const authorizationHold = () => {
+    if (pausedBatchMerge(p,w.id,policy.consent)) return 'The backlog is paused · merge is on hold'
     const approval = saved()
     if (policy.needs_saved_approval && !approval) return 'Saved merge approval is missing · merge is on hold'
     return (approval && savedMergeApprovalHold(p,w,policy.base,approval)) ?? mergeRequestHold(p,w,policy.consent,state.head)

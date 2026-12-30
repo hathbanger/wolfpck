@@ -16,7 +16,7 @@ import { randomUUID as uuid } from 'node:crypto'
 import { scrub } from './credential-redaction.ts'
 import { join } from 'node:path'
 import { Pack,limits,digest } from './store.ts'
-import { canSendTeamNote,dispatchTeamMessages } from './team-messages.ts'
+import { canSendTeamNote,dispatchTeamMessages,jobPaused } from './team-messages.ts'
 import {
 accountTurn,
 accountAppServerAvailable,
@@ -123,6 +123,11 @@ export class Engine {
         return
       }
       if (body.kind === 'note' && p.one('select paused from pack').paused) return
+      if (body.kind === 'note' && jobPaused(p, body.task)) {
+        // It steps aside, so messages of other jobs are not kept waiting behind it.
+        p.run('update outbox set next=? where id=?',Date.now()+5000,row.id)
+        return
+      }
       if (
         expired() ||
         p.one('select cancelled from roots where id=?', body.root).cancelled
@@ -152,7 +157,7 @@ export class Engine {
         p.run("update outbox set state='cancelled' where id=? and state='attempting'",row.id)
         return
       }
-      if (body.kind === 'note' && p.one('select paused from pack').paused) {
+      if (body.kind === 'note' && (p.one('select paused from pack').paused || jobPaused(p, body.task))) {
         p.run("update outbox set state='queued',tries=max(tries-1,0) where id=? and state='attempting'",row.id)
         return
       }
@@ -207,7 +212,7 @@ export class Engine {
       }
       for (const batch of admit ? p.rows(`select b.* from issue_batches b join tasks t on t.id=b.task,pack
         where (t.state='cancelled' and b.next_check>0) or
-          (t.state='waiting_for_teammate' and pack.paused=0 and b.next_check<=?)`,Date.now()) : []) {
+          (t.state='waiting_for_teammate' and pack.paused=0 and b.next_check<=? and t.id not in (select task from task_pauses))`,Date.now()) : []) {
         if (this.checkingIssueBatches.has(batch.task)) continue
         if (p.one('select state from tasks where id=?',batch.task).state==='cancelled') {
           p.tx(() => {

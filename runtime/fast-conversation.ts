@@ -28,6 +28,8 @@ import { asksGroupTeammate, groupRoomContext } from './group-room.ts'
 import { consultationBrief, groupConsultationRoster } from './goal-consultation.ts'
 import { publicRoster } from './teammate-profile.ts'
 import { reconcileSources } from './source-context.ts'
+import { answeredOn, batchOf } from './paused-jobs.ts'
+import { pausedReply } from './still-running.ts'
 import {
   conversationTask,
   conversationTasks,
@@ -269,7 +271,7 @@ export function applyDirectTaskControl(
         options.mentions?.length || !isPersonalAgentChat(p,thread,turn.member)) return
     const attempts = p.setTaskPaused(task.id, true)
     p.event(thread, task.id, turn.member, 'text', {
-      text: 'Paused “' + (task.displayTitle ?? task.title) + '” and its descendants.',
+      text: pausedReply(p, task),
       conversationTurn: event,
     })
     p.run("update conversation_turns set state='completed',finished=? where id=?", Date.now(), event)
@@ -315,9 +317,9 @@ const response = z.discriminatedUnion('action', [
   }),
   z.object({ action: z.literal('work'), text: z.string().trim().max(400).optional(), title: z.unknown().optional() }),
   inspectAction,
-  z.object({ action: z.literal('steer'), task: z.uuid() }),
+  z.object({ action: z.literal('steer'), task: z.uuid(), continue: z.boolean().optional() }),
   z.object({ action: z.literal('pause'), task: z.uuid() }),
-  z.object({ action: z.literal('resume'), task: z.uuid() }),
+  z.object({ action: z.literal('resume'), task: z.uuid(), update: z.boolean().default(true) }),
   z.object({ action: z.literal('cancel'), task: z.uuid() }),
 ])
 type Response = z.infer<typeof response>
@@ -361,7 +363,7 @@ Reply in character. Return exactly one JSON object.
 {"action":"work","text":"...","title":"Verify the iPhone build"} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what you will do first, for example "On it. I'm reading that task first." Name teammates only when the owner needs to know. Never claim a result or that anything is already done. Give title as a short plain action sentence, usually 4–8 words, specific to the requested outcome. It labels the assignment; omit operational boilerplate and timestamps. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
 {"action":"steer","task":"UUID"} when the owner corrects, narrows, or adds a requirement to one identifiable open task. Short follow-ups such as "keep this to diagnosis" can update the current task when the context identifies it. Conditional instructions such as "wait for CI before merging" steer the task without pausing it.
 {"action":"pause","task":"UUID"} when the owner explicitly asks to wait, hold, or temporarily stop one identifiable open task. This durably pauses the task and its descendants.
-{"action":"resume","task":"UUID"} when the owner explicitly asks to release the pause on one identifiable paused task. Do not start new work for this.
+{"action":"resume","task":"UUID","update":true} when the owner asks one identifiable paused task to continue, also when the same message changes or limits it. update adds the message to the task before it continues. Set it to false only when the message says nothing except to continue. Do not start new work for this. When you steer a paused task, always add "continue": true if the owner wants it to go on, false if they only add information. False leaves it paused and tells them so.
 When the owner asks to run a CLI tool, check live services or run a smoke test, use "work" so the agent can execute the tool and report observed results.
 For follow-ups that require action on part of a running GitHub issue backlog, use "work" so the backlog can keep polling under its existing scope.
 {"action":"cancel","task":"UUID"} only upon explicit owner cancellation of one identifiable open task.
@@ -1150,6 +1152,8 @@ export class FastConversation {
           throw Error(
             'The private notebook changed while this reply was being prepared. Retry the conversation.',
           )
+        if (decision.action === 'steer' && decision.continue && conversationTask(p, turn.thread, turn.member, decision.task)?.paused)
+          decision = { action: 'resume', task: decision.task, update: true }
         if (decision.action === 'steer' && p.rows(
           'select 1 from issue_batches b join tasks t on t.id=b.task where b.task=? and t.thread=? and t.owner=?',
           decision.task,
@@ -1198,9 +1202,14 @@ export class FastConversation {
             } else {
               const paused = decision.action === 'pause'
               pausedAttempts = p.setTaskPaused(task.id, paused)
-              say(paused
-                ? 'Paused “' + (task.displayTitle ?? task.title) + '” and its descendants.'
-                : 'Released the pause on “' + (task.displayTitle ?? task.title) + '”. Independent holds still apply.', task.id)
+              const adds = decision.action === 'resume' && decision.update
+              const batch = adds ? batchOf(p, task.id) : undefined
+              if (batch === 'issues') startWork(checks)
+              else if (adds && !batch) steerConversationWork(p, turn.thread, task.id, text, turn.id)
+              if (!answeredOn(p, task.id, turn.id)) say(paused
+                ? pausedReply(p, task)
+                : 'Released the pause on “' + (task.displayTitle ?? task.title) + '”. Independent holds still apply.' +
+                  (batch === 'messages' ? ' A batch of Pack messages cannot be changed once it is set up, so anything else in your message was not applied. To change it, stop this batch and send a new one.' : ''), task.id)
             }
           } else {
             cancellation = requestConversationCancellation(

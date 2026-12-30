@@ -1,3 +1,4 @@
+import { pausedBy } from '../paused-jobs.ts'
 import { holdChange } from '../side-calls.ts'
 import { sideSummaries } from '../side-prompt.ts'
 import { readSide } from '../side-read.ts'
@@ -68,8 +69,15 @@ function steer(inv: InvokeState, side: SideSession): [Row, string] {
     throw new KitError('failed', 'Give text, a new goal or subject, conditions, or a state.')
   const conditions = a.conditions && conditionsOf(a.conditions)
   p.tx(() => steerSide(p, side, c.member, { ...a, conditions, wake: a.state === 'wake' }))
+  const held = pausedBy(p, sideTask(p, side).id)
+  const now = sideSummaries(p, c.session, 30).find(({ id }) => id === side.id) ?? {}
+  if (held)
+    return [
+      { ...now, pausedBy: held },
+      `Saved, but it is on hold because “${held.title}” is paused. It does nothing until the owner resumes that job. Tell the owner so.`,
+    ]
   return [
-    sideSummaries(p, c.session, 30).find(({ id }) => id === side.id) ?? {},
+    now,
     'Done. A sleeping session wakes for a message, a working one gets it before its next step. list shows whether it has read it.',
   ]
 }

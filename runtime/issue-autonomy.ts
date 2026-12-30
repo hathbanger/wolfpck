@@ -122,6 +122,11 @@ export function endedBatchMerge(p: Pack, watch: string, consent: string) {
     where s.watch=? and s.consent=? and lead.state in ('completed','cancelled')`,watch,consent).length > 0
 }
 
+export function pausedBatchMerge(p: Pack, watch: string, consent: string) {
+  return p.rows(`select 1 from serial_issue_batch_watches s join task_pauses held on held.task=s.batch
+    where s.watch=? and s.consent=?`,watch,consent).length > 0
+}
+
 export function issueBatchHasOtherWork(p:Pack,batch:string,issue?:string) {
   return p.rows(`select 1 from issue_batch_items i where i.batch=? and i.closed_at is null
     and (? is null or i.url!=?) and not exists(select 1 from issue_batch_parallel where batch=i.batch)

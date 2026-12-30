@@ -1,6 +1,7 @@
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance } from './job-budget-renewals.ts'
 import { renewSpentWindow } from './open-questions.ts'
+import { pausedBy } from './paused-jobs.ts'
 import { expireSideCalls } from './side-calls.ts'
 import { unreadMessages } from './side-news.ts'
 import { bringBack, closeReturned, noteStuck } from './side-returns.ts'
@@ -328,6 +329,11 @@ export function ownerToSide(p: Pack, side: SideSession, key: string, text: strin
   })
   p.run('insert into commands values(?,?)', key, event)
   restart(p, side)
+  const held = pausedBy(p, sideTask(p, side).id)
+  if (held)
+    p.event(side.thread, sideTask(p, side).id, 'system', 'outcome', {
+      text: `Your message is saved. This side session is on hold because “${held.title}” is paused. Resume that job in the main chat and it reads your message then.`,
+    })
   return event
 }
 

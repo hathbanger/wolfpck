@@ -8,6 +8,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
+import { tellStillPaused } from './paused-jobs.ts'
 import { retireSupersededConsultationQuestions } from './parallel-consultations.ts'
 import type { Row } from './toolkit/contracts.ts'
 
@@ -579,6 +580,7 @@ function applySteering(p: Pack, work: Row, event: string, text: string) {
   )
   if (work.state !== 'running' && work.state !== 'queued')
     settleRevision(p, { ...work, revision }, { ...work, id })
+  tellStillPaused(p, { task: id, thread: work.thread, owner: work.owner }, event)
 }
 
 type TaskAmendment = {

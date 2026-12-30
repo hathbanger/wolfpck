@@ -16,11 +16,17 @@ export function canSendTeamNote(p: Pack, from: string, to: string) {
       union all select 1 from kit_denials where resource='team.leave_message' and member in (?,?)`, from, to).length
 }
 
+/** Whether this job, or a job above it, is on hold. */
+export const jobPaused = (p: Pack, task: string) =>
+  p.rows(`with recursive above(id) as (select ? union select t.parent from tasks t join above a on a.id=t.id where t.parent is not null)
+    select 1 from above join task_pauses held on held.task=above.id limit 1`, task).length > 0
+
 export function dispatchTeamMessages(p: Pack, at = Date.now()) {
   if (p.one('select paused from pack').paused) return
   for (const batch of p.rows(`select b.*,t.root,t.thread,t.owner from team_message_batches b join tasks t on t.id=b.task
       join roots r on r.id=t.root where t.state='waiting_for_teammate' and r.cancelled=0 and b.message<>''`)) {
     p.tx(() => {
+      if (jobPaused(p, batch.task)) return
       const task = p.one('select * from tasks where id=?', batch.task)
       const recipients = JSON.parse(batch.recipients) as string[]
       const finish = (delivered: number, stalled = false) => {
@@ -44,18 +50,22 @@ export function dispatchTeamMessages(p: Pack, at = Date.now()) {
         recordConversationDelivery(p,task.id,'pack-messages',deliveryState,deliveryDetail)
         finishConversationWork(p,task,state)
       }
-      let delivered = batch.delivered
+      let delivered = batch.delivered, cursor = batch.cursor
       if (batch.latest) {
-        const previous = p.one('select state,confirmed_at,tries,next from outbox where id=?', batch.latest)
-        if (previous.state !== 'persisted') {
+        const previous = p.one("select state,confirmed_at,tries,next,json_extract(body,'$.task') task from outbox where id=?", batch.latest)
+        if (previous.state === 'expired' && previous.tries === 0) {
+          // It ran out while the job was on hold and never left, so the same teammate is next.
+          p.run("update tasks set state='cancelled' where id=? and state='awaiting_delivery'", previous.task)
+          cursor--
+        } else if (previous.state !== 'persisted') {
           if (previous.state === 'cancelled' || previous.state === 'expired' ||
               (previous.state === 'unknown' && previous.tries > limits.retries && previous.next <= at)) finish(delivered, true)
           return
+        } else {
+          delivered++
+          if (cursor < recipients.length && at < previous.confirmed_at + batch.interval) return
         }
-        delivered++
-        if (batch.cursor < recipients.length && at < previous.confirmed_at + batch.interval) return
       }
-      let cursor = batch.cursor
       while (cursor < recipients.length && !canSendTeamNote(p, task.owner, recipients[cursor])) cursor++
       if (cursor === recipients.length) {
         finish(delivered)
