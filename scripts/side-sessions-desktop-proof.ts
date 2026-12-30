@@ -88,7 +88,15 @@ try {
   await page.keyboard.press('Escape')
   await expect(composer).toBeFocused()
 
-  const parser = await start('The parser passes its nightly run and the fix is merged')
+  const reference = 'a123456789'.repeat(28)
+  const parser = await start(
+    'The parser passes its nightly run and the fix is merged. Confirm the full result without scrolling sideways. '.repeat(
+      3,
+    ) + reference,
+  )
+  for (let at = 0; at < 18; at++) {
+    p.event(parser.thread, null, parser.member, 'text', { text: `Fixture progress ${at} ${reference}` })
+  }
   await expect(lines).toHaveCount(1, { timeout: 20_000 })
   await shot('strip-1')
 
@@ -198,11 +206,39 @@ try {
   await expect(box).toHaveCount(0)
   await expect(strip.getByText(parser.goal)).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page
-    .locator('p', { hasText: 'Side session returned: ' + parser.goal })
-    .getByRole('button', { name: 'Open record' })
-    .click()
+  const transcript = page.locator('.transcript')
+  const returned = transcript.locator('p.message', { hasText: 'Side session returned: ' + parser.goal })
+  await returned.getByRole('button', { name: 'Open record' }).click()
   await expect(panel.getByRole('heading', { name: parser.goal })).toBeVisible()
+  await expect
+    .poll(() =>
+      returned.evaluate((el) => {
+        const text = document.createRange()
+        text.selectNodeContents(el)
+        const box = el.getBoundingClientRect()
+        const lines = [...text.getClientRects()]
+        return lines.length > 1 && lines.every((line) => line.left >= box.left - 1 && line.right <= box.right + 1)
+      }),
+    )
+    .toBe(true)
+  const returnedRecord = panel.getByRole('log')
+  await expect(returnedRecord.getByText('Fixture progress 17', { exact: false })).toBeVisible()
+  for (const scroller of [transcript, returnedRecord]) {
+    await expect
+      .poll(() =>
+        scroller.evaluate((el) => {
+          const style = getComputedStyle(el)
+          return style.overflowX === 'hidden' && style.overflowY === 'auto' && el.scrollWidth <= el.clientWidth + 1
+        }),
+      )
+      .toBe(true)
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+    })
+    await scroller.hover()
+    await page.mouse.wheel(0, -160)
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop < el.scrollHeight - el.clientHeight - 1)).toBe(true)
+  }
   await shot('returned')
   await page.keyboard.press('Escape')
 

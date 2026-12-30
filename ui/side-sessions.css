@@ -37,7 +37,7 @@
 .side-head { flex: none; padding: 0 20px 12px; border-bottom: 1px solid var(--line); }
 .side-head h3 { margin: 0; max-height: 7.5em; overflow: auto; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .side-now { display: flex; align-items: flex-start; line-height: 18px; gap: 6px; margin: 6px 0 0; font-size: 12.5px; color: var(--quiet); }
-.side-record { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 12px 20px; font-size: 13px; }
+.side-record { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overflow-wrap: anywhere; padding: 12px 20px; font-size: 13px; }
 .side-note { margin: 4px 0; font-size: 12px; color: var(--quiet); overflow-wrap: anywhere; }
 .side-record > .entry { max-width: none; margin: 0 0 14px; padding: 0; }
 .side-record > .entry > .markdown { max-width: 100%; }
