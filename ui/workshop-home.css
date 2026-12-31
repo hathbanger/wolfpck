@@ -120,6 +120,12 @@
 @media (prefers-reduced-motion:reduce){.shop-slips .shop-trail li::before {animation:none}}
 .shop-fixes li p {max-height:160px;overflow:auto}
 .shop-fixes [data-state=done] strong {color:var(--shop-good)}
+.shop-fixes li[data-state=done] {align-items:flex-start}
+.shop-fixes li[data-state=done] small {display:block}
+.shop-fix-summary {display:flex;align-items:flex-start;gap:6px}
+.shop-fix-summary>svg {margin-top:3px;color:var(--shop-soft)}
+.shop-fixes details[open]>.shop-fix-summary>svg {transform:rotate(180deg)}
+.shop-fixes details[open]>p {max-height:none;overflow:visible}
 .shop-columns {display:grid;grid-template-columns:minmax(100px,1.1fr) minmax(0,2fr) minmax(56px,.7fr) 44px;gap:10px;align-items:center}
 .shop-columns>:last-child {text-align:right}
 .shop-columns>:nth-child(3){text-align:center}

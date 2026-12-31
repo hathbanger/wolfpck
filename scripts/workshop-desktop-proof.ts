@@ -16,6 +16,7 @@ import {
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { installSkillScout, saveScoutExample } from '../runtime/workshop/skill-scout.ts'
 import { stageSkill } from '../runtime/workshop/skills.ts'
+import { settleHowlActions, trackHowlAction } from '../runtime/daily-howl.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'workshop-desktop-proof-')),
   base = join(dir, 'packs')
@@ -172,6 +173,20 @@ try {
     installSkillScout(w)
     const example=w.claim()!
     saveScoutExample(w,example,'Two attempts produced one destination receipt.')
+    for (const [title, detail] of [
+      ['Check the caption', 'The full explanation for the caption fix.'],
+      ['Check the caption', 'The full explanation for the caption fix.'],
+      ['Check the caption', 'The full explanation for the caption fix.'],
+      ['Check the image', 'The full explanation for the image fix.'],
+    ]) {
+      const report = w.message(info.thread, title)
+      trackHowlAction(w, {
+        key: randomUUID(), kind: 'fix', label: 'Fix it', title, pack: w.id, thread: info.thread, task: report, source: '',
+      })
+      w.event(info.thread, report, who.member, 'text', { text: `Done: ${detail}` })
+      w.run("update tasks set state='completed' where id=?", report)
+    }
+    settleHowlActions(w, [w])
     w.run('update pack set paused=1')
   } finally {
     w.db.close()
@@ -186,6 +201,24 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
   const dashboard=page.getByRole('region',{name:'Workshop',exact:true})
+  const fixes = dashboard.getByRole('list', { name: 'Your fixes' })
+  const caption = fixes.getByRole('listitem').filter({ hasText: 'Check the caption' })
+  const image = fixes.getByRole('listitem').filter({ hasText: 'Check the image' })
+  await expect(caption.getByText('3 reports', { exact: true })).toBeVisible()
+  await expect(image.getByText('1 report', { exact: true })).toBeVisible()
+  const explanation = caption.getByText('The full explanation for the caption fix.', { exact: true })
+  await expect(explanation).toBeHidden()
+  await caption.locator('summary').focus()
+  await page.keyboard.press('Enter')
+  await expect(explanation).toBeVisible()
+  await expect(image.getByText('The full explanation for the image fix.')).toBeHidden()
+  await caption.getByRole('button', { name: 'Clear Check the caption' }).click()
+  await expect(caption).toHaveCount(0)
+  await expect(image).toBeVisible()
+  await image.getByRole('button', { name: 'Open chat', exact: true }).click()
+  await expect(page.locator('.transcript').getByText('Done: The full explanation for the image fix.')).toBeVisible()
+  await button('Workshop').click()
+  await expect(dashboard).toBeVisible()
   await dashboard.getByRole('button',{name:'Wolf tuner',exact:true}).click()
   const blueprints=page.getByRole('region',{name:'Agent blueprints',exact:true})
   const control=(name:string)=>blueprints.getByRole('button',{name,exact:true})

@@ -164,6 +164,45 @@ const said: Record<Fix['state'], string> = {
   stuck: 'Couldn’t fix it',
 }
 
+function FixCopy({ fix, components }: { fix: Fix; components: Components }) {
+  const title = (
+    <>
+      <strong>{said[fix.state]}:</strong> {fix.title}
+    </>
+  )
+  const result = fix.result && fix.state !== 'working' && (
+    <Markdown disallowedElements={['img']} components={components}>
+      {fix.result}
+    </Markdown>
+  )
+  if (fix.state !== 'done')
+    return (
+      <>
+        {title}
+        {result}
+      </>
+    )
+
+  const count = fix.ids.length
+  const summary = (
+    <span>
+      {title}
+      <small>{count === 1 ? '1 report' : `${count} reports`}</small>
+    </span>
+  )
+  return result ? (
+    <details>
+      <summary className="shop-fix-summary">
+        <ChevronDown size={14} aria-hidden="true" />
+        {summary}
+      </summary>
+      {result}
+    </details>
+  ) : (
+    summary
+  )
+}
+
 function Fixes({ fixes, desk, chat }: { fixes: Fix[]; desk: Desk; chat: (thread: string, event?: string) => void }) {
   const components = useMemo<Components>(
     () => ({
@@ -188,12 +227,7 @@ function Fixes({ fixes, desk, chat }: { fixes: Fix[]; desk: Desk; chat: (thread:
       {fixes.map((fix) => (
         <li key={fix.id} data-state={fix.state}>
           <div>
-            <strong>{said[fix.state]}:</strong> {fix.title}
-            {fix.result && fix.state !== 'working' && (
-              <Markdown disallowedElements={['img']} components={components}>
-                {fix.result}
-              </Markdown>
-            )}
+            <FixCopy fix={fix} components={components} />
           </div>
           <button type="button" className="shop-link" onClick={() => chat(fix.thread, fix.event)}>
             Open chat
