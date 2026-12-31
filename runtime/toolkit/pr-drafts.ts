@@ -47,6 +47,39 @@ export function earlierDraft(
   )[0] as Row | undefined
 }
 
+/** The newest merge this agent left unpublished here for another state of the two branches, in this job or an earlier one. */
+export const earlierMerge = (
+  p: Pack,
+  task: string,
+  scope: { repository: string; target: string; revision: string; baseRevision: string; without?: string[] },
+) =>
+  p.rows(
+    `select d.task,d.edits,d.revision,d.base_revision baseRevision from pr_job_drafts d
+      join tasks prior on prior.id=d.task join tasks now on now.id=? join roots r on r.id=prior.root
+      where d.repository=? and d.target=? and d.base_revision<>'' and not (d.revision=? and d.base_revision=?)
+        and (prior.id=now.id or prior.owner=now.owner and prior.thread=now.thread and r.cancelled=0
+          and prior.state in ('completed','blocked','failed','interrupted'))
+        and json_array_length(d.edits)>0 and d.task||'/merge' not in(select value from json_each(?))
+      order by d.rowid desc limit 1`,
+    task,
+    scope.repository,
+    scope.target,
+    scope.revision,
+    scope.baseRevision,
+    JSON.stringify(scope.without ?? []),
+  )[0] as { task: string; edits: string; revision: string; baseRevision: string } | undefined
+
+/** A published merge replaces the ones this agent left unfinished on that pull request in jobs that have ended. */
+export const retireMerges = (p: Pack, task: string, repository: string, target: string) =>
+  p.run(
+    `delete from pr_job_drafts where repository=? and target=? and base_revision<>'' and task in(
+      select prior.id from tasks prior join tasks now on now.id=? where prior.owner=now.owner and prior.thread=now.thread
+        and prior.id<>now.id and prior.state in ('completed','blocked','failed','interrupted'))`,
+    repository,
+    target,
+    task,
+  )
+
 export const savedDraftHint = (merging: boolean) =>
   ' Staged edits are saved for this job. Use reuseDraft with the same revision' + (merging ? ' and baseRevision.' : '.')
 

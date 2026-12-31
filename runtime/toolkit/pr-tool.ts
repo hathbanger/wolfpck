@@ -25,8 +25,8 @@ import {
 import { githubItemLink } from './evidence-url.ts'
 import { canReadFullJobLog } from './github-job-log.ts'
 import { describeInputError } from './input-errors.ts'
-import { earlierDraft, savedDraftHint } from './pr-drafts.ts'
-import { asInput, countRows } from './pr-merge-sides.ts'
+import { earlierDraft, earlierMerge, savedDraftHint } from './pr-drafts.ts'
+import { countRows } from './pr-merge-sides.ts'
 import { pinRevision, pinnedRevision } from './read-pins.ts'
 
 type Receipt = z.infer<typeof envelope>
@@ -46,7 +46,7 @@ type Seen = {
   tests?: TestTally
   /** Tests that last ran with the target branch merged in. A merge is only published with a test. */
   mergeTests?: string[]
-  /** Jobs whose saved edits were on this pull request when the agent started over, so they do not come back. */
+  /** Jobs whose saved edits were dropped or already checked here, so they do not come back. */
   dropped?: string[]
 }
 
@@ -246,6 +246,27 @@ const earlierEdits = (p: Pack, c: Principal, seen: Seen, baseRevision = ''): Row
   return row ? JSON.parse(row.edits) : []
 }
 
+/** A merge prepared earlier, here or in an earlier job, for another state of the two branches. */
+const olderMerge = (p: Pack, c: Principal, seen: Seen, baseRevision = '') =>
+  earlierMerge(p, jobTask(p, c), {
+    repository: githubItemLink(seen.url)!.repo.toLowerCase(),
+    target: seen.url,
+    revision: seen.head,
+    baseRevision,
+    without: seen.dropped,
+  })
+
+/** Leaves out what other jobs have saved on this pull request so far, for a merge or for ordinary work. */
+const leaveOthersOut = (p: Pack, c: Principal, seen: Seen, merging: boolean) => {
+  const jobs = p.rows(
+    "select distinct task||case when base_revision='' then '' else '/merge' end job from pr_job_drafts where target=? and task<>? and (base_revision<>'')=?",
+    seen.url,
+    jobTask(p, c),
+    merging ? 1 : 0,
+  )
+  seen.dropped = [...new Set([...jobs.map((row) => row.job as string), ...(seen.dropped ?? [])])]
+}
+
 /** Removes this job's saved edits, for a merge or for ordinary work. With a commit, only that one's or all the others'. */
 function dropEdits(p: Pack, c: Principal, seen: Seen, merging: boolean, only?: 'this' | 'others', baseRevision = '') {
   p.run(
@@ -292,6 +313,9 @@ function savedNote(p: Pack, c: Principal, seen: Seen) {
     return `${editCount(old)} saved for an earlier commit. try applies them to this one; startOver=true drops them.`
   const earlier = earlierEdits(p, c, seen).length
   if (earlier) return `${editCount(earlier)} saved by your earlier job. try picks them up; startOver=true drops them.`
+  const merge = olderMerge(p, c, seen)
+  if (merge && merge.task !== jobTask(p, c))
+    return 'Your earlier job left an unfinished merge. try with mergeTarget=true checks which of it still holds; startOver=true with it drops it.'
 }
 
 const whileChecksRun = (c: Principal) =>
@@ -412,7 +436,8 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
   }
   const conflicts = async (seen: Seen, args: Row) => {
     // github.pr_check takes no path or offset, so this uses the tool behind it.
-    const page = await step('github.pull_request', { action: 'check', ...args })
+    // An earlier merge was checked or dropped before this, so it is left out here.
+    const page = await step('github.pull_request', { action: 'check', reuseDraft: false, ...args })
     seen.ended = { ...seen.ended, conflicts: page.nextOffset ? undefined : args }
     seen.more.conflicts = page.nextOffset ? { ...args, path: page.path, offset: page.nextOffset } : undefined
     remember(p, c, seen)
@@ -618,15 +643,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       if (a.action === 'push' && !a.title) throw new KitError('failed', 'Give the commit a title.')
       if (a.startOver) {
         dropEdits(p, c, seen, !!a.mergeTarget)
-        seen.dropped = p
-          .rows(
-            "select distinct task||case when base_revision='' then '' else '/merge' end job from pr_job_drafts where target=? and task<>? and (base_revision<>'')=?",
-            url,
-            jobTask(p, c),
-            a.mergeTarget ? 1 : 0,
-          )
-          .map((row) => row.job)
-          .concat(seen.dropped ?? [])
+        leaveOthersOut(p, c, seen, !!a.mergeTarget)
         remember(p, c, seen)
       }
       if (a.more) {
@@ -653,14 +670,21 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       if (interrupted && present && !a.format)
         dropEdits(p, c, seen, !!baseRevision, present >= interrupted ? 'others' : 'this', baseRevision)
       const own = savedEdits(p, c, seen, baseRevision)
-      const outdated = own.length || a.format ? [] : outdatedEdits(p, c, seen, baseRevision)
+      const outdated = own.length || a.format || baseRevision ? [] : outdatedEdits(p, c, seen)
       const earlier = own.length || outdated.length || a.format ? [] : earlierEdits(p, c, seen, baseRevision)
-      if (a.action === 'push' && (outdated.length || earlier.length))
+      const older = baseRevision && !own.length && !earlier.length ? olderMerge(p, c, seen, baseRevision) : undefined
+      const olderRows: Row[] = older ? JSON.parse(older.edits) : []
+      const untested = outdated.length || earlier.length || olderRows.length
+      if (a.action === 'push' && untested)
         throw new KitError(
           'failed',
-          `Nothing was pushed. ${editCount(outdated.length || earlier.length)} saved ${
-            outdated.length ? `for an earlier commit${baseRevision ? ' or target branch' : ''}` : 'by your earlier job'
-          } ${(outdated.length || earlier.length) === 1 ? 'has' : 'have'} not been tested here. Use try first, or startOver=true to drop them.`,
+          `Nothing was pushed. ${older ? countRows(olderRows) : editCount(untested)} saved ${
+            older
+              ? 'for an earlier commit or target branch'
+              : outdated.length
+                ? 'for an earlier commit'
+                : 'by your earlier job'
+          } ${untested === 1 ? 'has' : 'have'} not been tested here. Use try first, or startOver=true to drop them.`,
         )
       const choosing = a.takeTarget || a.takePr || a.fromDraft
       if (a.action === 'push' && choosing)
@@ -675,10 +699,40 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           'failed',
           'Nothing was tried. Send path on its own to read a conflict, or edits without path.',
         )
+      if (older && !a.path) {
+        // The branches moved since. What still holds is saved for them first, and what does not is an open conflict again.
+        seen.tests = seen.mergeTests = undefined
+        remember(p, c, seen)
+        const page = await step('github.pr_check', {
+          target: url,
+          revision: seen.head,
+          baseRevision,
+          reuseDraft: true,
+        })
+        const saved = savedEdits(p, c, seen, baseRevision)
+        const open = page.unresolved?.length ?? 0
+        seen.more.conflicts = page.nextOffset
+          ? { target: url, revision: seen.head, baseRevision, path: page.path, offset: page.nextOffset }
+          : undefined
+        // Checked once is enough, whatever was kept. A check that failed or was cut off never gets here, so it runs again.
+        p.tx(() => {
+          dropEdits(p, c, seen, true, 'others', baseRevision)
+          leaveOthersOut(p, c, seen, true)
+          remember(p, c, seen)
+        })
+        const notTried = a.edits || choosing || a.tests
+        return answer(
+          url,
+          `${saved.length ? `Kept ${countRows(saved)} from your earlier merge` : 'Nothing from your earlier merge was kept'}. ${
+            open ? `${open === 1 ? '1 conflict' : open + ' conflicts'} left` : 'No conflicts left'
+          }${notTried ? '. What you sent with this call was not tried: send it again' : ''}`,
+          [...(page.checks ?? []), page.text].filter(Boolean).join('\n'),
+        )
+      }
       if (
         a.mergeTarget &&
         a.action === 'try' &&
-        (a.path || !(a.edits || choosing || own.length || outdated.length || earlier.length || a.tests))
+        (a.path || !(a.edits || choosing || own.length || earlier.length || a.tests))
       )
         return await conflicts(seen, {
           target: url,
@@ -687,20 +741,17 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
           ...(a.path && { path: a.path }),
         })
       const reuse = own.length ? own : earlier
-      const carriedOver = asInput(outdated)
-      const takeTarget = [...new Set([...(carriedOver.takeTarget ?? []), ...(a.takeTarget ?? [])])]
-      const takePr = [...new Set([...(carriedOver.takePr ?? []), ...(a.takePr ?? [])])]
       const again = new Set([...(a.takeTarget ?? []), ...(a.takePr ?? [])])
       const edits = [
-        ...carriedOver.edits.filter((edit) => !again.has(edit.path)),
+        ...outdated,
         ...newEdits(
           [...reuse, ...outdated].filter((edit) => !again.has(edit.path)),
           a.edits,
         ),
       ]
       const choices: Row = {
-        ...(takeTarget.length && { takeTarget: takeTarget.filter((path) => !a.takePr?.includes(path)) }),
-        ...(takePr.length && { takePr: takePr.filter((path) => !a.takeTarget?.includes(path)) }),
+        ...(a.takeTarget && { takeTarget: a.takeTarget }),
+        ...(a.takePr && { takePr: a.takePr }),
         ...(a.fromDraft && { fromDraft: a.fromDraft }),
       }
       const tests = a.tests ?? (a.action === 'push' && a.mergeTarget ? seen.mergeTests : undefined)
@@ -710,6 +761,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         ...(baseRevision && { baseRevision }),
         ...(a.format && { formatPaths: [] }),
         ...(reuse.length && !a.format && { reuseDraft: true }),
+        ...(baseRevision && a.action === 'try' && !reuse.length && { reuseDraft: false }),
         ...(edits.length && { edits }),
         ...(tests && { tests }),
         ...(a.reviewFix && { reviewFix: a.reviewFix }),

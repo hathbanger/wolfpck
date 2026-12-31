@@ -28,8 +28,8 @@ import { LeftToCi, leftToCi, needsDatabase, portDenied, tallyTests, testFailure 
 import { formatEditedFiles, formatPrFiles } from './pr-format.ts'
 import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure, namesUnreadableObject } from './pr-git-failure.ts'
-import { earlierDraft, savedDraftHint, teammateDraft, unfitEdits } from './pr-drafts.ts'
-import { isProtected, protectedAdvice, remainingDiff, settleConflicts, settledRows, takeRows } from './pr-merge-sides.ts'
+import { earlierDraft, earlierMerge, retireMerges, savedDraftHint, teammateDraft, unfitEdits } from './pr-drafts.ts'
+import { carryMerge, isProtected, protectedAdvice, remainingDiff, settleConflicts, settledRows, takeRows } from './pr-merge-sides.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
@@ -554,6 +554,7 @@ export async function pullRequest(
     throw new KitError('failed','Use draftRevision only to check an unpublished saved draft on a different base revision.')
   const takes = takeRows(input)
   let savedRows: Row[] = []
+  let mergedBefore: ReturnType<typeof earlierMerge>
   if ((takes.length || input.fromDraft) && action !== 'check')
     throw new KitError('failed','Choose sides and use a teammate’s draft with check. Then publish what it saved with reuseDraft.')
   if (takes.length && !syncBase) throw new KitError('failed','takeTarget and takePr settle a merge, so supply baseRevision too.')
@@ -570,11 +571,23 @@ export async function pullRequest(
     let saved: Row | undefined = p.rows('select edits from pr_job_drafts where task=? and repository=? and target=? and branch=? and revision=? and base_revision=?',...sourceScope)[0]
     if (!saved && action==='check' && !input.draftRevision)
       saved = earlierDraft(p,draftTask,{repository:repo.toLowerCase(),target:target?.url ?? '',branch:ref,revision:input.revision,baseRevision:draftBase})
-    if (!saved) throw new KitError('stale','This job has no staged edits for that branch and revision'+
+    if (!saved && action==='check' && syncBase && !input.edits?.length && !takes.length && !input.fromDraft)
+      mergedBefore = earlierMerge(p,draftTask,{repository:repo.toLowerCase(),target:target!.url,revision:input.revision,baseRevision:draftBase})
+    if (!saved && !mergedBefore) throw new KitError('stale','This job has no staged edits for that branch and revision'+
       (syncBase ? ' and baseRevision.' : '.')+' Inspect it before preparing new edits.')
-    if (input.draftRevision) sourceDraft = {scope:sourceScope,edits:saved.edits}
-    savedRows = JSON.parse(saved.edits)
+    if (input.draftRevision) sourceDraft = {scope:sourceScope,edits:saved!.edits}
+    savedRows = saved ? JSON.parse(saved.edits) : []
     if (!currentPR) input = { ...input, base:ref }
+  }
+  // An unfinished merge comes back with the first plain look at the conflicts, once per job and pair of commits. Later
+  // looks show the conflicts alone, and reuseDraft=false leaves it out.
+  const pickedUp = 'earlier-merge/'+draftTask+'/'+(target?.url ?? ''), pair = input.revision+' '+draftBase
+  if (draftTask && action==='check' && syncBase && input.reuseDraft===undefined && !input.edits?.length && !takes.length &&
+      !input.fromDraft && !input.path && !input.offset && pinnedRevision(p,c,pickedUp)!==pair) {
+    const at = {repository:repo.toLowerCase(),target:target!.url,revision:input.revision,baseRevision:draftBase}
+    const here = p.rows('select 1 from pr_job_drafts where task=? and target=? and revision=? and base_revision=? and json_array_length(edits)>0',
+      draftTask,at.target,at.revision,at.baseRevision).length || earlierDraft(p,draftTask,{...at,branch:currentPR!.head.ref})
+    if (!here) mergedBefore = earlierMerge(p,draftTask,at)
   }
   let shared: ReturnType<typeof teammateDraft> | undefined
   if (input.fromDraft) {
@@ -944,16 +957,43 @@ export async function pullRequest(
         result.checks.push('Verified that the existing PR only narrows pull_request branches in '+path)
       }
       conflicts = conflicts.filter(path => !resolvedTriggers.has(path))
+      if (mergedBefore && mergeHead) {
+        // Apart from the checkout: a short fetch there would cut the history the merge needs.
+        const old = join(temp,'earlier-merge')
+        const {revision,baseRevision} = mergedBefore
+        await fs.mkdir(old,{mode:0o700})
+        await git('-C',old,'init','-q')
+        const known = await git('-C',old,'fetch','--no-tags','--depth=1','--filter=blob:none','https://github.com/'+repo+'.git',revision,baseRevision)
+          .then(() => true,(error: Error) => {
+            signal.throwIfAborted()
+            // Only commits that are gone end this. After any other failure the earlier merge is still there to check.
+            if (/not our ref|find remote ref/.test(error.message)) return false
+            throw error
+          })
+        const blobs = async (at: string, paths: string[]) => new Map((await git(...(at===sha || at===input.baseRevision ? [] : ['-C',old]),
+          'ls-tree','-z',at,'--',...paths)).split('\0').filter(Boolean).map(row => [row.slice(row.indexOf('\t')+1),row.slice(0,row.indexOf('\t'))]))
+        if (known) {
+          const carried = await carryMerge(git,work,{head:revision,base:baseRevision,rows:JSON.parse(mergedBefore.edits)},
+            {head:sha,base:input.baseRevision,conflicts,reviewed},blobs)
+          input = {...input,edits:carried.rows}
+          result.checks.push(...carried.notes,...(carried.rows.length && !input.reuseDraft ?
+            ['What was carried over is saved for this job. Continue with reuseDraft=true, adding edits, takeTarget or takePr for the rest.'] : []))
+        } else result.checks.push('Your earlier merge edits were not carried over, because GitHub no longer has the commits they were made on.')
+      }
       if (conflicts.length && action==='check' && !input.edits?.length) {
         const locked = conflicts.filter(file => isProtected(file,reviewed))
         const path = input.path ?? conflicts.find(file => !locked.includes(file)) ?? conflicts[0]
         if (!conflicts.includes(path)) throw new KitError('failed','Choose an unresolved path from this merge.')
         const blocked = locked.length ? protectedAdvice(locked,base)+'\n' : ''
         result.unresolved = conflicts
+        const looked = async () => {
+          await verifyCurrentPull()
+          if (mergedBefore) pinRevision(p,c,pickedUp,pair)
+          return result
+        }
         if (locked.includes(path)) {
           result.text = scrub('Unresolved files: '+JSON.stringify(conflicts)+'\n'+blocked.trim())
-          await verifyCurrentPull()
-          return result
+          return await looked()
         }
         const {body} = await confinedText(work,join(work,path),editableFileLimit).catch(handoff)
         const offset = input.offset ?? 0
@@ -964,8 +1004,7 @@ export async function pullRequest(
         result.nextOffset = end<text.length ? end : undefined
         result.text = 'Unresolved files: '+JSON.stringify(conflicts)+'\n'+scrub(blocked)+path+' at offset '+offset+
           (end<text.length ? ' · next offset '+end : '')+'\n'+text.slice(offset,end)
-        await verifyCurrentPull()
-        return result
+        return await looked()
       }
       if (!mergeHead && !conflicts.length) {
         await verifyCurrentPull()
@@ -1223,6 +1262,7 @@ export async function pullRequest(
       result.text = hostedRequired ? 'Updated the existing draft · hosted CI required for '+fixture!.path+' at '+commit+'; no local pass.' :
         'Updated the existing pull request · ' + changed
       result.draftSaved = false
+      if (syncBase && draftTask && target) retireMerges(p,draftTask,repo.toLowerCase(),target.url)
       if (contractJob && c.care && input.reviewFix)
         p.run('insert or replace into watch_behavior_checks(task,revision,verification) values(?,?,?)',
           c.care.task,commit,JSON.stringify(input.reviewFix))

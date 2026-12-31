@@ -739,7 +739,11 @@ test('PR publishing runs checks on the requested base, pushes its own branch and
       assert.equal(await git(['--git-dir', remote, 'rev-parse', result.branch]), head)
       await assert.rejects(draftFor(resumed.principal, { ...reuse, baseRevision: undefined }), /no staged edits/)
       observedBase = revision
-      await assert.rejects(draftFor(resumed.principal, { ...reuse, baseRevision: revision }), /no staged edits/)
+      // The saved merge may be carried to another target commit, but only to the one the branch is really at.
+      await assert.rejects(
+        draftFor(resumed.principal, { ...reuse, baseRevision: revision }),
+        /PR or target branch moved/,
+      )
       observedBase = integration.baseRevision
       const otherIntegration = makeJob()
       await assert.rejects(draftFor(otherIntegration, reuse), /no staged edits/, 'the first job is still running')

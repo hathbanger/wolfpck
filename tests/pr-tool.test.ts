@@ -1018,8 +1018,67 @@ test('a merge is settled in parts: sides and a teammate draft go to try, never s
     JSON.stringify([{ path: 'src/a.ts', take: 'target' }, edit('two')]),
     c.run,
   )
-  left = undefined
-  await pr({ action: 'try', mergeTarget: true, takePr: ['src/b.ts'] })
-  const moved = sent('github.pr_check')[1]
-  assert.deepEqual([moved.takeTarget, moved.takePr, moved.edits], [['src/a.ts'], ['src/b.ts'], [edit('two')]])
+  assert.match((await pr({ action: 'push', mergeTarget: true, title: 'Merge' })).summary, /not been tested here/)
+  const moved = await pr({ action: 'try', mergeTarget: true, takePr: ['src/b.ts'] })
+  assert.match(moved.summary, /1 conflict left. What you sent with this call was not tried: send it again/)
+  const [, again] = sent('github.pr_check')
+  assert.deepEqual([again.reuseDraft, again.takePr, again.edits], [true, undefined, undefined])
+})
+
+test('an unfinished merge from an earlier job is checked first, and never reaches a push untested', async (t) => {
+  let keep = true
+  const { p, c, pr, sent } = setup(t, {
+    'github.pr_check': () => {
+      if (keep)
+        p.run(
+          "insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) select task,'example/demo',?,'feature',?,?,? from segments where id=?",
+          url,
+          head,
+          target,
+          JSON.stringify([{ path: 'src/a.ts', take: 'target' }]),
+          run,
+        )
+      return { checks: ['Carried over, tests not run yet: src/a.ts'], text: 'src/b.ts', unresolved: ['src/b.ts'] }
+    },
+  })
+  const task = p.one('select t.* from tasks t join segments s on s.task=t.id where s.id=?', c.run)
+  p.run(
+    "insert into pr_job_drafts(task,repository,target,branch,revision,base_revision,edits) values(?,'example/demo',?,'feature',?,?,?)",
+    task.id,
+    url,
+    head,
+    'd'.repeat(40),
+    JSON.stringify([{ path: 'src/a.ts', take: 'target' }]),
+  )
+  p.run("update tasks set state='completed' where id=?", task.id)
+  const next = randomUUID()
+  const run = randomUUID()
+  p.run(
+    "insert into tasks(id,root,owner,thread,input,state) values(?,?,?,?,'Continue','running')",
+    next,
+    task.root,
+    task.owner,
+    task.thread,
+  )
+  p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, task.thread, next)
+  const text = ((await pr({ action: 'status', pr: url }, { run })).data as Row).text
+  assert.match(text, /Your earlier job left an unfinished merge/)
+  const push = await pr({ action: 'push', mergeTarget: true, title: 'Merge' }, { run })
+  assert.match(push.summary, /1 file taken from one side/)
+  assert.equal(sent('github.pr_update').length, 0)
+  const tried = await pr({ action: 'try', mergeTarget: true, tests: ['tests/a.test.ts'] }, { run })
+  assert.match(tried.summary, /Kept 1 file taken from one side from your earlier merge. 1 conflict left/)
+  assert.match(tried.summary, /was not tried/)
+  assert.match((tried.data as Row).text, /tests not run yet: src\/a\.ts/)
+  keep = false
+  // Dropping it keeps the earlier job's copy from coming back.
+  await pr({ action: 'try', mergeTarget: true, startOver: true }, { run })
+  await pr({ action: 'try', mergeTarget: true, edits: [edit('two')] }, { run })
+  assert.deepEqual(
+    sent('github.pr_check').map((input) => [!!input.reuseDraft, input.edits?.length ?? 0]),
+    [
+      [true, 0],
+      [false, 1],
+    ],
+  )
 })

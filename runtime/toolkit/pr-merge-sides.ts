@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { KitError, type Row } from './contracts.ts'
 import { editablePath, ReviewFileDenied } from './github-repository.ts'
+import { unfitEdits } from './pr-drafts.ts'
 
 type Git = (...args: string[]) => Promise<string>
 export type Side = 'target' | 'pr'
@@ -58,6 +59,67 @@ const numstat = (text: string) =>
     const [added, removed, ...path] = line.split('\t')
     return { path: path.join('\t'), added, removed }
   })
+
+type Merge = { head: string; base: string }
+/**
+ * Picks what still holds from a merge prepared on earlier commits. A file that either branch changed since then is left
+ * as a conflict to look at again, and so is one whose edits no longer fit.
+ */
+export async function carryMerge(
+  git: Git,
+  work: string,
+  earlier: Merge & { rows: Row[] },
+  now: Merge & { conflicts: string[]; reviewed?: ReadonlySet<string> },
+  blobs: (revision: string, paths: string[]) => Promise<Map<string, string>>,
+) {
+  // Git names the target commit in the conflict itself, so the same conflict reads differently on a newer one.
+  const marked = (text: string) => text.replaceAll('>>>>>>> ' + earlier.base, '>>>>>>> ' + now.base)
+  const rows = settledRows(earlier.rows).map((row) =>
+    row.take ? row : { ...row, before: marked(row.before ?? ''), after: marked(row.after ?? '') },
+  )
+  const paths = [...new Set(rows.map((row) => row.path as string))]
+  const [oldHead, oldBase, head, base] = await Promise.all(
+    [earlier.head, earlier.base, now.head, now.base].map((revision) => blobs(revision, paths)),
+  )
+  const left: Record<'changed' | 'settled' | 'unfit' | 'locked', string[]> = {
+    changed: [],
+    settled: [],
+    unfit: [],
+    locked: [],
+  }
+  const carried: string[] = []
+  for (const path of paths) {
+    const own = rows.filter((row) => row.path === path)
+    const side = own.find((row) => row.take)?.take as Side | undefined
+    if (!now.conflicts.includes(path) && side !== 'target') left.settled.push(path)
+    else if (oldBase.get(path) !== base.get(path) || oldHead.get(path) !== head.get(path)) left.changed.push(path)
+    // The earlier job may have been cleared to edit a protected file. That does not extend to this one.
+    else if (isProtected(path, now.reviewed) && own.some((row) => row.take !== 'target')) left.locked.push(path)
+    else {
+      const from = side && (side === 'target' ? now.base : now.head)
+      const read = async () =>
+        from
+          ? (await git('ls-tree', from, '--', path)) && (await git('show', from + ':' + path)) + '\n'
+          : fs.readFile(join(work, path), 'utf8').catch(() => undefined)
+      const edits = own.filter((row) => !row.take)
+      const misfits = edits.length ? await unfitEdits(edits, async () => (await read()) || undefined) : []
+      ;(misfits.length ? left.unfit : carried).push(path)
+    }
+  }
+  const named = (files: string[]) =>
+    files.slice(0, 60).join(', ') + (files.length > 60 ? ` and ${files.length - 60} more` : '')
+  const notes = [
+    `Your earlier merge was prepared on pull request ${earlier.head.slice(0, 12)} and target ${earlier.base.slice(0, 12)}.`,
+    carried.length && `Carried over, tests not run yet: ${named(carried)}`,
+    left.changed.length &&
+      `Not carried over, a branch changed the file since. Look at it again: ${named(left.changed)}`,
+    left.unfit.length && `Not carried over, the edits no longer fit: ${named(left.unfit)}`,
+    left.locked.length && `Not carried over, the file is protected here: ${named(left.locked)}`,
+    left.settled.length && `Not needed any more, the file no longer conflicts: ${named(left.settled)}`,
+  ].filter((note) => typeof note === 'string')
+  return { rows: rows.filter((row) => carried.includes(row.path)), notes }
+}
+
 const size = (row?: { added: string; removed: string }) =>
   !row ? 'no lines' : row.added === '-' ? 'binary' : `+${row.added} −${row.removed}`
 
