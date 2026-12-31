@@ -3,13 +3,20 @@ import { defineTool, text, tool, str, num } from './fields.ts'
 
 export const workspaceTools = {
   'workspace.edit': defineTool(
-    tool(
-      'Computer',
-      'Pack homebase',
-      'edit',
-      'Apply a unified diff or *** Begin Patch edit to homebase files, with surrounding lines in each hunk so it matches one place. Changes persist for testing and review. computer.run shares this write grant. Without this tool, local commands see a read-only homebase.',
-      { patch: z.string().min(1).max(20000) },
-    ),
+    {
+      ...tool(
+        'Computer',
+        'Pack homebase',
+        'edit',
+        'Apply a unified diff or *** Begin Patch edit to homebase files, with surrounding lines in each hunk so it matches one place. Changes persist for testing and review. computer.run shares this write grant. Without this tool, local commands see a read-only homebase. Instead of patch, worktree=add gives you a Git worktree of your own in the homebase, starting at from (default HEAD), and worktree=remove takes it away once its work is committed. Commands cannot add or remove worktrees.',
+        {
+          patch: z.string().min(1).max(20000).optional(),
+          worktree: z.enum(['add', 'remove']).optional(),
+          from: text.optional(),
+        },
+      ),
+      timeoutMs: 120000,
+    },
     z.object({
       command: str,
       stdout: str,

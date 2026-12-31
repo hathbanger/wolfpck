@@ -7,11 +7,13 @@ import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope, inspectRepository } from '../github-repository.ts'
+import { ownWorktree } from '../../own-worktree.ts'
+import { forgetWorktree,giveWorktree,otherHolders } from '../../worktree-jobs.ts'
 import { watchInnerRepositories } from '../inner-repositories.ts'
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
-import { commandPermissionHint } from '../command-permission-hint.ts'
+import { commandPermissionHint,worktreeHint } from '../command-permission-hint.ts'
 import { webkitBlocker } from '../webkit-check.ts'
 import { commandLogKind,type CommandLog } from '../command-output.ts'
 import { runTerminal,type TerminalInput } from '../terminal.ts'
@@ -455,6 +457,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       const t = inv.tool as "workspace.edit" | "computer.run" | import("../contracts.ts").ExtensionToolId
       const patch = t === 'workspace.edit'
       if (patch) inv.projectResources.add('computer.run')
+      if (patch && (!inv.a.patch === !inv.a.worktree || (inv.a.from && inv.a.worktree !== 'add')))
+        throw new KitError('failed','Send either patch or worktree. from only goes with worktree=add.')
       const {useWorkspace,source} = checkCommandSource(inv.p,inv.c,t,inv.a)
       const files: {path:string;body:string}[] = []
       let workspace: CommandWorkspace | undefined
@@ -489,6 +493,21 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
             files.push({path:indexed.path,body:indexed.body})
           }
         }
+      }
+      if (patch && inv.a.worktree) {
+        // A second checkout would hold the files this agent may not see.
+        if (workspace!.excluded.length) deny()
+        const member = {id:inv.c.member,name:inv.p.one('select name from agents where id=?',inv.c.member).name}
+        const action = inv.a.worktree as 'add' | 'remove'
+        const at = {member:inv.c.member,root:inv.c.root,session:inv.c.session,homebase:workspace!.root}
+        const said = await ownWorktree({root:at.homebase,member,action,from:inv.a.from},inv.signal,{
+          others: () => otherHolders(inv.p,at),
+          done: () => action === 'add' ? giveWorktree(inv.p,at,inv.key) : forgetWorktree(inv.p,at),
+        })
+        inv.result.data = {command:'git',stdout:said,stderr:'',exitCode:0,truncated:false,location:'workspace',writable:true}
+        inv.result.summary = said.split('\n')[0]
+        inv.result.provenance = [source!.id]
+        return
       }
       // Status can use the existing GitHub account read without handing its credentials to a process.
       if (t === 'computer.run' && !workspace?.full && !inv.a.source && !inv.a.stdin &&
@@ -572,7 +591,8 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
         +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
-        +(!patch && !webkit && !elsewhere && !workspace?.full && data.exitCode!==0 && !noMatches ? commandPermissionHint(data.log?.stderr ?? data.stderr) : '')
+        +(patch || webkit || elsewhere || workspace?.full || noMatches ? '' : worktreeHint(output)
+          || (data.exitCode!==0 ? commandPermissionHint(data.log?.stderr ?? data.stderr) : ''))
       inv.result.summary += innerNote
       if (reading) inv.result.summary += `. ${reading} is using the homebase checkout, so this could not write there. To write, wait for {"on":"turn","what":"homebase"} with work.side.`
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??

@@ -1,3 +1,10 @@
+/** Git's own words, on either stream and at any exit code, because agents often pipe them through another program. */
+export function worktreeHint(output: string) {
+  return /^(?:fatal|error): .*(?:\.git\/worktrees\b|\.git').*: Operation not permitted$/m.test(output)
+    ? '. Commands cannot add or remove Git worktrees. For one of your own, use workspace.edit with worktree=add or worktree=remove, if this assignment has it.'
+    : ''
+}
+
 // Describe what the child reported, not which filesystem or sandbox rule enforced it.
 // This also reaches the saved summary; never copy paths or command output into it.
 export function commandPermissionHint(stderr: string) {
