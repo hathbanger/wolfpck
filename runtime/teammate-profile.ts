@@ -56,15 +56,20 @@ const detailFields = ['description', 'specialties', 'ownership', 'dayToDay'] as 
 const profileFields = ['name', 'role', ...detailFields] as const
 type EditableProfile = Record<typeof profileFields[number], string>
 
+export function readAgentProfile(p: Pack, member: string) {
+  const { avatar, ...profile } = p.one(`select a.name,a.role,a.avatar,
+    coalesce(x.description,'') description,coalesce(x.specialties,'') specialties,
+    coalesce(x.ownership,'') ownership,coalesce(x.dayToDay,'') dayToDay
+    from active_agents a left join teammate_profiles x on x.member=a.id where a.id=?`, member) as EditableProfile & { avatar: string }
+  return { avatar, profile }
+}
+
 // Runs inside the command transaction so a desktop save cannot land between comparison and write.
 export function patchAgentProfile(p: Pack, member: string, input: unknown) {
   const changes = profileChanges.parse(input)
   const fields = profileFields.filter(field => changes[field] !== undefined)
   if (!fields.length) throw Error('Choose a profile change.')
-  const { avatar, ...profile } = p.one(`select a.name,a.role,a.avatar,
-    coalesce(x.description,'') description,coalesce(x.specialties,'') specialties,
-    coalesce(x.ownership,'') ownership,coalesce(x.dayToDay,'') dayToDay
-    from active_agents a left join teammate_profiles x on x.member=a.id where a.id=?`, member) as EditableProfile & { avatar: string }
+  const { avatar, profile } = readAgentProfile(p, member)
   const conflicts = fields.filter(field => {
     const edit = changes[field]!
     // A client that lost the success response may submit exactly the same change again.

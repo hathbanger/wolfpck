@@ -1,7 +1,7 @@
 // Exercise the owner's review and release controls. Simulate only the model's tool choices.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
@@ -176,6 +176,9 @@ try {
   } finally {
     w.db.close()
   }
+  const secondTeam=new Pack(base,randomUUID(),'Second team')
+  secondTeam.run('update pack set paused=1')
+  secondTeam.db.close()
   app = await launch()
   page = await app.firstWindow()
   page.setDefaultTimeout(15000)
@@ -183,6 +186,99 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
   const dashboard=page.getByRole('region',{name:'Workshop',exact:true})
+  await dashboard.getByRole('button',{name:'Agent blueprints',exact:true}).click()
+  const blueprints=page.getByRole('region',{name:'Agent blueprints',exact:true})
+  const control=(name:string)=>blueprints.getByRole('button',{name,exact:true})
+  const proof=process.env.WOLFPACK_BLUEPRINT_PROOF
+  await blueprints.getByLabel('Filter blueprints by Pack').selectOption({label:'Desktop team'})
+  await blueprints.getByRole('button',{name:/Rivet/}).click()
+  await expect(blueprints.getByRole('heading',{name:'Rivet'})).toBeVisible()
+  const capture=async (name:string)=>{
+    assert(await blueprints.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=window.innerWidth+1))
+    if(proof){
+      const data=await app.evaluate(async ({BrowserWindow})=>{
+        const image=await BrowserWindow.getAllWindows()[0].webContents.capturePage()
+        return image.toPNG().toString('base64')
+      })
+      writeFileSync(proof+'-'+name+'.png',Buffer.from(data,'base64'))
+    }
+  }
+  await capture('audit')
+  await control('Edit wolf').click()
+  const role=blueprints.getByLabel('Role instructions',{exact:true})
+  const original=await role.inputValue()
+  await blueprints.getByText('Add a working trait').click()
+  await blueprints.getByRole('button',{name:'Creative',exact:true}).click()
+  await expect(blueprints.getByRole('button',{name:/Analogy/})).toBeVisible()
+  await blueprints.getByRole('button',{name:'Voice',exact:true}).click()
+  await blueprints.getByRole('button',{name:/Direct.*Lead with the answer/}).click()
+  const updated=await role.inputValue()
+  assert.notEqual(updated,original)
+  const reason='Lead with the result on desktop checks'
+  await blueprints.getByPlaceholder('For example, fewer repeat questions on release checks').fill(reason)
+  await control('Review changes').click()
+  await expect(blueprints.getByText('Before',{exact:true})).toBeVisible()
+  await capture('edit')
+  await control('Save and monitor').click()
+  await expect(blueprints.getByRole('heading',{name:reason})).toBeVisible()
+  const storedRole=()=>{
+    const db=new DatabaseSync(join(base,id,'state.sqlite'),{readOnly:true})
+    try {return db.prepare('select role from agents where id=?').get(member)?.role}
+    finally {db.close()}
+  }
+  assert.equal(storedRole(),updated)
+  await capture('history')
+  await blueprints.getByText('See exact changes').click()
+  await control('Review restoring previous values').click()
+  await control('Save and monitor').click()
+  await expect(blueprints.getByRole('heading',{name:/Restore values from before/})).toBeVisible()
+  assert.equal(storedRole(),original)
+  await expect(blueprints.getByText('See exact changes')).toHaveCount(2)
+  await control('Fit a new wolf').click()
+  const room=page.getByRole('region',{name:'Wolf fitting room'})
+  const brief=room.getByLabel('Describe the job')
+  const target=room.getByLabel('Pack to fit')
+  await target.selectOption({label:'Desktop team'})
+  await brief.fill('Reproduce bugs and test fixes')
+  await expect(room.getByRole('heading',{name:'Thimble'})).toBeVisible()
+  await target.selectOption({label:'Second team'})
+  await expect(brief).toHaveValue('')
+  await target.selectOption({label:'Desktop team'})
+  await brief.fill('Write release notes and documentation')
+  await expect(room.getByRole('heading',{name:'Fable'})).toBeVisible()
+  await room.getByRole('button',{name:'Direct',exact:true}).click()
+  await expect(room.getByText('Snip, snip. There goes the preamble.')).toBeVisible()
+  await room.getByRole('button',{name:'Show more wolves'}).click()
+  await expect(room.getByRole('heading',{name:'Fable'})).toHaveCount(0)
+  await brief.fill('Write release notes and documentation!')
+  await expect(room.getByLabel('Remove Direct')).toBeVisible()
+  await room.getByLabel('Wolf’s name').fill('Rivet')
+  await expect(room.getByRole('button',{name:/Review Rivet in Desktop team/})).toBeDisabled()
+  await room.getByLabel('Wolf’s name').fill('Folio')
+  await expect(room.getByRole('button',{name:'Review Folio in Desktop team'})).toBeEnabled()
+  await room.getByRole('button',{name:'Visual',exact:true}).click()
+  await expect(room.getByText('A picture pocket! Terribly practical.')).toBeVisible()
+  await room.getByRole('heading',{name:'Folio'}).scrollIntoViewIfNeeded()
+  if(proof){
+    const data=await app.evaluate(async ({BrowserWindow})=>
+      (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'))
+    writeFileSync(proof+'-fitting.png',Buffer.from(data,'base64'))
+  }
+  await room.getByRole('button',{name:'Review Folio in Desktop team'}).click()
+  const builder=page.getByRole('form',{name:'Add agent'})
+  await builder.getByRole('button',{name:'Edit profile'}).click()
+  await expect(builder.getByLabel('Operating instructions')).toHaveValue(/Lead with the answer/)
+  const countNew=()=>{
+    const db=new DatabaseSync(join(base,id,'state.sqlite'),{readOnly:true})
+    try {return db.prepare("select count(*) n from agents where name='Folio'").get()?.n}
+    finally {db.close()}
+  }
+  assert.equal(countNew(),0)
+  await builder.getByRole('button',{name:'Add agent',exact:true}).click()
+  await expect(blueprints.getByRole('heading',{name:'Folio'})).toBeVisible({timeout:15000})
+  assert.equal(countNew(),1)
+  console.log('Fitting room switched Packs, ranked different jobs, checked a duplicate and created the reviewed wolf exactly once.')
+  await control('Workshop').click()
   const routines = dashboard.getByRole('region',{name:'Routines',exact:true})
   await routines.getByLabel('Filter routines by Pack').selectOption({label:'Desktop team'})
   await routines.getByLabel('Filter routines by wolf').selectOption({label:'Rivet'})
@@ -259,7 +355,7 @@ try {
   const state = await cmd('workshopState', owner)
   assert.equal(state.reviews.length, 1)
   console.log(
-    'Workshop creation, scoped consent, review tools, restart, proposal approval, Pack discovery, disabling and activity passed.',
+    'Workshop creation, Blueprint trait save and restore, scoped consent, review tools, restart, proposal approval, Pack discovery, disabling and activity passed.',
   )
 } finally {
   await app.close().catch(() => {})

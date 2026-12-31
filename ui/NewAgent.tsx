@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { fittingExclusions } from './wolf-fitting.ts'
 import { coatColor } from './Chrome'
 import { wolfColors } from './wolf-shape'
 import {
@@ -23,6 +24,7 @@ import { AgentProfilePreview } from './AgentProfilePreview'
 import { AgentCatalog, KitShelf, type CatalogTab, type CatalogTool } from './AgentCatalog'
 import { toolLabels } from './tool-presentation'
 import { ModelPicker, type ModelSelection } from './ModelPicker'
+import { WolfFittingRoom, type Selection } from './WolfFittingRoom'
 import { Button } from './Button'
 
 const empty = {
@@ -101,7 +103,9 @@ export function NewAgent({
   visible,
   background,
   onProgress,
+  seed,
 }: {
+  seed?: Selection
   pack: string
   homebase: string
   initial: ModelSelection
@@ -112,8 +116,9 @@ export function NewAgent({
   background: () => void
   onProgress: (pack: string, phase: BuilderPhase, name: string) => void
 }) {
-  const [draft, setDraft] = useState<Draft>(empty)
-  const [avatar, setAvatar] = useState('W')
+  const [trying,tryOn]=useState(false)
+  const [draft, setDraft] = useState<Draft>(seed?.draft??empty)
+  const [avatar, setAvatar] = useState(seed?.draft.name[0] || 'W')
   const [binding, bind] = useState(initial)
   const [picker, pick] = useState(false)
   const [panel, setPanel] = useState<'edit' | 'settings' | null>(null)
@@ -128,8 +133,8 @@ export function NewAgent({
   const [profiles, options] = useState<Row[]>([])
   const [catalogTab, browse] = useState<CatalogTab | null>(null)
   const [tools, setTools] = useState<CatalogTool[]>([])
-  const [excluded, changeTools] = useState<string[]>(['desktop.verify'])
-  const [requirements, setRequirements] = useState<{requiredTools: string[]; missingCapabilities: string[]} | null>(null)
+  const [excluded, changeTools] = useState<string[]>(() => fittingExclusions(seed?.requirements))
+  const [requirements, setRequirements] = useState<{requiredTools: string[]; missingCapabilities: string[]} | null>(seed?.requirements??null)
   const [catalogError, setCatalogError] = useState('')
   const [loading, setLoading] = useState(true)
   const [attempt, reload] = useState(0)
@@ -218,10 +223,7 @@ export function NewAgent({
         if (!choseDesktop.current)
           changeTools(ids => result.requiredTools.includes('desktop.verify')
             ? ids.filter(id => id !== 'desktop.verify') : [...new Set([...ids,'desktop.verify'])])
-        if (result.workspaceAccess === 'read-only')
-          changeTools(ids => [...new Set([...ids, 'workspace.edit'])])
-        if (result.workspaceAccess === 'editable')
-          changeTools(ids => ids.filter(id => id !== 'workspace.edit'))
+        changeTools(ids => fittingExclusions(result, ids))
         setRequirements({ requiredTools: result.requiredTools, missingCapabilities: result.missingCapabilities })
         setPanel(null)
         scroll.current?.scrollTo({ top: 0 })
@@ -296,6 +298,13 @@ export function NewAgent({
     avatar !== 'W' || binding !== initial || choseDesktop.current || panel === 'settings'
   const progress = phase === 'empty' && hasDraft ? 'draft' : phase
   useEffect(() => { onProgress(pack, progress, draftName) }, [onProgress, pack, progress, draftName])
+  if(trying)return <WolfFittingRoom single initial={pack} back={()=>tryOn(false)} choose={({draft,requirements})=>{
+    setDraft(draft)
+    setAvatar(draft.name[0]||'W')
+    setRequirements(requirements??null)
+    changeTools(ids => fittingExclusions(requirements, ids))
+    tryOn(false)
+  }}/>
   return (
     <article
       className="agent-page"
@@ -303,6 +312,8 @@ export function NewAgent({
       data-state={phase}
       style={{ '--coat': wolfColors[coatColor(preview)][0] } as CSSProperties}
     >
+      {seed&&<div className="fit-target"><span>Review before adding to <strong>{seed.label}</strong></span>
+       <button type="button" disabled={busy} onClick={cancel}>Back to fittings · Discard review edits</button></div>}
       <div className="agent-builder-scroll" ref={scroll}>
         <form
           aria-label="Add agent"
@@ -360,6 +371,7 @@ export function NewAgent({
                 </div>
               }
             >
+              {excluded.includes('workspace.edit') && <p>Workspace editing tool excluded</p>}
               <KitShelf tools={tools} excluded={excluded} loading={loading} error={!!catalogError} open={() => browse('tools')} />
               {requirements && (
                 <section className="builder-tool-fit" aria-label="Tools needed for this role">
@@ -386,6 +398,7 @@ export function NewAgent({
                 </Button>
               )}
               <div className="builder-controls">
+                {!seed&&!hasDraft&&!busy&&<button type="button" onClick={()=>tryOn(true)}><Store size={14}/> Fit a new wolf</button>}
                 <button type="button" disabled={busy} onClick={() => browse('profiles')}>
                   <Store size={14} /> Browse profiles
                 </button>
@@ -409,10 +422,10 @@ export function NewAgent({
                 >
                   <Settings2 size={14} /> Settings
                 </button>
-                {progress !== 'empty' && <button type="button" onClick={background}>Run in background</button>}
-                <button type="button" onClick={cancel} disabled={saving}>
+                {!seed&&progress !== 'empty' && <button type="button" onClick={background}>Run in background</button>}
+                {!seed&&<button type="button" onClick={cancel} disabled={saving}>
                   Cancel
-                </button>
+                </button>}
               </div>
             </AgentProfilePreview>
             <fieldset

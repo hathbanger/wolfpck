@@ -5,6 +5,7 @@ import { api } from './api'
 import { displayTime } from './display-time'
 import { CheckCircle2, ClipboardCheck, ChevronDown, Wrench } from 'lucide-react'
 import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
+import { WorkshopBlueprint } from './WorkshopBlueprint'
 import { WorkshopRoutines } from './WorkshopRoutines'
 import { SkillDecision } from './agent-apps/SkillDecision'
 import type { Row } from './cards'
@@ -383,6 +384,7 @@ export function WorkshopHome({
   go: (page: string) => void
   chat: (thread: string, event?: string) => void
 }) {
+  const [blueprint, setBlueprint] = useState(false)
   const [days, setDays] = useState(7)
   const [view, setView] = useState<WorkshopHomeView>()
   const [offline, setOffline] = useState(false)
@@ -432,6 +434,7 @@ export function WorkshopHome({
         {offline ? 'Couldn’t open the Workshop. Trying again…' : 'Opening the Workshop…'}
       </p>
     )
+  if (blueprint && view.blueprints) return <WorkshopBlueprint key={pack} pack={pack} back={() => setBlueprint(false)} />
   // Older servers can still handle questions, fixes and the Improvements drawer.
   const { lead, lessons, questions, slips, stalled, working, progress, proposals = [], decisions = [] } = view
   const count = questions.length + proposals.length + decisions.length
@@ -463,6 +466,11 @@ export function WorkshopHome({
               </button>
             ))}
           </div>
+        )}
+        {view.blueprints && (
+          <button className="shop-plain" type="button" onClick={() => setBlueprint(true)}>
+            Agent blueprints
+          </button>
         )}
         {dexter && (
           <button className="shop-plain" type="button" onClick={() => chat(dexter)}>
