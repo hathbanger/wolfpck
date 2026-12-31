@@ -44,6 +44,96 @@ function fixture(t: { after: (cleanup: () => void) => void }) {
   return { packs, team, member, center, chief, claim, work }
 }
 
+for (const caller of ['connector', 'native owner'] as const) {
+  test(`Chief status limits visible assignments for the ${caller}`, async (t) => {
+    const { team, member, center, chief, claim } = fixture(t)
+    let created = 0
+    const dispatch = async (label: string, connector = false) => {
+      const origin = connector
+        ? chiefConnectorMessage(center, 'telegram:55:42', randomUUID(), label)
+        : center.tx(() => chiefMessage(center, chief.thread, randomUUID(), label, { ownerComposer: true }))
+      const lead = claim()
+      const sent = await invoke(center, lead.agent, 'chief.staff', {
+        action: 'dispatch',
+        pack: team.id,
+        member,
+        request: label,
+        criteria: 'Return the evidence.',
+      })
+      assert.equal(sent.outcome, 'ok', sent.summary)
+      const { assignment, task } = sent.data as { assignment: string; task: string }
+      center.run('update chief_assignments set created=? where id=?', ++created, assignment)
+      const received = team.claim()!
+      assert.equal(received.id, task)
+      const event = team.event(received.thread, task, member, 'text', { text: `${label} receipt` })
+      team.finish(received, 'completed')
+      return { origin, lead, assignment, task, event }
+    }
+
+    const older = await dispatch('Visible older request', caller === 'connector')
+    center.finish(older.lead.task, 'completed')
+    const excluded = []
+    for (let i = 0; i < 16; i++) {
+      const decoy = await dispatch(`Excluded request ${i}`)
+      center.finish(decoy.lead.task, 'completed')
+      if (caller === 'native owner') {
+        if (i % 2 === 0) {
+          const event = center.one(
+            "select id from events where task=? and author='owner' and kind='text'",
+            decoy.origin,
+          )
+          center.run('insert into hidden_messages(event) values(?)', event.id)
+        } else {
+          center.run('update roots set cancelled=1 where id=?', decoy.lead.task.root)
+        }
+      }
+      excluded.push(decoy)
+    }
+
+    const status = async (agent: typeof older.lead.agent, assignment?: string) => {
+      const input = assignment ? { action: 'status', assignment } : { action: 'status' }
+      const response = await invoke(center, agent, 'chief.staff', input)
+      assert.equal(response.outcome, 'ok', response.summary)
+      return response.data as { assignments: { assignment: string; event: string; task: string; pack: string }[] }
+    }
+
+    const visible: string[] = []
+    if (caller === 'native owner') {
+      center.tx(() => chiefMessage(center, chief.thread, randomUUID(), 'Check my status.', { ownerComposer: true }))
+    } else {
+      // Connector status is scoped to the originating request, including in its review turn.
+      center.tx(() => chiefMessage(center, chief.thread, randomUUID(), 'Check the related assignment status.'))
+    }
+    const lead = claim()
+    if (caller === 'connector') {
+      center.run('insert into chief_review_turns values(?,?,?)', lead.task.id, older.lead.task.id, '[]')
+    }
+    const exact = await status(lead.agent, older.assignment)
+    assert.deepEqual(
+      exact.assignments.map(({ assignment, event, task, pack }) => ({ assignment, event, task, pack })),
+      [{ assignment: older.assignment, event: older.event, task: older.task, pack: team.id }],
+    )
+    assert.deepEqual(await status(lead.agent, excluded[0].assignment), { assignments: [] })
+    assert.deepEqual(await status(lead.agent), exact)
+    center.finish(lead.task, 'completed')
+
+    if (caller === 'native owner') {
+      for (let i = 0; i < 16; i++) {
+        const newer = await dispatch(`Visible newer request ${i}`)
+        center.finish(newer.lead.task, 'completed')
+        visible.unshift(newer.assignment)
+      }
+      center.tx(() => chiefMessage(center, chief.thread, randomUUID(), 'Show the newest.', { ownerComposer: true }))
+      const latest = claim()
+      assert.deepEqual(
+        (await status(latest.agent)).assignments.map(({ assignment }) => assignment),
+        visible,
+      )
+      assert.deepEqual(await status(latest.agent, older.assignment), exact)
+    }
+  })
+}
+
 test('a deck call from a connector chat is refused and points to the private chat with Chief', async (t) => {
   const { center, claim, work } = fixture(t)
   chiefConnectorMessage(center, 'telegram:55:42', randomUUID(), 'Review the deck.')

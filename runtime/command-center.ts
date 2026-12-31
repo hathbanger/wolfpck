@@ -1300,13 +1300,17 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
     return {packs:page,tool:input.tool,total:count,offset,nextOffset:offset+limit<count ? offset+limit : null}
   }
   if (input.action==='status') {
-    const rows = p.rows('select * from chief_assignments where (? is null or id=?) order by created desc limit 16',
-      input.assignment ?? null,input.assignment ?? null)
     const origin = p.one(`select coalesce((select lead from chief_review_turns where task=?),?) id`,lead.task,lead.task).id
     const connector = p.rows(`select 1 from events where task=? and author='owner'
       and json_type(body,'$.chiefConnector')='text'`,origin).length
     const chief = chiefChat(p)
-    return {assignments:rows.filter(a=>chief && (!connector || a.lead===origin) && chiefSummaryOrigin(p,chief,a.lead)).map(a=>{
+    if (!chief) return {assignments:[]}
+    const rows = p.rows(`select a.* from chief_assignments a
+      where (? is null or a.id=?) and (?=0 or a.lead=?)
+        and exists(${chiefSummaryOriginQuery} and q.task=a.lead)
+      order by a.created desc limit 16`,input.assignment ?? null,input.assignment ?? null,
+      connector,origin,chief.thread,chief.member)
+    return {assignments:rows.map(a=>{
       const recipient = destinationState(packs,a)
       const summary = p.rows(`select s.review,e.id reply,e.task from chief_receipt_summaries s
         join chief_review_turns r on r.task=s.review left join events e on e.id=s.reply
@@ -1353,12 +1357,14 @@ function chiefReceiptNotice(r: {state:string;event?:string|null}) {
   return (r.state==='completed' || r.state==='cancelled' ? 'task-final/' : terminal.has(r.state) ? 'final/' : 'input/')+r.state+'/'+r.event
 }
 
+const chiefSummaryOriginQuery = `select 1 from chief_requests q join tasks t on t.id=q.task join roots r on r.id=t.root
+  join conversation_work w on w.task=t.id and w.thread=t.thread
+  join events e on e.id=w.origin and e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
+  where t.thread=? and t.owner=? and t.parent is null and r.cancelled=0 and t.state!='cancelled'
+    and not exists(select 1 from hidden_messages h where h.event=e.id)`
+
 function chiefSummaryOrigin(p:Pack, chief:Row, lead:string) {
-  return p.rows(`select 1 from chief_requests q join tasks t on t.id=q.task join roots r on r.id=t.root
-    join conversation_work w on w.task=t.id and w.thread=t.thread
-    join events e on e.id=w.origin and e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
-    where q.task=? and t.thread=? and t.owner=? and t.parent is null and r.cancelled=0 and t.state!='cancelled'
-      and not exists(select 1 from hidden_messages h where h.event=e.id)`,lead,chief.thread,chief.member).length>0
+  return p.rows(`${chiefSummaryOriginQuery} and q.task=?`,chief.thread,chief.member,lead).length>0
 }
 
 // A review has its own execution root; it does not outlive the owner authority of the originating request.
