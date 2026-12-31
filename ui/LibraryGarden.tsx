@@ -95,10 +95,12 @@ export function LibraryGarden({
     lock = useRef(false),
     mounted = useRef(false)
   const request = useRef({ key: '', id: '' })
+  const [advanced, setAdvanced] = useState(false)
   const [buffet, setBuffet] = useState<CodeGarden>()
   const [buffetError, setBuffetError] = useState('')
   const [filter, setFilter] = useState<Kind | 'all'>('all')
   useEffect(() => {
+    if (!advanced) return
     let alive = true
     setBuffet(undefined)
     setBuffetError('')
@@ -109,7 +111,7 @@ export function LibraryGarden({
     return () => {
       alive = false
     }
-  }, [pack, attempt])
+  }, [pack, attempt, advanced])
   function serveRound() {
     void act(async () => {
       const round: { id: string; garden: CodeGarden } = await api.command('codeGardenRound', { pack })
@@ -216,6 +218,7 @@ export function LibraryGarden({
       if (mounted.current) {
         setSelected([])
         setInstruction('')
+        setPreview(false)
       }
     })
   }
@@ -230,7 +233,29 @@ export function LibraryGarden({
   const present = [...new Set(findings.map((f) => f.kind))]
   const shown = findings.filter((f) => filter === 'all' || f.kind === filter)
   const helper = agents.find((a) => a.id === member)
-  const tally = data?.tally
+  const wins = review?.wins
+  const [picked, setPicked] = useState<number[]>()
+  const [preview, setPreview] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [scanError, setScanError] = useState('')
+  const [checked, setChecked] = useState<NonNullable<typeof wins>['proofs']>()
+  const winItems = wins?.items ?? []
+  const decisions = new Map(data?.items.map((item) => [item.id, item.task]))
+  const picks = (picked ?? winItems.map((_, n) => n)).filter((n) => !decisions.has(n))
+  const proofs = checked ?? wins?.proofs ?? []
+  async function findWins() {
+    setScanning(true)
+    setScanError('')
+    setPreview(false)
+    try {
+      const round: { id: string } = await api.command('librarySweep', { pack, home, mode: 'findWins', folder: folder.trim().replace(/\/+$/, '') })
+      if (mounted.current) choose(round.id)
+    } catch (e) {
+      if (mounted.current) setScanError(explain(e))
+    } finally {
+      if (mounted.current) setScanning(false)
+    }
+  }
   return (
     <section className="library-garden">
       <button className="library-back" onClick={back}>
@@ -246,22 +271,76 @@ export function LibraryGarden({
           <p className="garden-motto">Pull, till, plant. Every finding brings its proof.</p>
         </div>
       </header>
-      {tally && (
-        <div className="garden-tally" aria-label="Garden tally">
-          {[
-            ['Planted', tally.planted, 'with an agent now'],
-            ['Sprouted', tally.sprouted, 'finished and reindexed'],
-            ['Composted', tally.composted, 'kept as is'],
-            ['Rounds', tally.rounds, 'code rounds served'],
-          ].map(([label, value, hint]) => (
-            <div key={label}>
-              <strong>{value}</strong>
-              <span>{label}</span>
-              <small>{hint}</small>
-            </div>
-          ))}
-        </div>
-      )}
+      <section aria-label="Find cleanup wins" className="garden-review">
+        <button className="garden-serve" disabled={scanning || busy} onClick={() => void findWins()}>
+          <Sprout size={16} /> {scanError ? 'Retry cleanup scan' : 'Find cleanup wins'}
+        </button>
+        <p>Scan {folder.trim() || 'the entire homebase'} for broken local Markdown links. No project files are changed.</p>
+        {scanning && <p role="status">Scanning project documents…</p>}
+        {scanError && <p role="alert">{scanError}</p>}
+        {!scanning && wins && (
+          <section aria-label="Cleanup recommendations">
+            <h2>Recommendations</h2>
+            {!winItems.length && <p role="status">No broken local Markdown links found in this scope.</p>}
+            {winItems.map((win, n) => (
+              <article className="garden-finding" key={win.path}>
+                <h3>Make the links in {win.path} work</h3>
+                <p>Update broken links to working destinations. Estimated: {win.missing.length} broken {win.missing.length === 1 ? 'destination' : 'destinations'} → 0.</p>
+                <label>
+                  <input type="checkbox" aria-label={'Select ' + win.path} checked={picks.includes(n)} disabled={busy || preview || decisions.has(n)} onChange={(e) => setPicked(e.target.checked ? [...picks, n] : picks.filter((i) => i !== n))} />
+                  {decisions.has(n) ? 'Already reviewed' : 'Include in batch'}
+                </label>
+                <details>
+                  <summary>Why this?</summary>
+                  <p>In <code>{win.path}</code>, these relative Markdown destinations are missing:</p>
+                  <ul>{win.missing.map((target) => <li key={target}><code>{target}</code></li>)}</ul>
+                </details>
+              </article>
+            ))}
+            {!preview && !!picks.length && <button className="garden-serve" disabled={busy} onClick={() => setPreview(true)}>Queue selected fixes</button>}
+            {preview && (
+              <section className="garden-tray" aria-label="Batch preview">
+                <h3>Batch preview</h3>
+                <p>Project: {name} · {wins.folder || 'Entire homebase'}</p>
+                <p>Helper: {helper?.name ?? 'Choose a helper under More options'}. Only update links in these files:</p>
+                <ul>{picks.map((n) => <li key={n}><code>{winItems[n].path}</code></li>)}</ul>
+                <p>No file deletions, pushes, or merges are part of this batch.</p>
+                <button className="garden-serve" disabled={busy || !helper || !picks.length} onClick={() => decide('assign', picks)}>Confirm and queue fixes</button>
+                <button disabled={busy} onClick={() => setPreview(false)}>Cancel preview</button>
+              </section>
+            )}
+          </section>
+        )}
+      </section>
+      <section className="garden-review" aria-label="What improved">
+        <h2>What improved</h2>
+        {!proofs.length && <p>No verified gains yet.</p>}
+        {winItems.map((win, n) => {
+          const proof = proofs.find((p) => p.item === n)
+          const task = decisions.get(n)
+          const run = task && data?.runs.find((r) => r.task === task)
+          return proof ? (
+            <article key={win.path}>
+              <p><strong>Verified:</strong> {win.path} · {win.missing.length} broken {win.missing.length === 1 ? 'destination' : 'destinations'} → 0.</p>
+              <p>Readers can follow the checked relative links without hitting a missing path.</p>
+              <details>
+                <summary>View verification evidence for {win.path}</summary>
+                <p>Local Markdown link path check: {proof.checked} distinct destinations resolved on {new Date(proof.at).toLocaleString()}.</p>
+                <button onClick={() => read(win.path)}>Open checked document <ArrowUpRight size={12} /></button>
+                {run && run.accessible && <button onClick={() => chat(run.thread, run.event)}>Open assignment <ArrowUpRight size={12} /></button>}
+              </details>
+            </article>
+          ) : run ? <p key={win.path}><strong>{run.state === 'queued' || run.state === 'running' ? 'In progress' : 'Not verified'}:</strong> {win.path} · {win.missing.length} → 0 expected ({run.state.replaceAll('_', ' ')}).</p> : null
+        })}
+        {wins && data?.runs.some((r) => r.state === 'completed') && <button className="garden-serve" disabled={busy || scanning} onClick={() => void act(async () => {
+          const result = await api.command('librarySweep', { pack, home, mode: 'verifyWins', review: id })
+          if (mounted.current) setChecked(result)
+        })}>Check completed fixes</button>}
+      </section>
+      <details className="garden-options" onToggle={(e) => setAdvanced(e.currentTarget.open)}>
+        <summary>More options</summary>
+        <label className="garden-scope">Scan folder <input list="garden-scan-folders" maxLength={4096} value={folder} disabled={scanning || busy} placeholder="Entire homebase" onChange={(e) => { setFolder(e.target.value); setPreview(false) }} /></label>
+        <datalist id="garden-scan-folders">{folders.filter(Boolean).map((f) => <option key={f} value={f} />)}</datalist>
       <section className="garden-buffet" aria-label="On the buffet">
         <div className="garden-title">
           <h2>On the buffet</h2>
@@ -315,11 +394,7 @@ export function LibraryGarden({
         )}
         {buffet && <small className="garden-quiet">{buffet.modules} modules walked. Run <code>npm run garden</code> in the homebase for the same report.</small>}
       </section>
-      {error && (
-        <div className="library-error" role="alert">
-          {error} <button onClick={() => retry((n) => n + 1)}>Refresh</button>
-        </div>
-      )}
+
       {!data ? (
         <p role="status">Opening garden…</p>
       ) : (
@@ -340,7 +415,7 @@ export function LibraryGarden({
                 </label>
               )}
             </div>
-            {data.reviews.length > 1 && (
+            {data.reviews.length > 0 && (
               <select
                 className="garden-chooser"
                 aria-label="Saved reviews"
@@ -354,7 +429,7 @@ export function LibraryGarden({
                 ))}
               </select>
             )}
-            {!review ? (
+            {wins ? <p>Use the recommendations above for this scan. Broader changes require a separate review.</p> : !review ? (
               <p>
                 Start a cleanup review or open a saved Librarian answer and
                 choose <strong>Send to Pack</strong>.
@@ -604,6 +679,8 @@ export function LibraryGarden({
           </aside>
         </div>
       )}
+      </details>
+      {error && <div className="library-error" role="alert">{error} <button onClick={() => retry((n) => n + 1)}>Refresh</button></div>}
     </section>
   )
 }

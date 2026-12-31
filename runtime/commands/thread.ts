@@ -4,7 +4,7 @@ import { decideAssignmentApproval } from '../assignment-approval.ts'
 import {conversationTaskEvents, conversationTasks} from '../conversation-work.ts'
 import {enableCleanup} from '../library-cleanup.ts'
 import {visitLibrary} from '../library-visits.ts'
-import { libraryGarden, gardenStatus, tendLibrary, codeGardenRound, codeGardenPreview, runbookCleanupRound, librarySweep } from '../library-garden.ts'
+import { libraryGarden, gardenStatus, tendLibrary, codeGardenRound, codeGardenPreview, runbookCleanupRound, librarySweep, scanCleanupWins, verifyCleanupWins } from '../library-garden.ts'
 import { scanGarden } from '../garden-scan.ts'
 import { runbookInput } from '../runbooks.ts'
 import {runbookPlan, libraryRuns, startRunbook, lastRunStates, saveRunbookSchema} from '../library-runs.ts'
@@ -195,7 +195,11 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
   if (action === 'tendLibrary') return tendLibrary(p,a)
   if (action === 'codeGardenRound')
     return codeGardenRound(p, new Date(), a.request === undefined ? undefined : { id: uid(a.request), home: rt.str(a.home,4096) })
-  if (action === 'librarySweep') return librarySweep(p).then((r) => ({ id: r.id }))
+  if (action === 'librarySweep') {
+    if (a.mode === 'findWins') return scanCleanupWins(p, rt.str(a.home,4096), z.string().max(4096).parse(a.folder))
+    if (a.mode === 'verifyWins') return verifyCleanupWins(p, rt.str(a.home,4096), uid(a.review))
+    return librarySweep(p).then((r) => ({ id: r.id }))
+  }
   if (action === 'codeGardenPreview') return codeGardenPreview(p)
   if (action === 'runbookCleanupRound') return runbookCleanupRound(p)
   if (action === 'runbookCatalog') {

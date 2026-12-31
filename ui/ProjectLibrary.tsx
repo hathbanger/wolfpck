@@ -309,7 +309,7 @@ export function ProjectLibrary({
       )}
       {gardening ? (
         <LibraryGarden
-          key={section}
+          key={pack + ':' + homebase + ':' + section}
           pack={pack}
           name={name}
           home={homebase}

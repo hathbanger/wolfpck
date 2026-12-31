@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
@@ -10,8 +10,19 @@ import { Pack } from '../runtime/store.ts'
 const shots = process.argv[2]
 const profile = mkdtempSync(join(tmpdir(), 'wolfpack-garden-proof-'))
 const home = join(profile, 'home')
-execFileSync('git', ['clone', '-q', '--local', resolve('.'), home])
-const pack = new Pack(join(profile, 'packs'), randomUUID(), 'Garden proof')
+const git = (...args: string[]) => execFileSync('git', args, { cwd: home, encoding: 'utf8' })
+const packs = join(profile, 'packs')
+const packId = randomUUID()
+const pack = new Pack(packs, packId, 'Garden proof')
+const baseline = '# Setup\n\n[Install](old-install.md) and [Run](old-run.md).'
+const fixed = '# Setup\n\n[Install](install.md) and [Run](run.md).'
+mkdirSync(home)
+git('init', '-q')
+writeFileSync(join(home, 'README.md'), baseline)
+writeFileSync(join(home, 'install.md'), '# Install')
+writeFileSync(join(home, 'run.md'), '# Run')
+git('add', '.')
+git('-c', 'user.name=Garden fixture', '-c', 'user.email=garden@example.test', 'commit', '-qm', 'Seed checkout')
 pack.run('update pack_workspace set homebase=?', home)
 pack.agent('Dibs', 'Tend the code', 'D', { provider: 'ollama', model: 'fixture' })
 pack.run('update pack set paused=1')
@@ -26,23 +37,44 @@ try {
   await page.setViewportSize({ width: 1400, height: 1500 })
   await page.getByRole('button', { name: /Project library/ }).first().click()
   await page.getByRole('button', { name: /Library garden/ }).click()
-  const buffet = page.getByRole('region', { name: 'On the buffet' })
-  await expect(buffet.locator('.garden-plate')).toHaveCount(5, { timeout: 30000 })
-  const counts = await buffet.locator('.garden-plate strong').allInnerTexts()
-  assert.ok(counts.slice(0, 4).every((n) => /^\d+$/.test(n)), counts.join(','))
-  if (shots) await page.screenshot({ path: join(shots, 'garden-buffet.png') })
-  await buffet.getByRole('button', { name: /Serve this round/ }).click()
-  await expect(page.getByText(/Code garden round/).first()).toBeAttached({ timeout: 30000 })
-  const cards = page.locator('.garden-finding')
-  await expect(cards.first()).toBeVisible()
-  await expect(cards.first().getByText(/Proof:/)).toBeVisible()
-  await expect(cards.first().getByRole('button', { name: /Hand to Dibs/ })).toBeVisible()
-  await cards.first().getByRole('button', { name: /Leave it/ }).click()
-  await expect(page.locator('.garden-tally div').filter({ hasText: 'Composted' }).locator('strong')).toHaveText('1')
-  if (shots) await page.screenshot({ path: join(shots, 'garden-round.png'), fullPage: true })
-  await page.getByRole('tab', { name: /^Seeds/ }).click()
-  await expect(cards).toHaveCount(1)
-  console.log('PASS buffet plates with live counts, a served round with proofs and quick actions, composting updates the tally, and filters by kind')
+  const scan = page.getByRole('button', { name: 'Find cleanup wins' })
+  await scan.click()
+  const recommendations = page.getByRole('region', { name: 'Cleanup recommendations' })
+  const improved = page.getByRole('region', { name: 'What improved' })
+  await expect(recommendations.getByText(/Estimated: 2 broken destinations → 0/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Serve this round' })).toBeHidden()
+  await expect(recommendations.getByText('old-install.md', { exact: true })).toBeHidden()
+  await recommendations.getByText('Why this?', { exact: true }).click()
+  await expect(recommendations.getByText('old-install.md', { exact: true })).toBeVisible()
+  await recommendations.getByRole('button', { name: 'Queue selected fixes' }).click()
+  const preview = page.getByRole('region', { name: 'Batch preview' })
+  await expect(preview.getByText(/Project: Garden proof/)).toBeVisible()
+  await expect(preview.getByText('README.md', { exact: true })).toBeVisible()
+  assert.equal(git('status', '--porcelain'), '')
+  if (shots) await page.screenshot({ path: join(shots, 'garden-preview.png') })
+  await preview.getByRole('button', { name: 'Confirm and queue fixes' }).click()
+  await expect(improved.getByText('No verified gains yet.')).toBeVisible()
+  await expect(improved.getByText(/In progress:/)).toBeVisible()
+  const fixture = new Pack(packs, packId)
+  try {
+    const { task } = fixture.one('select task from library_garden_runs')
+    // The paused fixture stands in for an agent completing the task. The UI runs the real filesystem check.
+    fixture.run("update tasks set state='completed' where id=?", task)
+    const check = improved.getByRole('button', { name: 'Check completed fixes' })
+    await check.click()
+    await expect(improved.getByText('No verified gains yet.')).toBeVisible()
+    writeFileSync(join(home, 'README.md'), fixed)
+    await check.click()
+    await expect(improved.getByText(/Verified: README.md · 2 broken destinations → 0/)).toBeVisible()
+    await improved.getByText('View verification evidence for README.md').click()
+    await expect(improved.getByRole('button', { name: 'Open checked document' })).toBeVisible()
+    if (shots) await page.screenshot({ path: join(shots, 'garden-verified.png') })
+    await scan.click()
+    await expect(recommendations.getByText(/No broken local Markdown links found/)).toBeVisible()
+  } finally {
+    fixture.db.close()
+  }
+  console.log('PASS seeded cleanup scan, read-only batch preview, independent verification, and empty rescan')
 } finally {
   await app?.close()
   rmSync(profile, { recursive: true, force: true })

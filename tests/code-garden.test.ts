@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { codeGarden, gardenFiles, gardenText, tilling, twins, weeds } from '../runtime/code-garden.ts'
-import { codeGardenRound, libraryGarden, roundAnswer, tendLibrary } from '../runtime/library-garden.ts'
+import { codeGardenRound, libraryGarden, roundAnswer, tendLibrary, scanCleanupWins, verifyCleanupWins } from '../runtime/library-garden.ts'
 import { Pack } from '../runtime/store.ts'
 
 const retry = [
@@ -159,6 +159,59 @@ test('retrying a garden round saves it once and a clean homebase offers no assig
   assert.equal(garden.tally.rounds, 1)
   assert.throws(() => tendLibrary(p, { home, review: request.id, items: [0], action: 'keep' }), /Choose a recommendation/)
   await assert.rejects(codeGardenRound(p, now, { ...request, home: join(dir, 'other') }), /homebase changed/)
+})
+
+test('scoped cleanup wins require a passing link check after completion', async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'wp-garden-wins-')))
+  const home = join(dir, 'home')
+  mkdirSync(home)
+  const p = new Pack(join(dir, 'packs'), randomUUID(), 'Harbor')
+  t.after(() => {
+    p.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: home, encoding: 'utf8' })
+  write(home, {
+    'docs/setup.md': '[First](old-first.md) and [Second](old-second.md)',
+    'docs/b.md': '[Broken](missing.md)',
+    'docs/c.md': '[Broken](missing.md)',
+    'docs/d.md': '[Broken](missing.md)',
+    'clean/README.md': '[Existing](../docs/setup.md) and [External](https://example.test)',
+    'first.md': '# First',
+    'second.md': '# Second',
+  })
+  git('init', '-q')
+  git('add', '.')
+  const before = git('status', '--porcelain')
+  p.run('update pack_workspace set homebase=?', home)
+  const clean = await scanCleanupWins(p, home, 'clean')
+  assert.deepEqual(libraryGarden(p, clean.id).review?.wins?.items, [])
+  const scan = await scanCleanupWins(p, home, 'docs')
+  const wins = libraryGarden(p, scan.id).review?.wins
+  assert.deepEqual(wins?.items.map((item) => item.path), ['docs/setup.md', 'docs/b.md', 'docs/c.md'])
+  assert.deepEqual(wins?.items[0].missing, ['docs/old-first.md', 'docs/old-second.md'])
+  assert.equal(git('status', '--porcelain'), before)
+  assert.equal(p.rows('select * from library_garden_runs').length, 0)
+  const thread = p.agent('Gardener', 'Tend the code', 'G', { provider: 'ollama', model: 'fixture' })
+  const member = p.one('select owner from threads where id=?', thread).owner
+  const task = tendLibrary(p, { home, review: scan.id, items: [0], action: 'assign', member, request: randomUUID() })!
+  const brief = p.one('select input from tasks where id=?', task).input
+  assert.match(brief, /docs\/setup.md/)
+  assert.doesNotMatch(brief, /docs\/b.md/)
+  assert.deepEqual(await verifyCleanupWins(p, home, scan.id), [])
+  const fixed = '[First](../first.md) and [Second](../second.md)'
+  write(home, { 'docs/setup.md': fixed })
+  p.run("update tasks set state='failed' where id=?", task)
+  assert.deepEqual(await verifyCleanupWins(p, home, scan.id), [])
+  p.run("update tasks set state='completed' where id=?", task)
+  write(home, { 'docs/setup.md': '# Deleted the links' })
+  assert.deepEqual(await verifyCleanupWins(p, home, scan.id), [])
+  write(home, { 'docs/setup.md': '[First](../first.md) and [Still broken](missing.md)' })
+  assert.deepEqual(await verifyCleanupWins(p, home, scan.id), [])
+  write(home, { 'docs/setup.md': fixed })
+  const proof = await verifyCleanupWins(p, home, scan.id)
+  assert.deepEqual(proof.map(({ item, checked }) => [item, checked]), [[0, 2]])
+  assert.deepEqual(libraryGarden(p, scan.id).review?.wins?.proofs, proof)
 })
 
 test('modules reached through path aliases, package exports and declaration companions are kept', () => {

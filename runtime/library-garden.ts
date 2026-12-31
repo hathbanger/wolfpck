@@ -11,7 +11,9 @@ import { scanGarden } from './garden-scan.ts'
 import { archived, fileHistory, docDrift, type DocDrift } from './doc-freshness.ts'
 import { staleSignals, type StaleSignals } from './library-cleanup.ts'
 import { execFile } from 'node:child_process'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { relative, sep } from 'node:path'
+import { projectDocLink } from './project-doc-link.ts'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -77,9 +79,13 @@ export function gardenFindings(answer: string) {
 
 const emptyCodeRound = 'The beds are clean. Nothing to pull, till or plant this round.'
 
+type LinkWin = { path: string; missing: string[]; checked: number }
+type LinkProof = { item: number; checked: number; at: number }
+type CleanupWins = { folder: string; items: LinkWin[]; proofs: LinkProof[] }
+
 function reviewRecord(p: Pack, home: string, review: string) {
   const row = p.rows(
-    "select id,question,answer,sources,json_extract(context,'$.code') code from librarian_chat where home=? and id=? and answer<>''",
+    "select id,question,answer,sources,context,json_extract(context,'$.code') code from librarian_chat where home=? and id=? and answer<>''",
     home,
     review,
   )[0]
@@ -91,6 +97,7 @@ function reviewRecord(p: Pack, home: string, review: string) {
     answer: String(row.answer),
     sources: JSON.parse(row.sources) as LibraryEvidence[],
     findings: row.code && row.answer === emptyCodeRound ? [] : gardenFindings(row.answer),
+    wins: (JSON.parse(row.context) as { cleanupWins?: CleanupWins }).cleanupWins,
   }
 }
 const latestTask = `join tasks original on original.id=r.task join tasks t on t.id=(
@@ -287,6 +294,90 @@ async function trackedDocs(home: string) {
   return docs
 }
 
+// Relative inline Markdown link paths only: no network or anchor checks.
+async function containedPath(root: string, path: string) {
+  const resolved = await realpath(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
+    throw error
+  })
+  if (!resolved) return 'missing'
+  const rel = relative(root, resolved)
+  return rel === '..' || rel.startsWith('..' + sep) ? 'outside' : resolved
+}
+
+async function checkLinkFile(root: string, path: string): Promise<LinkWin | undefined> {
+  const file = await containedPath(root, path)
+  if (file !== join(root, path)) return
+  const info = await stat(file)
+  if (!info.isFile() || info.size > 512 * 1024) return
+  const tree = fromMarkdown(await readFile(file, 'utf8'))
+  const targets = new Set<string>()
+  function visit(node: { type: string; url?: string; children?: readonly unknown[] }) {
+    if (node.type === 'link' && node.url) {
+      const target = projectDocLink(path, node.url)?.path
+      if (target && target !== path && !/[`\u0000-\u001f]/u.test(target)) targets.add(target)
+    }
+    for (const child of node.children ?? []) visit(child as Parameters<typeof visit>[0])
+  }
+  visit(tree)
+  const missing: string[] = []
+  for (const target of targets) {
+    const result = await containedPath(root, target)
+    if (result === 'outside') return
+    if (result === 'missing') missing.push(target)
+  }
+  return { path, missing, checked: targets.size }
+}
+
+export async function scanCleanupWins(p: Pack, expectedHome: string, folder: string) {
+  const home = storedWorkspace(p).homebase
+  if (!home || home !== expectedHome) throw Error('The homebase changed. Reopen the garden.')
+  if (folder && folder.split('/').some((part) => !part || part.startsWith('.') || /[\\\u0000-\u001f]/u.test(part)))
+    throw Error('Choose a project folder.')
+  const root = await realpath(home)
+  const { stdout } = await exec('git', [...plainGit, '-C', root, 'ls-files', '-z', '--', '*.md', '*.mdx'], { maxBuffer: 16 * 1024 * 1024 })
+  const candidates: LinkWin[] = []
+  for (const path of new Set(stdout.split('\0'))) {
+    if (!path || (folder && !path.startsWith(folder + '/')) || archived(path) || /[`\u0000-\u001f]/u.test(path) || path.split('/').some((part) => part.startsWith('.') || part === 'node_modules')) continue
+    const result = await checkLinkFile(root, path)
+    if (result?.missing.length) candidates.push(result)
+  }
+  const items = candidates.sort((a, b) => b.missing.length - a.missing.length || a.path.localeCompare(b.path)).slice(0, 3)
+  const id = randomUUID()
+  const answer = items.map((item, index) => `${index + 1}. **Fix broken links in \`${item.path}\`.** Only update links in this document to working local destinations that serve the same purpose. Do not delete files or links, create files, push, or merge.\n   - Missing: ${item.missing.map((path) => `\`${path}\``).join(', ')}\n   - Check: recheck relative Markdown link paths in this document.`).join('\n')
+  if (storedWorkspace(p).homebase !== home) throw Error('The homebase changed during the scan.')
+  setup(p)
+  p.run('insert into librarian_chat(home,id,question,answer,context) values(?,?,?,?,?)', home, id,
+    'Cleanup wins · ' + (folder || 'Entire homebase'), answer || 'No supported broken links found.',
+    JSON.stringify({ keys: [], cleanup: true, folder, cleanupWins: { folder, items, proofs: [] } satisfies CleanupWins }))
+  return { id }
+}
+
+export async function verifyCleanupWins(p: Pack, home: string, id: string) {
+  if (!home || home !== storedWorkspace(p).homebase) throw Error('The homebase changed. Reopen the garden.')
+  setup(p)
+  const review = reviewRecord(p, home, id)
+  if (!review.wins) throw Error('Choose a cleanup wins scan.')
+  const eligible = () => {
+    const { runs, items } = gardenStatus(p, home, id)
+    return new Set(items.filter((item) => item.task && runs.some((run) => run.task === item.task && run.state === 'completed')).map((item) => item.id))
+  }
+  const done = eligible()
+  const root = await realpath(home)
+  const passed: LinkProof[] = []
+  for (const [item, baseline] of review.wins.items.entries()) {
+    if (!done.has(item)) continue
+    const current = await checkLinkFile(root, baseline.path)
+    if (current && !current.missing.length && current.checked >= baseline.checked)
+      passed.push({ item, checked: current.checked, at: Date.now() })
+  }
+  if (storedWorkspace(p).homebase !== home) throw Error('The homebase changed during verification.')
+  const stillDone = eligible()
+  const proofs = passed.filter((proof) => stillDone.has(proof.item))
+  p.run("update librarian_chat set context=json_set(context,'$.cleanupWins.proofs',json(?)) where home=? and id=?", JSON.stringify(proofs), home, id)
+  return proofs
+}
+
 export async function librarySweep(p: Pack, now = new Date()) {
   setup(p)
   const home = storedWorkspace(p).homebase
@@ -371,7 +462,7 @@ export function tendLibrary(p: Pack, input: unknown) {
   return p.tx(() => {
     const review = reviewRecord(p, a.home, a.review)
     const ids = [...new Set(a.items)].sort((a, b) => a - b)
-    if (ids.some((id) => !review.findings[id]))
+    if (ids.some((id) => review.wins ? !review.wins.items[id] : !review.findings[id]))
       throw Error('Choose a recommendation from this answer.')
     if (a.action === 'assign' && a.request) {
       const existing = p.rows(
@@ -421,7 +512,10 @@ export function tendLibrary(p: Pack, input: unknown) {
       )[0]
       if (!dest)
         throw Error('Choose a current Pack agent with a personal chat.')
-      const brief = [
+      const brief = review.wins ? [
+        'Update only the selected documents in the current Pack homebase. Replace broken local Markdown links with existing destinations that serve the same purpose. If unsure, report the link and leave it alone. Do not delete links or files, create files, commit, push or merge. Verify the changed links and report what you checked.',
+        ...ids.map((id) => JSON.stringify(review.wins!.items[id])),
+      ].join('\n\n') : [
         'Carry out the selected Librarian recommendations in our current Pack homebase. Check the current documents and their consumers first. Preserve the documented exceptions. For a tentative lead, investigate it and report the evidence. Verify the result and report the paths changed and the checks you ran.',
         'Selected recommendations',
         ...ids.map((id) => review.findings[id].body),
