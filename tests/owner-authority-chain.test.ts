@@ -455,7 +455,19 @@ test('still refused: commands when the answer limits changes, even if the lead l
   const f = await answered(t, 'Run date in the terminal. Do not change anything.')
   const sent = await f.send('Run date in the terminal.')
   ok(sent)
-  refused(await invoke(f.p, f.receive(sent).principal, 'computer.terminal', echo))
+  const { principal } = f.receive(sent)
+  const result = await invoke(f.p, principal, 'computer.terminal', echo)
+  refused(result)
+  assert.match(result.summary, /owner limited changes.*allowed inspection tool/i)
+  const scoped = await invoke(
+    f.p,
+    { ...principal, ownerRestraint: false, readOnlyTask: true, readOnlyScope: 'task' },
+    'computer.terminal',
+    echo,
+  )
+  refused(scoped)
+  assert.match(scoped.summary, /read-only.*do not retry the terminal in another chat/i)
+  assert.doesNotMatch(result.summary, /open the agent’s personal chat/i)
 })
 
 // A limit the lead states holds for the worker and for anyone the worker asks, also once Wolfpack restarts.

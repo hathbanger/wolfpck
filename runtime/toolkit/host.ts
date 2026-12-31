@@ -789,6 +789,8 @@ export function checkAccessPolicy(p:Pack,c:Principal,t:ToolId,input?:Row) {
     const next = t === 'slack.dm'
       ? 'Nothing was sent by this call. Ask the owner to request the DM in the agent’s personal chat, naming the recipient and the material to send. Check prior delivery before sending; do not change grants.'
       : t === 'computer.chrome' ? chromeOwnerRequestHint
+      : t === 'computer.terminal' && (c.ownerRestraint || c.readOnlyScope || c.readOnlyRole || c.readOnlyTask)
+      ? (c.ownerRestraint ? 'The owner limited changes for this work.' : 'This assignment is read-only.') + ' Do not retry the terminal in another chat. Use an allowed inspection tool, or report what you could not verify.'
       : t === 'computer.window' ? windowOwnerRequestHint
       : t === 'computer.terminal' || t === 'desktop.app'
       ? 'Open the agent’s personal chat on the Wolfpack Mac. Host actions need a direct owner request there.'

@@ -1,10 +1,12 @@
+import { workshopTerminalDenials } from '../runtime/workshop/terminal-denials.ts'
 import { howlBackground, howlClosing, withoutHowlBackground } from '../runtime/howl-background.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
 import { Pack } from '../runtime/store.ts'
 import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { installSkillTables } from '../runtime/workshop/skills.ts'
@@ -319,6 +321,59 @@ test('agents that never picked up their answer start again together', async (t) 
   assert.equal(home(w, [p]).stalled.count, 0)
 })
 
+test('duplicate terminal cases and a case without a receipt do not open engineering work', (t) => {
+  const { w, p } = shop(t)
+  installPermissionCases(w)
+  const now = Date.now() - 1000
+  const receipt = () => {
+    const id = randomUUID()
+    p.run(
+      `insert into kit_activity(id,actor,profile,session,run,root,tool,provider,config,at,outcome)
+      values(?,'agent','fixture','fixture','fixture','fixture','computer.terminal','fixture',0,?,'denied')`,
+      id,
+      now,
+    )
+    return id
+  }
+  const add = (invocation: string | null) =>
+    w.run(
+      `insert into workshop_permission_cases
+    (id,source_pack,source_task,source_thread,source_member,source_root,authority,mode,original,request,created,target_resource,target_pack,target_invocation)
+    values(?,?,'sample','sample','sample','sample','owner','repair','sample','sample',?,'computer.terminal',?,?)`,
+      randomUUID(),
+      w.id,
+      now,
+      p.id,
+      invocation,
+    )
+  const id = receipt()
+  add(id)
+  add(id)
+  add(null)
+  assert.deepEqual(workshopTerminalDenials(w, now, now + 1), { cases: 3, distinct: 1, unconfirmed: 1 })
+  installOwnerHandoffs(w)
+  const report = execFileSync(process.execPath, ['scripts/workshop-scorecard.ts', dirname(w.dir)], { encoding: 'utf8' })
+  assert.match(report, /Terminal repair cases\s+│ 3/)
+  assert.match(report, /Distinct confirmed terminal denials\s+│ 1/)
+  assert.match(report, /Terminal cases without matching denial in window\s+│ 1/)
+  escalateRepeatBlocks(w, now)
+  assert.equal(w.rows('select * from workshop_repeat_blocks').length, 0)
+  assert.equal(
+    home(w, [p]).slips.some((row) => row.headline.includes('computer.terminal')),
+    false,
+  )
+  add(receipt())
+  add(receipt())
+  escalateRepeatBlocks(w, now)
+  assert.equal(w.one('select cases from workshop_repeat_blocks').cases, 5)
+  assert.match(
+    w.one('select r.objective from workshop_repeat_blocks b join tasks t on t.id=b.task join roots r on r.id=t.root')
+      .objective,
+    /5 terminal repair cases: 3 distinct confirmed denials; 1 cases? without/,
+  )
+  assert.match(home(w, [p]).slips.find((row) => row.headline.includes('computer.terminal'))!.count, /3/)
+})
+
 test('the third block on one tool becomes a single engineering job for the cause', (t) => {
   const { p, w, rivet, rivetThread } = shop(t)
   installPermissionCases(w)
@@ -363,6 +418,10 @@ test('the third block on one tool becomes a single engineering job for the cause
     jobs().map((row) => ({ ...row })),
     [{ resource: 'team.consult', cases: 3 }],
   )
+  const brief = w.one(
+    'select r.objective from workshop_repeat_blocks b join tasks t on t.id=b.task join roots r on r.id=t.root',
+  ).objective
+  assert.match(brief, /3 repair cases for team.consult.*counts cases, not distinct refusals/)
   assert.equal(home(w, [p]).slips.find((row) => row.headline.includes('team.consult'))?.busy, true)
   for (let i = 0; i < 4; i++) block('computer.run', now + 1000)
   escalateRepeatBlocks(w, now + 2000)

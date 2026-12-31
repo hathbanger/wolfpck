@@ -16,6 +16,7 @@ import { helperTurn } from '../helper-turn.ts'
 import type { Pack } from '../store.ts'
 import { awakeNow } from '../awake-clock.ts'
 import { humanize, stripFrontmatter } from './crew-feed.ts'
+import { workshopTerminalDenials } from './terminal-denials.ts'
 import { installRepeatBlocks, repeatBlockBrief } from './repeat-blocks.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { workshopIdentity } from './workspace.ts'
@@ -168,6 +169,7 @@ type Slip = {
   subject: string
   count: number
   of?: number
+  cases?: number
   again?: boolean
   fallback: string
   evidence: string[]
@@ -197,16 +199,24 @@ function slips(w: Pack, known: Habit[], now: number, fixed = new Map<string, num
         where created>=? and resource is not null group by 1 having n>=3 order by n desc`,
           week,
         )
-        .map((row) => ({
-          resource: String(row.resource),
-          n: Number(
-            w.one(
-              'select count(*) n from workshop_permission_cases where coalesce(target_resource,reported_resource)=? and created>=?',
-              row.resource,
-              since(String(row.resource)),
-            ).n,
-          ),
-        }))
+        .map((row) => {
+          const resource = String(row.resource)
+          const from = since(resource)
+          if (resource === 'computer.terminal') {
+            const { cases, distinct } = workshopTerminalDenials(w, from, now + 1)
+            return { resource, n: distinct, cases }
+          }
+          return {
+            resource,
+            n: Number(
+              w.one(
+                'select count(*) n from workshop_permission_cases where coalesce(target_resource,reported_resource)=? and created>=?',
+                resource,
+                from,
+              ).n,
+            ),
+          }
+        })
         .filter((row) => row.n >= 3)
     : []
   return [
@@ -215,6 +225,7 @@ function slips(w: Pack, known: Habit[], now: number, fixed = new Map<string, num
       kind: 'block' as const,
       subject: row.resource,
       count: row.n,
+      cases: row.cases,
       again: since(row.resource) > week,
       fallback: `Agents get blocked using ${row.resource}`,
       evidence: w
@@ -565,12 +576,16 @@ export function workshopHome(
       }),
     slips: slips(w, known, now, lastFixed(ledger, w)).map((slip) => {
       const step = ladder(slip, tried, now)
+      const count =
+        slip.cases === undefined
+          ? plural(slip.count, 'time')
+          : `${slip.count} distinct denials in ${slip.cases} repair cases`
       return {
         id: slip.id,
         headline: headline(words, slip),
         count: slip.of
           ? `${slip.count} of ${plural(slip.of, 'try', 'tries')}`
-          : `${plural(slip.count, 'time')} ${slip.again ? 'since the last fix' : 'this week'}`,
+          : `${count} ${slip.again ? 'since the last fix' : 'this week'}`,
         busy: step.open || active.has('slip:' + slip.id) || digging.has(slip.subject),
         // Who has it: the Workshop, then the engineer, then the owner. `tried` counts the fixes behind it.
         stage: step.stage,
@@ -698,8 +713,18 @@ function startSlip(
     })
   if (slip.kind === 'block') {
     installRepeatBlocks(w)
-    return start(workshopEngineer(w).thread, repeatBlockBrief(w, slip.subject, slip.count, now, howlClosing), (task) =>
-      w.run('insert into workshop_repeat_blocks values(?,?,?,?)', task, slip.subject, slip.count, now),
+    return start(
+      workshopEngineer(w).thread,
+      repeatBlockBrief(
+        w,
+        slip.subject,
+        slip.count,
+        now,
+        howlClosing,
+        Math.max(now - 7 * day, lastFixed(ledger, w).get(slip.id) ?? 0),
+      ),
+      (task) =>
+        w.run('insert into workshop_repeat_blocks values(?,?,?,?)', task, slip.subject, slip.cases ?? slip.count, now),
     )
   }
   const failed = slip.of

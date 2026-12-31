@@ -6,6 +6,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
+import { terminalDenials } from '../runtime/workshop/terminal-denials.ts'
 import { habitResults } from '../runtime/workshop/home.ts'
 import type { Pack } from '../runtime/store.ts'
 
@@ -20,9 +21,13 @@ const to = values.to ? Date.parse(values.to) : Date.now()
 const from = values.from ? Date.parse(values.from) : to - 7 * 86_400_000
 if (!(from < to)) throw Error('Choose a --from time earlier than --to.')
 
-const open = readdirSync(base, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(join(base, entry.name, 'state.sqlite')))
-  .map((entry) => new DatabaseSync(join(base, entry.name, 'state.sqlite'), { readOnly: true, timeout: 5000 }))
+const entries = readdirSync(base, { withFileTypes: true }).filter(
+  (entry) => entry.isDirectory() && existsSync(join(base, entry.name, 'state.sqlite')),
+)
+
+const open = entries.map(
+  (entry) => new DatabaseSync(join(base, entry.name, 'state.sqlite'), { readOnly: true, timeout: 5000 }),
+)
 const db = open.find((d) => d.prepare("select 1 from sqlite_master where name='workshop_identity'").get())
 if (!db) throw Error('No Workshop in that directory.')
 const rows = (sql: string, ...args: (string | number)[]) => db.prepare(sql).all(...args) as Record<string, any>[]
@@ -42,7 +47,14 @@ const blocks = rows(
   to,
 )
 const cases = blocks.reduce((sum, row) => sum + row.n, 0)
-const repeated = blocks.filter((row) => row.resource && row.n >= 3)
+const byId = new Map(open.map((d, i) => [entries[i].name, d]))
+const terminal = terminalDenials({ rows } as Pick<Pack, 'rows'>, from, to, (id) => {
+  const target = byId.get(id)
+  return target && { rows: (sql, ...args) => target.prepare(sql).all(...args) }
+})
+const repeated = blocks.filter(
+  (row) => row.resource && (row.resource === 'computer.terminal' ? terminal.distinct : row.n) >= 3,
+)
 const handoffs = one(
   `select count(*) returned,coalesce(sum(resumed=1),0) resumed from workshop_owner_handoffs where returned>=? and returned<?`,
   from,
@@ -61,12 +73,15 @@ const score = {
   'Habits not helping': totals.struggling,
   'Habits never used': `${totals.unused} (${share(totals.unused, totals.active)})`,
   'Habit uses reported as working': `${uses.worked} of ${uses.worked + uses.failed} (${share(uses.worked, uses.worked + uses.failed)})`,
-  'Permission cases': cases,
-  'Cases from a tool blocked 3+ times': `${repeated.reduce((sum, row) => sum + row.n, 0)} (${share(
+  'Repair cases': cases,
+  'Terminal repair cases': terminal.cases,
+  'Distinct confirmed terminal denials': terminal.distinct,
+  'Terminal cases without matching denial in window': terminal.unconfirmed,
+  'Cases for tools meeting repeat threshold': `${repeated.reduce((sum, row) => sum + row.n, 0)} (${share(
     repeated.reduce((sum, row) => sum + row.n, 0),
     cases,
   )})`,
-  'Most blocked tool': repeated[0] ? `${repeated[0].resource} (${repeated[0].n})` : 'none',
+  'Most repair cases above threshold': repeated[0] ? `${repeated[0].resource} (${repeated[0].n})` : 'none',
   'Handoffs picked back up': `${handoffs.resumed} of ${handoffs.returned} (${share(handoffs.resumed, handoffs.returned)})`,
   'Questions waiting on you now': waiting.length,
   'Oldest question, hours': Number.isFinite(oldest) ? Math.round((Date.now() - oldest) / 3_600_000) : 'none',
