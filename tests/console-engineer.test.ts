@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -87,6 +88,24 @@ test('shell commands are sandboxed to the workspace, localhost and no credential
   })) as { code: number; output: string }
   assert.equal(local.code, 0, local.output)
   assert.match(local.output, /hi/)
+})
+
+test('shell commands reach the socket files of their own tests and no others', async (t) => {
+  const listen = (path: string) => {
+    const server = createServer((connection) => connection.end('reached'))
+    t.after(() => server.close())
+    return new Promise<string>((ok) => server.listen(path, () => ok(path)))
+  }
+  const connect = async (path: string) => {
+    const script = `require('net').connect('${path}').on('data',d=>console.log(String(d))).on('error',e=>console.log(e.code))`
+    return ((await call('shell', { command: `"${process.execPath}" -e "${script}"`, timeout_s: 20 })) as { output: string }).output
+  }
+  const outside = mkdtempSync('/tmp/wp-sock-')
+  t.after(() => rmSync(outside, { recursive: true, force: true }))
+  assert.match(await connect(await listen(`/tmp/wolfpack-${crypto.randomUUID()}.sock`)), /reached/)
+  assert.match(await connect(await listen(join(outside, 'a.sock'))), /EPERM/)
+  const own = "const s=require('net').createServer(c=>c.end('reached')).listen('own.sock',()=>require('net').connect('own.sock').on('data',d=>{console.log(String(d));process.exit()}))"
+  assert.match(((await call('shell', { command: `"${process.execPath}" -e "${own}"`, timeout_s: 20 })) as { output: string }).output, /reached/)
 })
 
 test('commits need a feature branch and carry attribution', async () => {

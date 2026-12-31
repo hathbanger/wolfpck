@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
+import { lookup } from 'node:dns/promises'
+import { createSocket } from 'node:dgram'
+import { createServer as createSocketServer } from 'node:net'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -140,4 +143,97 @@ test('Agent commands that may write the workspace can launch Chromium from the s
     rmSync(root, { recursive: true, force: true })
     rmSync(scratch, { recursive: true, force: true })
   }
+})
+
+// Node says what each connection attempt met: 'open', or the error code.
+const attempts = `const net=require('node:net');Promise.all(JSON.parse(process.argv[1]).map(path=>new Promise(ok=>net.connect(path)
+  .on('data',()=>ok('open')).on('error',error=>ok(error.code))))).then(all=>{console.log(JSON.stringify(all));process.exit()})`
+
+test('Agent commands with network reach socket files in their own folders only, also through links', { skip: process.platform !== 'darwin' }, async (t) => {
+  // Socket paths are limited to 104 characters.
+  const base = realpathSync(mkdtempSync('/tmp/wp-sock-'))
+  const at = (path: string) => join(base, path)
+  for (const dir of ['work/excluded', 'work/.ssh', 'git', 'scratch', 'outside']) mkdirSync(at(dir), { recursive: true })
+  const inside = ['work/a.sock', 'git/a.sock', 'scratch/a.sock'].map(at)
+  const outside = ['outside/a.sock', 'work/excluded/a.sock', 'work/.ssh/a.sock'].map(at)
+  const reached: string[] = []
+  const servers = await Promise.all([...inside, ...outside].map(async path => {
+    const server = createSocketServer(connection => { reached.push(path); connection.end('hello') })
+    await new Promise<void>(ok => server.listen(path, ok))
+    return server
+  }))
+  t.after(() => { for (const server of servers) server.close(); rmSync(base, { recursive: true, force: true }) })
+  symlinkSync(at('outside/a.sock'), at('work/link.sock'))
+  symlinkSync(at('outside'), at('work/folder'))
+  symlinkSync(at('work/a.sock'), at('outside/link.sock'))
+  const node = realpathSync(process.execPath)
+  const policy = (network: boolean, readOnly = false) => commandPolicy(node, at('scratch'), { root: at('work'), excluded: [at('work/excluded')], gitDirs: [at('git')], readOnly }, network)
+  // The servers live in this process, so the commands may not block it.
+  const run = (paths: string[], rules: string) => new Promise<string[]>((ok, fail) =>
+    execFile('/usr/bin/sandbox-exec', ['-p', rules, node, '-e', attempts, JSON.stringify(paths)], { cwd: at('work'), encoding: 'utf8', timeout: 20000 },
+      (error, stdout) => error ? fail(error) : ok(JSON.parse(stdout))))
+  assert.deepEqual(await run([...inside, at('outside/link.sock')], policy(true)), ['open', 'open', 'open', 'open'])
+  reached.length = 0
+  const refused = [...outside, at('work/link.sock'), at('work/folder/a.sock'), at('work') + '/../outside/a.sock']
+  assert.deepEqual(await run(refused, policy(true)), refused.map(() => 'EPERM'))
+  assert.deepEqual(await run([...inside, ...refused], policy(false)), [...inside, ...refused].map(() => 'EPERM'))
+  assert.deepEqual(await run([...inside, ...refused], policy(true, true)), [...inside, ...refused].map(() => 'EPERM'))
+  assert.deepEqual(reached, [])
+  // A hard link or a move would give the other socket a name inside.
+  for (const change of ['linkSync', 'renameSync']) {
+    const moved = spawnSync('/usr/bin/sandbox-exec', ['-p', policy(true), node, '-e', `require('node:fs').${change}(...process.argv.slice(1))`, at('outside/a.sock'), at('work/moved.sock')], { encoding: 'utf8' })
+    assert.match(moved.stderr, /EPERM/, change)
+  }
+})
+
+test('Agent commands with network still look names up and reach localhost over TCP and UDP', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'names-root-')))
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'names-scratch-')))
+  const tcp = createServer((_, res) => res.end('tcp'))
+  const udp = createSocket('udp4').on('message', (_, from) => udp.send('udp', from.port, from.address))
+  await new Promise<void>(ok => tcp.listen(0, 'localhost', ok))
+  await new Promise<void>(ok => udp.bind(0, '127.0.0.1', ok))
+  t.after(() => { tcp.close(); udp.close(); for (const dir of [root, scratch]) rmSync(dir, { recursive: true, force: true }) })
+  const node = realpathSync(process.execPath)
+  const name = 'example.com'
+  const online = await lookup(name).then(() => true, () => false)
+  const script = `const {lookup}=require('node:dns/promises');(async()=>{
+    const socket=require('node:dgram').createSocket('udp4'),reply=new Promise((ok,fail)=>socket.on('message',m=>{socket.close();ok(String(m))}).on('error',fail))
+    socket.send('hello',${udp.address().port},'127.0.0.1',e=>e&&socket.emit('error',e))
+    console.log(JSON.stringify([await (await fetch('http://localhost:${(tcp.address() as { port: number }).port}/')).text(),await reply,await lookup('${name}').then(()=>true,()=>false)]))
+  })().catch(e=>{console.log(String(e.cause??e));process.exit(1)})`
+  const found = await new Promise<string>(ok => execFile('/usr/bin/sandbox-exec', ['-p', commandPolicy(node, scratch, { root, excluded: [] }, true), node, '-e', script],
+    { cwd: root, encoding: 'utf8', timeout: 30000 }, (_, stdout) => ok(stdout.trim())))
+  assert.equal(found, JSON.stringify(['tcp', 'udp', online]))
+})
+
+test('Agent commands can run a Vite dev server and load a page from it', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'vite-root-')))
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vite-scratch-')))
+  t.after(() => { for (const dir of [root, scratch]) rmSync(dir, { recursive: true, force: true }) })
+  const installed = realpathSync('node_modules')
+  const copied = new Set<string>()
+  const copy = (name: string) => {
+    if (copied.has(name) || !existsSync(join(installed, name))) return
+    copied.add(name)
+    mkdirSync(dirname(join(root, 'node_modules', name)), { recursive: true })
+    spawnSync('/bin/cp', ['-cR', join(installed, name), join(root, 'node_modules', name)])
+    const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(join(installed, name, 'package.json'), 'utf8'))
+    for (const next of Object.keys({ ...dependencies, ...optionalDependencies })) copy(next)
+  }
+  copy('vite')
+  writeFileSync(join(root, 'package.json'), '{"type":"module"}')
+  writeFileSync(join(root, 'index.html'), '<script type="module" src="/main.ts"></script>')
+  writeFileSync(join(root, 'main.ts'), 'export const answer: number = 42')
+  writeFileSync(join(root, 'serve.js'), `import { createServer } from 'vite'
+const server = await createServer({ configFile: false, server: { port: 0, host: 'localhost' } })
+await server.listen()
+const page = async (path) => (await fetch(new URL(path, server.resolvedUrls.local[0]))).text()
+console.log(JSON.stringify([(await page('/')).includes('/@vite/client'), (await page('/main.ts')).includes('answer = 42')]))
+await server.close()
+process.exit()`)
+  const node = realpathSync(process.execPath)
+  const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>(ok => execFile('/usr/bin/sandbox-exec', ['-p', commandPolicy(node, scratch, { root, excluded: [] }, true), node, 'serve.js'],
+    { cwd: root, encoding: 'utf8', timeout: 60000, env: { HOME: scratch, TMPDIR: scratch, PATH: '/usr/bin:/bin' } }, (_, stdout, stderr) => ok({ stdout, stderr })))
+  assert.equal(stdout.trim(), '[true,true]', stderr)
 })

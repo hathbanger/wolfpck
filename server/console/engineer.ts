@@ -3,7 +3,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSy
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { commandPolicy } from '../../runtime/sandbox/seatbelt.ts'
+import { commandPolicy, socketFiles } from '../../runtime/sandbox/seatbelt.ts'
 import { codeRoot, def, inside, repo, run, tools, useCodeRoot } from './tools.ts'
 
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -21,15 +21,16 @@ const git = async (cwd: string, args: string[], timeout = 60_000) => {
 }
 
 export function engineerPolicy(workspace: string, scratch: string, gitDir: string) {
+  const testServers = '(regex #"^/private/tmp/wolfpack-[0-9a-f-]+[.]sock$")'
   const tree = (p: string) => '(subpath ' + JSON.stringify(p) + ')'
   return [
     commandPolicy(process.execPath, scratch, { root: workspace, excluded: [] }),
     '(allow file-read* ' + tree(gitDir) + ' (literal "/dev/null") (literal "/dev/urandom") (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf"))',
     '(allow file-write* (literal "/dev/null"))',
-    '(allow file-read* file-write* (regex #"^/private/tmp/wolfpack-[0-9a-f-]+[.]sock$"))',
+    '(allow file-read* file-write* ' + testServers + ')',
     '(allow network-bind network-inbound (local unix-socket))',
     '(allow network-bind network-inbound (local ip "localhost:*"))',
-    '(allow network-outbound (remote ip "localhost:*") (remote unix-socket))',
+    '(allow network-outbound (remote ip "localhost:*") ' + testServers + ')' + socketFiles(workspace, scratch),
   ].join('\n')
 }
 

@@ -9,6 +9,10 @@ test('failed local operations give bounded guidance without exposing the diagnos
     ["EPERM: operation not permitted, open '/example/.npmrc'", /credential-free/],
     ['spawn /example/Electron.app EPERM', /desktop.verify if offered/],
     ['xcrun: could not write /example/cache: Permission denied', /authorized Simulator runner/],
+    ['Error: connect EPERM /example/service.sock', /localhost port/],
+    ['connection to server on socket "/example/.s.PGSQL.5432" failed: Operation not permitted', /localhost port/],
+    ['dial unix /example/run: connect: operation not permitted', /localhost port/],
+    ['Error: connect EPERM 192.0.2.1:443', /which operation failed/],
     ['EACCES /example/output', /which operation failed/],
   ] as const) {
     assert.match(commandPermissionHint(error), hint)

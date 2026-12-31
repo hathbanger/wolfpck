@@ -24,6 +24,14 @@ export function run<T>(policy: string, { argv, launch, guard }: Command<T>): T {
 export const ownProcessesOnly =
   '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))(deny process-info*)(allow process-info* (target self) (target same-sandbox))'
 
+const tree = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
+
+// A service that listens on a socket file works with its own rights, not the sandbox's. So a command may connect only to
+// those in folders it already has, and to the one macOS looks names up with. The kernel compares the resolved path, so a
+// link to another socket stays shut.
+export const socketFiles = (...folders: string[]) =>
+  '(allow network-outbound (literal "/private/var/run/mDNSResponder") ' + folders.map(tree).join(' ') + ')'
+
 type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
 
 export const browserCache = join(userInfo().homedir, 'Library', 'Caches', 'ms-playwright')
@@ -69,7 +77,6 @@ export function commandPolicy(
       '.rustup/toolchains',
     ].map((dir) => join(local, dir)),
   ]
-  const tree = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
   const runtime = installs.map(tree).join(' ')
   return [
     '(version 1)(deny default)(allow syscall*)(allow mach-bootstrap)(import "system.sb")',
@@ -87,7 +94,8 @@ export function commandPolicy(
     '(allow file-write* ' + (workspace?.readOnly ? '' : [root, ...(workspace?.gitDirs ?? [])].map(tree).join(' ') + ' ') + tree(scratch) + ')',
     ...(online
       ? [
-          '(allow network-outbound system-socket)(allow network-bind network-inbound (local ip "localhost:*"))',
+          '(allow system-socket)(allow network-outbound (remote ip))' + socketFiles(root, ...(workspace.gitDirs ?? []), scratch, browserCache),
+          '(allow network-bind network-inbound (local ip "localhost:*"))',
           '(allow file-read* (subpath "/private/etc/ssl"))',
           '(allow file-read* file-write* process-exec file-map-executable ' + tree(browserCache) + ')',
           '(allow mach-lookup)(allow mach-register (global-name-regex #"^org[.]chromium[.]"))(allow signal (target same-sandbox))',
@@ -104,13 +112,13 @@ export function commandPolicy(
         return '(deny file-write* (literal ' + JSON.stringify(path) + ') ' +
           own('/(config|config[.]worktree|commondir|gitdir)$') + ' ' + own('/hooks(/|$)') + ' ' + own('/info/attributes$') + ')'
       }),
-    '(deny file-read* file-write* (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
+    '(deny file-read* file-write* network-outbound (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
     // The rule above hides every .pem file. This one is the Mac's public certificate list, which curl and git need for
     // HTTPS. The kernel compares the resolved path, so a link or a copy elsewhere stays hidden.
     ...(online ? ['(allow file-read* (literal "/private/etc/ssl/cert.pem"))'] : []),
     ...(workspace?.excluded ?? []).map(
       (path) =>
-        '(deny file-read* file-write* file-map-executable process-exec ' +
+        '(deny file-read* file-write* file-map-executable process-exec network-outbound ' +
         tree(path) +
         ')',
     ),

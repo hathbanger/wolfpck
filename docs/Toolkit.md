@@ -72,6 +72,8 @@ Review the Pack builder’s proposed roles and first assignments. **Start their 
 
 ## Operations and coverage
 
+On a Mac, `computer.run` commands that may write the homebase have the internet and localhost. A service that listens on a socket file, such as a container engine or a local database, is reachable only when that file is in the homebase, its Git folder or the command's temporary folder. The same service on a localhost port works.
+
 On a Linux host with Bubblewrap, `computer.run` accepts `location=inputs` with stdin or permitted revision-pinned files. It runs installed system commands offline with a fresh temporary directory. Output can be returned to the conversation. Persistent homebase commands and `workspace.edit` continue to require the macOS workspace sandbox.
 
 When a call fails, its `outcome` and `summary` say why. `limited` includes a spent GitHub request allowance and when it resets. Rejected inputs name the field and the rule it broke, never the value. Unexpected failures name their kind, such as a timeout, a lost connection or an internal error, and the server log records where they came from as `tool.fault`.

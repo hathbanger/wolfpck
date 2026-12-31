@@ -11,6 +11,16 @@ export function commandPermissionHint(stderr: string) {
       prefix +
       'Use an already authorized test runner that supports local sockets, or report the socket test as unverified.'
     )
+  if (
+    denied.some(
+      (line) => /\b(?:connect|connection|dial)\b/i.test(line) && /\.sock\b|\bunix\b|\bon socket\b/i.test(line),
+    )
+  )
+    return (
+      prefix +
+      'Commands in the sandbox reach socket files only in their own workspace and work directory. Use the service on a localhost port, or start your own copy on one. ' +
+      'Otherwise use computer.terminal if this assignment has it, or report that step as blocked.'
+    )
   if (denied.some((line) => /(?:^|[\\/])\.npmrc\b/.test(line)))
     return (
       prefix +
