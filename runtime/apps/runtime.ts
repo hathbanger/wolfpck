@@ -401,6 +401,13 @@ function hasActiveAppTasks(p: Pack, app: string) {
     app,
   ).length > 0
 }
+// Apps with no data feeds can spend more of the 192,000-byte execution context
+// on saved results. Leave room for handler output and retain the limit for apps with records.
+function savedState(pkg: Package, state: unknown) {
+  const stateOnly = pkg.capabilities.length === 1 && pkg.capabilities[0] === 'state'
+  return bounded(state, stateOnly ? 128000 : 64000)
+}
+
 function checkRestore(ctx: Context, app: string, current: Row, pkg: Package, audit: boolean) {
   const { p, c } = ctx
   access(p, c, 'apps.author')
@@ -414,8 +421,10 @@ function checkRestore(ctx: Context, app: string, current: Row, pkg: Package, aud
   const prior: Package = JSON.parse(immutable(p, app, current.version).package)
   if (JSON.stringify(prior.stateSchema) !== JSON.stringify(pkg.stateSchema) && hasActiveAppTasks(p, app))
     throw Error('Wait for active app tasks before changing the state schema.')
+  const state = JSON.parse(current.state)
+  savedState(pkg, state)
   try {
-    validate(pkg.stateSchema, JSON.parse(current.state), 'saved state')
+    validate(pkg.stateSchema, state, 'saved state')
   } catch (error) {
     throw Error('This version cannot be restored because its schema is incompatible with the saved state. The installation was not changed.', { cause: error })
   }
@@ -519,7 +528,7 @@ async function activate(
     p.run(
       'update app_installs set version=?,state=?,grants=?,enabled=1,revision=revision+1 where app=?',
       version,
-      bounded(state, 64000),
+      savedState(pkg, state),
       JSON.stringify(pkg.capabilities),
       app,
     )
@@ -710,7 +719,7 @@ async function executeInvocation(
     if (view.previewRevision !== previewRevision)
       throw Error('Preview state changed. Retry.')
     validate(pkg.stateSchema, r.state)
-    bounded(r.state, 64000)
+    savedState(pkg, r.state)
     view.previewState = r.state
     view.previewRevision++
     return { value: r.value, version }
@@ -741,7 +750,7 @@ async function executeInvocation(
     )
     p.run(
       'update app_installs set state=?,revision=revision+1 where app=?',
-      bounded(r.state, 64000),
+      savedState(pkg, r.state),
       app,
     )
     return receipt(ctx, app, version, a.requestId, op, {

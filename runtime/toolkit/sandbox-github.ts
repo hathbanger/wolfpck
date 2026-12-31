@@ -5,7 +5,9 @@ const authFailure =
 
 // Full access commands run with the owner's login, so their auth errors are real.
 export function sandboxGithubNotice(command: string, exitCode: number, stderr: string, fullAccess = false) {
-  if (fullAccess || exitCode === 0 || !commands.has(command) || !authFailure.test(stderr)) return ''
+  if (fullAccess || exitCode === 0 || !commands.has(command)) return ''
+  // gh can exit 4 with no diagnostic. Shell and Git exit codes have different meanings.
+  if (!(command === 'gh' && exitCode === 4) && !authFailure.test(stderr)) return ''
   return (
     '\nWolfpack: commands run here never get the GitHub sign-in, so this does not show that it is missing, and reconnecting will not change this result. ' +
     'Use the GitHub tools instead: github.repository or github.pull_request to read, github.watch to merge when ready. ' +

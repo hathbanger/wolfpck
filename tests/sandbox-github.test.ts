@@ -25,3 +25,10 @@ test('success, other failures and other programs get no note', () => {
   assert.equal(sandboxGithubNotice('git', 128, "fatal: could not read Username for 'https://example.com'"), '')
   assert.equal(sandboxGithubNotice('node', 1, loggedOut), '')
 })
+
+test('an empty GitHub CLI diagnostic still explains exit 4 only for sandboxed gh', () => {
+  assert.match(sandboxGithubNotice('gh', 4, ''), /github\.pull_request/)
+  assert.equal(sandboxGithubNotice('gh', 4, '', true), '')
+  assert.equal(sandboxGithubNotice('git', 4, ''), '')
+  assert.equal(sandboxGithubNotice('bash', 4, ''), '')
+})

@@ -46,10 +46,12 @@ readFile
 import { commandHeld } from '../../unknown-writes.ts'
 import { access,running,broker,ownerCommand,ownerRequest,chromeOwnerRequestHint, windowOwnerRequestHint,requireDesktopProof,scrubWindowView,usableChromeImage,desktopProofDirectory,checkVisibleDesktopPreview,checkCommandSource,canEditWorkspace,type InvokeState } from '../host.ts'
 
-export function githubSignInHint(command: string, output: string) {
-  const signedOut = command === 'gh' && /gh auth login|GH_TOKEN|not logged in/i.test(output) ||
+export function githubSignInHint(command: string, output: string, exitCode?: number, args: readonly string[] = []) {
+  if (command === 'git' && exitCode === 128 && !output.trim() && (args[0] === 'ls-remote' || args[0] === 'fetch'))
+    return '. The remote check failed without a diagnostic. Check the remote and ref before retrying. For GitHub, use github.repository if available to verify the remote commit. This does not update the checkout.'
+  const signedOut = command === 'gh' && (exitCode === 4 || /gh auth login|GH_TOKEN|not logged in/i.test(output)) ||
     command === 'git' && /could not read (?:Username|Password)|Authentication failed|Permission denied \(publickey|Could not resolve host|unable to access/i.test(output)
-  return signedOut ? '. The command line here cannot use GitHub, so repeating it will fail again. Use github.repository to read files, commits, CI runs (run) and job logs (job), and github.pull_request or github.issues for the rest.' : ''
+  return signedOut ? '. This command could not reach GitHub or sign in. If granted, use github.repository for files, commits, CI runs (run) and job logs (job), or github.pull_request and github.issues for PRs and issues.' : ''
 }
 
 export async function computerTerminalTool(inv: InvokeState): Promise<void> {
@@ -590,7 +592,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       inv.result.summary = (webkit ? webkit.summary+' ' : '')+(miss ? miss.message : (patch ? (data.exitCode === 0 ? 'Applied the patch' : 'Patch failed')
         : noMatches ? 'rg found no matches' : inv.a.command+' exited with code '+data.exitCode)
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
-        +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
+        +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output,data.exitCode,inv.a.args) : '')
         +(patch || webkit || elsewhere || workspace?.full || noMatches ? '' : worktreeHint(output)
           || (data.exitCode!==0 ? commandPermissionHint(data.log?.stderr ?? data.stderr) : ''))
       inv.result.summary += innerNote
