@@ -57,6 +57,7 @@ import { refreshMounts } from './toolkit/mount-identity.ts'
 import { syncChiefReleaseGoals } from './chief-release-goals.ts'
 import { dispatchReleaseGoal } from './release-goals.ts'
 import { closeStaleRoutineTicks, dispatchChatRoutine } from './chat-routines.ts'
+import { endIdleWorkWatches } from './work-watches.ts'
 import { loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
 import { githubRoutine } from './routine-kinds.ts'
 import { pendingNotificationItems, pendingNotifications } from './pack-inbox.ts'
@@ -829,7 +830,7 @@ const indexTimer = setInterval(() => {
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
     dispatchPlan(p)
     dispatchChatRoutine(p)
-    try { closeStaleRoutineTicks(p) }
+    try { closeStaleRoutineTicks(p); endIdleWorkWatches(p) }
     catch (error) { console.error('Routine cleanup:', error instanceof Error ? error.message : 'unexpected error') }
     if (p!==workshop && p!==commandCenter)
       void syncSlackReportRequests(p).catch(()=>console.error('Slack report registration failed.'))

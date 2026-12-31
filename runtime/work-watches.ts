@@ -92,6 +92,27 @@ export function wakeWorkWatchesFromGitHub(p: Pack, github: string, now: number) 
   }
 }
 
+const idleWatch = 3 * 86_400_000
+/**
+ * After its first check a watch runs again only when GitHub reports a change or someone asks. One with no open
+ * GitHub item behind it would wait for good, so it is stopped once it has sat unchecked for three days.
+ */
+export function endIdleWorkWatches(p: Pack, now = Date.now()) {
+  const idle = p.rows(`select r.id from work_watches w join chat_routines r on r.id=w.routine
+    where r.stopped=0 and w.status!='done' and r.next_at is null
+    and max(coalesce(w.checked,0),r.first_at,coalesce((select max(t.started) from chat_routine_ticks x
+      join tasks t on t.id=x.task where x.routine=r.id),0))<?
+    and not exists(select 1 from chat_routine_controls c where c.routine=r.id and c.paused_next is not null)
+    and not exists(select 1 from manual_work_watch_checks m where m.routine=r.id)
+    and not exists(select 1 from chat_routine_ticks x join tasks t on t.id=x.task
+      where x.routine=r.id and t.state not in ('completed','blocked','interrupted','cancelled'))
+    and not exists(select 1 from work_watch_sources src join github_watches g on g.id=src.github
+      where src.routine=r.id and g.status in ('watching','paused'))
+    limit 25`,now-idleWatch)
+  for (const row of idle) stopChatRoutine(p,row.id)
+  return idle.length
+}
+
 export function checkWorkWatchNow(p: Pack, id: string, thread: string, now = Date.now()) {
   return p.tx(() => {
     const row = p.rows(`select r.*,w.status from chat_routines r join work_watches w on w.routine=r.id

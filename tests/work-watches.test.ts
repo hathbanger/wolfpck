@@ -8,7 +8,7 @@ import { dispatchChatRoutine, chatRoutineList } from '../runtime/chat-routines.t
 import { Pack } from '../runtime/store.ts'
 import { dispatchWatch, runWatchCheck } from '../runtime/github-watches.ts'
 import { controlOwnerRoutine } from '../runtime/owner-routines.ts'
-import { announceWatchCheck, checkWorkWatchNow, quietWatchCheck, wakeWorkWatchesFromGitHub, workWatchContext, workWatchDefaultMinutes, workWatchMinimumMinutes } from '../runtime/work-watches.ts'
+import { announceWatchCheck, checkWorkWatchNow, endIdleWorkWatches, quietWatchCheck, wakeWorkWatchesFromGitHub, workWatchContext, workWatchDefaultMinutes, workWatchMinimumMinutes } from '../runtime/work-watches.ts'
 import { lightBinding, requestedTier, setLightModel, taskTier } from '../runtime/model-usage.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
@@ -581,4 +581,48 @@ test('a watch delays its first check, starts early on a GitHub change and checks
   const plain = dispatchChatRoutine(pack,Date.now()+3600_000)!
   assert.equal(pack.one('select routine from chat_routine_ticks where task=?',plain).routine,(routine.data as Row).routines[0].id)
   assert.equal(requestedTier(pack,plain),undefined)
+})
+
+test('a watch that nothing can wake stops after three days, and one a pull request can still wake stays', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'wolfpack-watch-idle-'))
+  const pack = new Pack(dir,randomUUID(),'Watch idle')
+  t.after(() => { pack.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  const thread = pack.agent('Tally','Watch operations','T',{provider:'ollama',model:'fixture'})
+  const member = pack.one('select owner from threads where id=?',thread).owner
+  const pull = (number:number) => {
+    const id = randomUUID()
+    pack.run(`insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+      values(?,?,?,'example/repo',?,?,'[]','{}','watching',1,1)`,id,member,thread,number,'https://github.com/example/repo/pull/'+number)
+    return id
+  }
+  const open = pull(7), merged = pull(8)
+  async function start(title:string, input:Row = {}) {
+    pack.message(thread,'Watch '+title)
+    const task = pack.claim()!
+    const run = randomUUID()
+    pack.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task.id,'{}')
+    const started = await invoke(pack,agentPrincipal(pack,task,run),'work.watch',{action:'start',title,condition:'Release verified',...input})
+    assert.equal(started.outcome,'ok',started.summary)
+    pack.finish(task,'completed')
+    const id = (started.data as Row).watches[0].id as string
+    // Every watch has had its first check and is now waiting to be woken.
+    pack.run('update chat_routines set next_at=null where id=?',id)
+    return id
+  }
+  const alone = await start('nothing behind it')
+  const closed = await start('a merged pull request',{githubWatch:merged})
+  const live = await start('an open pull request',{githubWatch:open})
+  const asked = await start('the owner just asked for a check')
+  const scheduled = await start('a check still to come')
+  pack.run("update github_watches set status='finished' where id=?",merged)
+  const now = Date.now(), day = 86_400_000
+  pack.run('update chat_routines set next_at=? where id=?',now+day,scheduled)
+  const status = (id:string) => chatRoutineList(pack,thread,id)[0].status
+
+  assert.equal(endIdleWorkWatches(pack,now+2*day),0,'two days is not long enough')
+  checkWorkWatchNow(pack,asked,thread,now+4*day)
+  assert.equal(endIdleWorkWatches(pack,now+4*day),2)
+  assert.deepEqual([alone,closed,live,asked,scheduled].map(status),['stopped','stopped','watching','scheduled','scheduled'])
+  assert.equal(endIdleWorkWatches(pack,now+4*day),0,'it stops each one once')
+  assert.throws(() => checkWorkWatchNow(pack,alone,thread,now+4*day),/no longer active/)
 })
