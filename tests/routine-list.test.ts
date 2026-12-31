@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatStatus, held, steadyOrder, watchCadence } from '../ui/routine-order.ts'
+import { chatStatus, currentSchedule, held, steadyOrder, watchCadence } from '../ui/routine-order.ts'
 
 const now = 1_000_000
 const chat = (id: string, title: string, next: number | null, status = 'scheduled') => ({
@@ -69,4 +69,58 @@ test('a watch whose check is due says that its agent is busy, not what would wak
   for (const watchStatus of ['waiting', 'blocked'])
     assert.deepEqual(line(watch(now - 500, { watchStatus })), ['Check due', 'Waiting for Bolt to be free'])
   assert.deepEqual(line(watch(null, { watchStatus: 'blocked' })), ['Wakes when #7 is merged', 'Blocked'])
+})
+
+test('the list separates local calendar days, including the midnight boundary', () => {
+  const now = new Date(2026, 11, 31, 22, 10).getTime()
+  const midnight = new Date(2027, 0, 1).getTime()
+  const nextDay = new Date(2027, 0, 2).getTime()
+  const entries = [
+    { id: 'held', next: now + 1500, record: {} },
+    { id: 'eve', next: midnight - 1, record: {} },
+    { id: 'first', next: midnight, record: {} },
+    { id: 'second', next: nextDay, record: {} },
+    { id: 'paused', status: 'Paused', record: {} },
+    { id: 'unavailable', status: 'Needs an agent', record: {} },
+  ]
+  assert.deepEqual(
+    currentSchedule(entries, [], now).map(({ item, group, state }) => [item.id, group, state]),
+    [
+      ['unavailable', 'Needs attention', 'Needs an agent'],
+      ['held', 'Right now', 'Due now'],
+      ['eve', 'Today', 'Scheduled'],
+      ['first', 'Tomorrow', 'Scheduled'],
+      ['second', 'Later', 'Scheduled'],
+      ['paused', 'Paused', 'Paused'],
+    ],
+  )
+})
+
+test('requests for help and active runs stay distinct from the next scheduled time', () => {
+  const entries = [
+    { id: 'first', next: now - 500, record: { lastRun: 'completed' } },
+    { id: 'second', next: now + 60000, record: { lastRun: 'running' } },
+    { id: 'third', status: 'Paused', record: {} },
+    { id: 'last', status: 'Finishing', record: {} },
+    { id: 'fifth', next: now + 120000, record: { lastRun: 'waiting_for_input' } },
+  ]
+  const runs = [
+    { routine: 'fifth', state: 'running' },
+    { routine: 'third', state: 'waiting_for_approval' },
+    { routine: 'third', state: 'running' },
+    { routine: 'second', state: 'completed' },
+    { routine: 'elsewhere', state: 'running' },
+  ]
+  const rows = currentSchedule(entries, runs, now)
+  assert.deepEqual(
+    rows.map(({ item, state }) => [item.id, state]),
+    [
+      ['third', 'Needs approval'],
+      ['fifth', 'Needs input'],
+      ['first', 'Due now'],
+      ['second', 'Running'],
+      ['last', 'Finishing'],
+    ],
+  )
+  assert.equal(rows[0].paused, true)
 })

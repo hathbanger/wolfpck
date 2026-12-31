@@ -2,7 +2,7 @@ import { startVisibleInterval } from './visible-interval'
 import { displayTime } from './display-time'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  CalendarClock,
+  PauseCircle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -19,6 +19,7 @@ import { copyText } from './clipboard'
 import { PullRequests } from './PullRequests'
 import { WatchDetails } from './WatchDetails'
 import './routines.css'
+import { CurrentRoutines } from './CurrentRoutines'
 import { chatStatus, steadyOrder, watchCadence } from './routine-order'
 import { Instruction, RoutineDay, dayWindow, firstSentence } from './RoutineDay'
 import type { RoutineRun } from '../runtime/routine-day'
@@ -331,6 +332,7 @@ export function Routines({
     }
   }, [data])
   const rows = useMemo(() => (data ? routineList(data) : []), [data])
+  const current = !schedule && !showsPulls && view === 'current'
   const listed = rows.filter((r) => viewOf(r) === view && !onPullRequest(r))
   const pulls = rows.filter(onPullRequest)
   const wanted = find.trim().toLowerCase()
@@ -356,17 +358,20 @@ export function Routines({
         notify={setNotice}
       />
     )
+  function toggle(id?: string) {
+    select(id)
+    create(false)
+    setNotice('')
+    setError('')
+  }
   function changeView(value: View) {
     setView(value)
     setFind('')
     setLimit(12)
-    select(undefined)
-    create(false)
-    setError('')
-    setNotice('')
+    toggle()
   }
   return (
-    <article className="routine-page" data-schedule={schedule || undefined} aria-label={showsPulls ? 'Pack pull requests' : 'Pack routines'}>
+    <article className="routine-page" data-schedule={schedule || undefined} data-current={current || undefined} aria-label={showsPulls ? 'Pack pull requests' : 'Pack routines'}>
       <header className="routine-toolbar">
         <div className="routine-tabs" role="group" aria-label="Routine view">
           <button
@@ -440,7 +445,7 @@ export function Routines({
         />
       )}
       {!data && !loadError && <p role="status">Loading routines…</p>}
-      {!schedule && listed.length > 12 && !creating && (
+      {!current && !schedule && (listed.length > 12 || find) && !creating && (
         <input
           type="search"
           className="routine-find"
@@ -450,7 +455,7 @@ export function Routines({
           onChange={(e) => setFind(e.target.value)}
         />
       )}
-      {data && !schedule && wanted && !visible.length && <p role="status">Nothing matches.</p>}
+      {data && !current && !schedule && wanted && !visible.length && <p role="status">Nothing matches.</p>}
       {data && schedule && (
         <RoutineDay
           pack={pack}
@@ -479,19 +484,30 @@ export function Routines({
           </span>
         </div>
       )}
-      {!schedule && visible.length > 0 && (
+      {data && current && paused && (
+        <div className="rq-paused" role="status">
+          <PauseCircle size={16} aria-hidden /> This Pack is paused. Resume it in Tasks to run routines.
+        </div>
+      )}
+      {data && current && listed.length > 0 && (
+        <CurrentRoutines
+          key={creating ? 'creating' : 'current'}
+          items={listed}
+          agents={agents}
+          day={data.day}
+          selected={selected}
+          toggle={toggle}
+          details={(item) => details(item, true)}
+        />
+      )}
+      {!current && !schedule && visible.length > 0 && (
         <ul
           className="routine-list"
-          aria-label={past ? 'Past routines and watches' : watching ? 'Watches' : 'Current routines'}
+          aria-label={past ? 'Past routines and watches' : 'Watches'}
         >
           {visible.slice(0, limit).map((item) => {
             const open = selected === item.id
-            const Icon =
-              isWatch(item)
-                ? Eye
-                : item.kind === 'chat'
-                  ? MessageCircle
-                  : CalendarClock
+            const Icon = isWatch(item) ? Eye : MessageCircle
             const r = item.record
             return (
               <li key={item.id} id={'routine-' + item.id}>
@@ -500,12 +516,7 @@ export function Routines({
                   aria-expanded={open}
                   aria-label={item.title}
                   aria-describedby={'cadence-' + item.id + ' next-' + item.id}
-                  onClick={() => {
-                    select(open ? undefined : item.id)
-                    create(false)
-                    setNotice('')
-                    setError('')
-                  }}
+                  onClick={() => toggle(open ? undefined : item.id)}
                 >
                   <span className="routine-symbol">
                     <Icon size={17} />
@@ -539,12 +550,12 @@ export function Routines({
           })}
         </ul>
       )}
-      {!schedule && visible.length > limit && (
+      {!current && !schedule && visible.length > limit && (
         <Button variant="ghost" onClick={() => setLimit(limit + 12)}>
           Show more
         </Button>
       )}
-      {data && (schedule || !past) && (
+      {data && (schedule || !past) && !(current && paused) && (
         <footer>
           {paused
             ? 'This Pack is paused. Resume it in Tasks to run routines.'
@@ -786,9 +797,13 @@ function ChatRoutineDetails({ item, act, busy, chat, children }: { item: Listing
     <div className="routine-actions">
       <Button onClick={() => chat(r.thread)}>Open chat</Button>
       {editable && <>
-        <Button disabled={busy || editing} onClick={() => act('chatRoutineControl', {
-          id: r.id, control: { action: paused ? 'resume' : 'pause', revision: r.scheduleRevision },
-        }, paused ? 'Routine resumed.' : 'Routine paused.')}>{paused ? 'Resume' : 'Pause'}</Button>
+        {/* Keep keyboard focus while the status and filter results refresh. */}
+        <Button disabled={editing} aria-disabled={busy || editing} onClick={() => {
+          if (busy || editing) return
+          void act('chatRoutineControl', {
+            id: r.id, control: { action: paused ? 'resume' : 'pause', revision: r.scheduleRevision },
+          }, paused ? 'Routine resumed.' : 'Routine paused.')
+        }}>{paused ? 'Resume' : 'Pause'}</Button>
         <Button aria-expanded={editing} onClick={() => setEditing(!editing)}>
           {editing ? 'Cancel edit' : 'Edit schedule'}
         </Button>

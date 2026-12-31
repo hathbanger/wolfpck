@@ -1,0 +1,110 @@
+/* Only the Pack's current routines. The day planner and the watch views share the tab strip. */
+.panel:has(> .routine-page[data-current]) {
+  padding-inline:clamp(16px,3vw,40px);
+}
+.routine-page[data-current] {
+  width:min(100%, 60rem);
+  --rq-muted:color-mix(in srgb,var(--ink) 68%,var(--surface));
+  --rq-live:light-dark(#087558,#60dfbc);
+  --rq-due:light-dark(#955108,#ffbf76);
+  --rq-ask:light-dark(#b03645,#ff9aa7);
+  --rq-tint:color-mix(in srgb,var(--blue) 5%,var(--surface));
+}
+.routine-page[data-current] .routine-toolbar {margin-bottom:18px}
+.routine-page[data-current] .routine-tabs {max-width:100%;flex-wrap:wrap}
+.routine-page[data-current] .routine-tabs button {color:var(--rq-muted)}
+.routine-page[data-current] .routine-tabs button[aria-pressed=true] {color:var(--ink);font-weight:620}
+.routine-page[data-current] .routine-tabs button:hover:not([aria-pressed=true]) {background:var(--hover)}
+.rq-paused {display:flex;align-items:center;gap:8px;font-size:13px;color:var(--rq-muted);margin-bottom:14px}
+.rq-paused svg {flex:none}
+.rq-tools {display:grid;grid-template-columns:minmax(0,1fr) minmax(9rem,18%) minmax(10rem,21%);gap:8px}
+.routine-page .rq-tools label {display:flex;position:relative;align-items:center;color:var(--rq-muted)}
+.routine-page .rq-tools :is(input,select) {
+  height:38px;
+  padding:0 10px 0 34px;
+  font-size:13px;
+  margin:0;
+  border-radius:10px;
+  text-overflow:ellipsis;
+  box-shadow:0 1px 2px #15151804;
+}
+.routine-page .rq-tools input::placeholder {color:var(--rq-muted)}
+.routine-page .rq-tools select {appearance:none;padding-right:28px;cursor:pointer;font-weight:545}
+.rq-tools svg {position:absolute;left:11px;pointer-events:none}
+.rq-tools select+svg {left:auto;right:9px}
+.routine-page .rq-tools select:hover {border-color:var(--quiet)}
+.rq-results {display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--rq-muted);gap:6px;flex-wrap:wrap;margin-top:8px}
+.rq-results button {color:var(--blue);font-weight:580}
+.rq-results button:hover {text-decoration:underline}
+.routine-page[data-current] :is(button,input,select):focus-visible {outline:2px solid var(--blue);outline-offset:2px;z-index:1}
+.rq-list {padding:0;list-style:none;margin:0;font-variant-numeric:tabular-nums}
+.rq-list>li {scroll-margin-top:12px}
+.panel .rq-list h3 {display:flex;align-items:center;gap:7px;letter-spacing:-.012em;font-size:14px;font-weight:650;margin:21px 0 8px 2px}
+.rq-list h3 svg {color:var(--rq-muted)}
+.rq-list h3 small {padding:1px 7px;border-radius:20px;font-size:11px;font-weight:600;background:var(--bubble);color:var(--rq-muted)}
+.rq-item {border-inline:1px solid var(--line);background:var(--surface)}
+.rq-list [data-first]>.rq-item {border-top:1px solid var(--line);border-start-start-radius:14px;border-start-end-radius:14px}
+.rq-list [data-last]>.rq-item {border-bottom:1px solid var(--line);border-end-start-radius:14px;border-end-end-radius:14px;box-shadow:0 2px 3px #15151803}
+.rq-row {
+  position:relative;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:12px;
+  width:100%;
+  text-align:start;
+  padding:11px 15px;
+  border-radius:inherit;
+}
+.rq-list li:not([data-first]) .rq-row::before {content:'';position:absolute;inset:0 15px auto 65px;height:1px;background:var(--line)}
+.rq-row:hover {background:color-mix(in srgb,var(--bubble) 65%,var(--surface))}
+.rq-row[aria-expanded=true] {background:var(--rq-tint);border-bottom-left-radius:0;border-bottom-right-radius:0}
+.rq-row>svg {color:var(--quiet)}
+.rq-avatar {display:grid;place-items:center;width:38px;height:38px;background:color-mix(in srgb,var(--coat) 12%,var(--surface));border-radius:50%}
+.rq-avatar .face {--size:28px}
+.rq-name {display:grid;gap:2px;min-width:0}
+.rq-name strong {font-weight:620;font-size:14px;letter-spacing:-.012em;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.rq-row[aria-expanded=true] strong {-webkit-line-clamp:unset}
+.rq-name small,.rq-when small {font-size:12px;color:var(--rq-muted);overflow-wrap:anywhere}
+.rq-when {display:grid;justify-items:end;gap:3px}
+.rq-time,.rq-badge {display:inline-flex;align-items:center;gap:6px}
+.rq-time {font-size:13px;font-weight:570}
+.rq-time svg {color:var(--quiet)}
+.rq-time small {font-weight:470;margin-right:3px}
+.rq-badge {
+  --state-color:var(--rq-muted);
+  font-weight:580;
+  padding:4px 9px;
+  font-size:12px;
+  color:var(--state-color);
+  background:color-mix(in srgb,var(--state-color) 9%,var(--surface));
+  border-radius:20px;
+}
+.rq-badge[data-status=Running] {--state-color:var(--rq-live)}
+.rq-badge[data-status="Due now"] {--state-color:var(--rq-due)}
+.rq-badge[data-attention] {--state-color:var(--rq-ask)}
+.routine-actions button[aria-disabled=true]:not(:disabled) {opacity:.55;cursor:wait}
+.rq-list .routine-detail {padding:14px 18px 18px 65px}
+.rq-more {display:flex;gap:7px;align-items:center;justify-content:center;margin:10px auto 0;padding:7px 12px;border-radius:9px;font-size:13px;font-weight:610}
+.rq-more:hover {background:var(--bubble)}
+.rq-more small {font-size:12px;color:var(--rq-muted);font-weight:480}
+.routine-page[data-current] footer {color:var(--rq-muted);text-align:center;margin:18px 0 10px}
+@container (max-width:46rem) {
+  .routine-page[data-current] .routine-toolbar {gap:12px}
+  .routine-page[data-current] .routine-toolbar>button {margin-inline-start:auto}
+  .routine-page[data-current] .routine-tabs {border-radius:12px;flex-grow:1;justify-content:space-between}
+  .routine-page[data-current] .routine-tabs button {padding:5px 8px}
+}
+@container (max-width:37rem) {
+  .rq-tools {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rq-search {grid-column:1/-1}
+  .rq-row {padding:11px;grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px;row-gap:5px}
+  .rq-avatar {grid-row:1/3;align-self:start;width:34px;height:34px}
+  .rq-avatar .face {--size:25px}
+  .rq-when {grid-column:2;display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px}
+  .rq-row>svg {grid-column:3;grid-row:1/3}
+  .rq-list li:not([data-first]) .rq-row::before {left:54px}
+  .rq-list .routine-detail {padding:12px}
+  .rq-badge {padding:2px 7px}
+  .rq-time {font-size:12px}
+}
