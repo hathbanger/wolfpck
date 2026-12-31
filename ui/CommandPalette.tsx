@@ -167,7 +167,7 @@ export function CommandPalette({
       ['Toolkit', Boxes, 'search tools integrations diagnostics'],
       ['Apps', Boxes, 'agent apps watchlist issue queue image gallery pinned panels'],
       ['Pull requests', GitPullRequest, 'pr github merge checks review'],
-      ['Routines', Boxes, 'scheduled checks triage automation'],
+      ['Routines', Boxes, 'scheduled checks triage automation watches waiting react'],
       ['Task inbox', ListChecks, 'agent pull request updates watch handoff'],
 
       ['Knowledge', BookOpen, 'vault notes documents'],

@@ -27,9 +27,15 @@ async function openRoutines() {
     ...process.env, WOLFPACK_PROFILE:profile, WOLFPACK_NODE:process.execPath, WOLFPACK_TEST_WINDOW:'hidden',
   }})
   const page = await app.firstWindow()
-  await page.getByRole('button',{name:'Workspace tools',exact:true}).click()
-  await page.getByRole('button',{name:/^Routines/}).click()
-  await expect(page.getByRole('heading',{name:'Routines',exact:true})).toBeVisible()
+  await page.setViewportSize({width:1300,height:900})
+  await page.getByRole('button',{name:'Work watch proof'}).first().click()
+  await page.keyboard.press('Meta+k')
+  await page.getByRole('combobox').fill('Routines')
+  await page.getByRole('option',{name:/Routines/}).first().click({timeout:12000}).catch(async error=>{
+    if (process.env.PROOF_SHOT) await page.screenshot({path:process.env.PROOF_SHOT})
+    throw error
+  })
+  await expect(page.getByRole('article',{name:'Pack routines'})).toBeVisible()
   return page
 }
 
@@ -47,6 +53,10 @@ try {
   } finally { initial.db.close() }
 
   const first = await openRoutines()
+  await first.getByRole('button',{name:/^Routines 0$/}).click()
+  await expect(first.getByText('No current routines')).toBeVisible()
+  await first.getByRole('button',{name:/^Watches 1$/}).click()
+  if (process.env.PROOF_SHOT) await first.screenshot({path:process.env.PROOF_SHOT})
   await first.getByRole('button',{name:title,exact:true}).click()
   await expect(first.getByRole('region',{name:title+' details'})).toContainText('Finish when '+condition)
   await app!.close()

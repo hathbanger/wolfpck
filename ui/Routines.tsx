@@ -140,6 +140,10 @@ function everyLabel(minutes: number) {
   return minutes === 1 ? 'Every minute' : 'Every ' + minutes + ' min'
 }
 const onPullRequest = (item: Listing) => item.kind === 'watch' && !item.past && /\/pull\/\d+$/.test(item.record.url)
+/** Waits for something to happen, instead of running at a set time. */
+const isWatch = (item: Listing) => item.kind === 'watch' || !!item.record.watchTitle
+type View = 'current' | 'watches' | 'past'
+const viewOf = (item: Listing): View => (item.past ? 'past' : isWatch(item) ? 'watches' : 'current')
 export function routineList(data: Overview): Listing[] {
   const rows: Listing[] = []
   for (const kind of presets) {
@@ -235,7 +239,9 @@ export function Routines({
   const [data, setData] = useState<Overview>()
   const [limit, setLimit] = useState(12)
   const [find, setFind] = useState('')
-  const [past, setPast] = useState(initial === 'past')
+  const [view, setView] = useState<View>(initial === 'past' || initial === 'watches' ? initial : 'current')
+  const past = view === 'past'
+  const watching = view === 'watches'
   const [chosen, setSchedule] = useState(!initial)
   const schedule = chosen && !showsPulls
   const [offset, setOffset] = useState(0)
@@ -247,7 +253,7 @@ export function Routines({
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
-  const opening = useRef(showsPulls || initial === 'past' ? undefined : initial)
+  const opening = useRef(showsPulls || initial === 'past' || initial === 'watches' ? undefined : initial)
   const scrollTarget = useRef<string>(undefined)
   const version = useRef(0)
   const mounted = useRef(false)
@@ -271,12 +277,12 @@ export function Routines({
         select(item?.id)
         scrollTarget.current = item?.id
         if (item && onPullRequest(item)) return openPage('Pull requests', item.id)
-        setPast(!!item?.past)
+        if (item) setView(viewOf(item))
         if (item)
           setLimit(
             Math.max(
               12,
-              list.filter((r) => !!r.past === !!item.past && !onPullRequest(r)).indexOf(item) + 1,
+              list.filter((r) => viewOf(r) === viewOf(item) && !onPullRequest(r)).indexOf(item) + 1,
             ),
           )
         opening.current = undefined
@@ -333,7 +339,7 @@ export function Routines({
     }
   }, [data])
   const rows = useMemo(() => (data ? routineList(data) : []), [data])
-  const listed = rows.filter((r) => !!r.past === past && !onPullRequest(r))
+  const listed = rows.filter((r) => viewOf(r) === view && !onPullRequest(r))
   const pulls = rows.filter(onPullRequest)
   const wanted = find.trim().toLowerCase()
   const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
@@ -355,8 +361,8 @@ export function Routines({
         notify={setNotice}
       />
     )
-  function changeView(value: boolean) {
-    setPast(value)
+  function changeView(value: View) {
+    setView(value)
     setFind('')
     setLimit(12)
     select(undefined)
@@ -382,17 +388,18 @@ export function Routines({
           </button>
           {([
             ['pulls', 'Pull requests', pulls.length],
-            ['current', 'Routines', rows.filter((r) => !r.past).length - pulls.length],
+            ['watches', 'Watches', rows.filter((r) => viewOf(r) === 'watches').length - pulls.length],
+            ['current', 'Routines', rows.filter((r) => viewOf(r) === 'current').length],
             ['past', 'Past', rows.filter((r) => r.past).length],
           ] as const).map(([id, label, count]) => (
             <button
               key={id}
-              aria-pressed={(showsPulls ? 'pulls' : schedule ? '' : past ? 'past' : 'current') === id}
+              aria-pressed={(showsPulls ? 'pulls' : schedule ? '' : view) === id}
               onClick={() => {
                 setSchedule(false)
                 if (id === 'pulls') openPage('Pull requests')
                 else if (showsPulls) openPage('Routines', id)
-                else changeView(id === 'past')
+                else changeView(id)
               }}
             >
               {label} {data && <small>{count}</small>}
@@ -429,7 +436,7 @@ export function Routines({
           act={act}
           busy={busy}
           saved={(id) => {
-            setPast(false)
+            setView('current')
             setSchedule(false)
             select(id || undefined)
             create(false)
@@ -442,7 +449,7 @@ export function Routines({
         <input
           type="search"
           className="routine-find"
-          aria-label="Find a routine"
+          aria-label={watching ? 'Find a watch' : 'Find a routine'}
           placeholder="Find by title, number or agent"
           value={find}
           onChange={(e) => setFind(e.target.value)}
@@ -467,10 +474,12 @@ export function Routines({
       {data && !schedule && !listed.length && !creating && (
         <div className="routine-empty">
           <Repeat2 size={20} />
-          <strong>{past ? 'No past routines' : 'No current routines'}</strong>
+          <strong>{past ? 'Nothing here yet' : watching ? 'Nothing is being watched' : 'No current routines'}</strong>
           <span>
             {past
-              ? 'Finished and stopped routines appear here.'
+              ? 'Finished and stopped routines and watches appear here.'
+              : watching
+              ? 'Ask an agent in chat to keep an eye on something. It tells you when it changes.'
               : 'Create a routine here or ask an agent in chat.'}
           </span>
         </div>
@@ -478,15 +487,15 @@ export function Routines({
       {!schedule && visible.length > 0 && (
         <ul
           className="routine-list"
-          aria-label={past ? 'Past routines' : 'Current routines'}
+          aria-label={past ? 'Past routines and watches' : watching ? 'Watches' : 'Current routines'}
         >
           {visible.slice(0, limit).map((item) => {
             const open = selected === item.id
             const Icon =
-              item.kind === 'chat'
-                ? MessageCircle
-                : item.kind === 'watch'
-                  ? Eye
+              isWatch(item)
+                ? Eye
+                : item.kind === 'chat'
+                  ? MessageCircle
                   : CalendarClock
             const r = item.record
             return (
@@ -537,7 +546,7 @@ export function Routines({
       )}
       {!schedule && visible.length > limit && (
         <Button variant="ghost" onClick={() => setLimit(limit + 12)}>
-          Show more routines
+          Show more
         </Button>
       )}
       {data && (schedule || !past) && (

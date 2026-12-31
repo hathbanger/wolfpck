@@ -35,7 +35,7 @@ const destinations = [
   ['Toolkit', 'Tools and integrations', Boxes],
   ['Apps', 'Agent-built apps and chat panels', AppWindow],
   ['Pull requests', 'What needs you, what is being fixed and what is landing', GitPullRequest],
-  ['Routines', 'Schedules, watches and triage', CalendarClock],
+  ['Routines', 'Watches, schedules and triage', CalendarClock],
   ['Task inbox', 'Watch updates routed to active work', Inbox],
   ['Tasks', 'Jobs and progress', ListChecks],
   ['Project library', 'Browse documents or ask the Librarian', LibraryBig],
