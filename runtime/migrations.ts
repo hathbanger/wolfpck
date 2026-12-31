@@ -331,6 +331,21 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table kit_sources add column birth text')
     },
   },
+  // The teammate list shows only the title of a shared note, so only a new title or a withdrawn note changes it.
+  // 'directory-memory/' still covers handoffs, which quote the text, so there every edit counts.
+  'teammate-list-notes': {
+    up(p) {
+      p.db.exec(`create trigger teammate_list_changed after insert on kit_versions
+          when exists(select 1 from kit_versions v where v.memory=new.memory and v.version<new.version)
+            and not exists(select 1 from kit_versions v where v.memory=new.memory and v.version=new.version-1
+              and v.state='active' and new.state='active' and v.title=new.title)
+        begin
+          insert into kit_epoch(member,resource,epoch)
+            select distinct member,resource,1 from kit_exposure where resource='teammate-list/'||new.memory
+            on conflict(member,resource) do update set epoch=epoch+1;
+        end`)
+    },
+  },
   'toolkit-failure-reasons': {
     up(p) {
       p.db.exec(`create table toolkit_failure_reasons(invocation text primary key references kit_activity on delete cascade,

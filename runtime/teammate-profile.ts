@@ -214,7 +214,7 @@ export function recordDirectorySources(
     if (example.kind === 'memory') {
       resources.add('memory.search')
       resources.add('memory/' + example.id)
-      resources.add('directory-memory/' + example.id)
+      resources.add('teammate-list/' + example.id)
     } else {
       resources.add('knowledge.search')
       resources.add('vault')

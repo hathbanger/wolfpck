@@ -2,8 +2,8 @@ import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { backgroundRound, resumeAfterConsultations, roundProgress } from '../runtime/parallel-consultations.ts'
 import { execFileSync } from 'node:child_process'
 import { toolsFor } from '../runtime/interactions.ts'
-import { publicCard, saveTeammateProfile, teammateDirectory, workExamples } from '../runtime/teammate-profile.ts'
-import { contextExpired } from '../runtime/source-context.ts'
+import { publicCard, recordDirectorySources, saveTeammateProfile, teammateDirectory, workExamples } from '../runtime/teammate-profile.ts'
+import { activeContextExpired, contextExpired } from '../runtime/source-context.ts'
 import { consultationReplies, handoffPrompt, workBrief } from '../runtime/work-handoffs.ts'
 import { consultationBrief } from '../runtime/goal-consultation.ts'
 import { rememberReviewTarget, requestsPublishedReview } from '../runtime/pr-review-handoff.ts'
@@ -2518,13 +2518,27 @@ test('teammates see Pack-local expertise and only attributable, current, permitt
     assert.equal(contextExpired(p, reader.c.run), false)
     p.finish(reader.task, 'completed')
     const key = (shared.data as Row).id
+    const listed = directory()
+    const revise = async (version: number, change: Row) => {
+      const revised = await f.call(a, 'memory.update', { id: key, version, action: 'correct', ...change })
+      assert.equal(revised.outcome, 'ok', revised.summary)
+    }
+    await revise(1, { body: 'New text' })
+    assert.equal(contextExpired(p, reader.c.run), false, 'the list never showed the text')
+    assert.equal(activeContextExpired(p, reader.c.run), false)
+    await revise(2, { title: 'Shipping steps' })
+    assert.equal(activeContextExpired(p, reader.c.run), true, 'the list showed the old title')
+    const later = turn(b)
+    recordDirectorySources(p, later.c, listed)
+    assert.equal(contextExpired(p, later.c.run), false)
+    p.finish(later.task, 'completed')
     const update = await f.call(a, 'memory.update', {
       id: key,
-      version: 1,
+      version: 3,
       action: 'archive',
     })
     assert.equal(update.outcome, 'ok', update.summary)
-    assert.equal(contextExpired(p, reader.c.run), true)
+    assert.equal(contextExpired(p, later.c.run), true)
     assert.deepEqual(expert().examples, [])
     await permit(b, 'vault', true)
     assert.deepEqual(
