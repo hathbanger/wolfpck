@@ -4,6 +4,8 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@playwright/test'
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { setReplyFeedback } from '../runtime/reply-feedback.ts'
 import { Pack } from '../runtime/store.ts'
 import { createWorkshop, developmentCheckout, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { installSkillTables } from '../runtime/workshop/skills.ts'
@@ -23,6 +25,33 @@ const member = (p: Pack, name: string) =>
   p.one('select owner from threads where id=?', p.agent(name, 'Builder', name[0], binding)).owner as string
 const rivet = member(shop, 'Rivet'),
   juno = member(app2, 'Juno')
+// A real read can document an unconfirmed outcome. The reviewer can still flag a miss.
+const chat = shop.one('select id from threads where owner=?', rivet).id
+const job = shop.message(chat, 'Check if the release is available.')
+const claimed = shop.claim()!
+assert.equal(claimed.id, job)
+const run = randomUUID()
+shop.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, chat, job)
+const principal = agentPrincipal(shop, claimed, run)
+const read = () => invoke(shop, principal, 'pack.query', { sql: 'select 0 as releases' })
+const receipt = await invoke(shop, principal, 'work.proof', {
+  target: 'Release',
+  status: 'unconfirmed',
+  attempt: (await read()).id,
+  evidence: [(await read()).id],
+  observation: 'No release yet.',
+})
+assert.equal(receipt.outcome, 'ok', receipt.summary)
+const reply = shop.event(chat, job, rivet, 'text', { text: 'I could not confirm the release.', segment: run })
+shop.run("update tasks set state='completed' where id=?", job)
+setReplyFeedback(shop, undefined, {
+  thread: chat,
+  event: reply,
+  expected: null,
+  verdict: 'missed',
+  focus: 'verification',
+})
+const storeDb = shop.db.location()!
 const w = createWorkshop(base, new Set([shop, app2]), developmentCheckout)
 installSkillTables(w)
 installReviews(w)
@@ -302,6 +331,27 @@ try {
   await impact.getByRole('button', { name: /Helpful uses/ }).click()
   const table = home.getByRole('region', { name: 'Workshop agents and Packs' })
   const shot = process.env.WOLFPACK_HOME_CAPTURE
+  const evidence = home.getByRole('region', { name: 'Evidence XP' })
+  await evidence.getByLabel('Evidence by wolf').selectOption({ label: 'Storefront · Rivet' })
+  await expect(evidence.locator('dd')).toHaveText(['3', '3', '1'])
+  await expect(evidence.getByRole('listitem')).toContainText('A+Missed it · Checking the result · Unconfirmed')
+  await evidence.getByRole('button', { name: 'Refresh evidence' }).click()
+  await expect(evidence.locator('dd')).toHaveText(['3', '3', '1'])
+  const captureEvidence = async (label: string) => {
+    if (!shot) return
+    await evidence.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.screenshot({ path: shot + label + '.png', animations: 'disabled' })
+  }
+  await captureEvidence('-xp')
+  await evidence.getByRole('button', { name: 'How grades and XP work' }).click()
+  await expect(evidence.getByText('Grades measure evidence.')).toBeVisible()
+  await page.setViewportSize({ width: 540, height: 980 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  assert.ok(await evidence.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await captureEvidence('-xp-narrow')
+  await evidence.getByRole('button', { name: 'How grades and XP work' }).click()
+  await page.setViewportSize({ width: 1360, height: 980 })
+  await page.emulateMedia({ colorScheme: 'light' })
   const captureDetails = async (label: string) => {
     if (!shot) return
     await table.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
@@ -384,6 +434,19 @@ try {
   await expect(automatic.getByText('The Workshop is on it')).toBeVisible()
   await expect(automatic.getByRole('button', { name: 'Watch' })).toBeVisible()
   if (shot) await page.screenshot({ path: `${shot}-pressed.png` })
+  await evidence.getByRole('button', { name: 'Rate recent replies from Rivet' }).click()
+  const inspector = page.getByRole('region', { name: 'Agent blueprints' })
+  const reviews = inspector.getByRole('region', { name: 'Rate recent replies' })
+  await expect(reviews).toContainText('I could not confirm the release.')
+  const reason = reviews.getByRole('combobox', { name: /What mattered most/ })
+  await expect(reason).toHaveValue('verification')
+  await reason.selectOption('clarity')
+  await expect(reason).toHaveValue('clarity')
+  if (shot) await page.screenshot({ path: shot + '-tuner-reason.png' })
+  await reason.selectOption('verification')
+  await expect(reason).toHaveValue('verification')
+  await inspector.getByRole('button', { name: 'Workshop', exact: true }).click()
+  await expect(evidence.locator('dd')).toHaveText(['3', '3', '1'])
   await home.getByRole('button', { name: 'See everything they’ve learned' }).click()
   await home.getByRole('searchbox').fill('screen')
   await home.getByText('Show the failing screen first').click()
@@ -396,6 +459,34 @@ try {
   await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Pack dashboard', exact: true })).toContainText('Team workload')
   await expect(home).toHaveCount(0)
+  await page
+    .getByRole('complementary', { name: 'Pack sidebar' })
+    .getByRole('button', { name: 'Chat with Rivet', exact: true })
+    .click()
+  const entry = page.locator('.transcript .entry').filter({ hasText: 'I could not confirm the release.' })
+  await entry.hover()
+  const saved = new DatabaseSync(storeDb, { readOnly: true })
+  try {
+    const focus = () =>
+      saved
+        .prepare("select json_extract(evidence,'$.feedbackFocus') reason from reply_feedback where event=?")
+        .get(reply)?.reason
+    await entry.getByRole('button', { name: 'Change reason · Checking the result' }).click()
+    await page.getByRole('menuitem', { name: 'Remove reason' }).click()
+    await expect.poll(focus).toBeNull()
+    await entry.getByRole('button', { name: 'Change feedback · Missed it' }).click()
+    await page.getByRole('menuitem', { name: 'Remove feedback' }).click()
+    await expect.poll(focus).toBeUndefined()
+    await entry.getByRole('button', { name: 'Give feedback on this reply' }).click()
+    await page.getByRole('menuitemradio', { name: 'Nailed it' }).click()
+    await entry.getByRole('button', { name: 'Add a feedback reason' }).click()
+    if (shot) await page.screenshot({ path: shot + '-reason.png' })
+    await page.getByRole('menuitemradio', { name: 'Answer accuracy' }).click()
+    await expect.poll(focus).toBe('accuracy')
+    await expect(entry.getByRole('button', { name: 'Change reason · Answer accuracy' })).toBeVisible()
+  } finally {
+    saved.close()
+  }
   console.log(
     'PASS the Workshop shows a corrected lesson, answers a question, starts fixes, automatically retries stalled work, searches every lesson, and other Packs keep their dashboard',
   )

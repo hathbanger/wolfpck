@@ -245,10 +245,14 @@ test('the owner can rate a visible reply from Workshop, with the same verdict in
   assert.equal((await row()).activity.positive, 1)
   assert.deepEqual(
     (await packCommands(rt, p, 'replyFeedback', { thread })).map((r: any) => ({ ...r })),
-    [{ event, verdict: 'nailed' }],
+    [{ event, verdict: 'nailed', focus: null }],
   )
   await assert.rejects(rate({ verdict: 'missed' }), /changed/)
-  await rate({ verdict: 'missed', expected: 'nailed' })
+  await rate({ expected: 'nailed', focus: 'clarity' })
+  assert.equal((await replies())[0].focus, 'clarity')
+  await assert.rejects(rate({ verdict: 'missed', expected: 'nailed', expectedFocus: null }), /changed/)
+  await rate({ verdict: 'missed', expected: 'nailed', expectedFocus: 'clarity' })
+  assert.equal((await replies())[0].focus, null)
   assert.equal((await row()).activity.feedback.missed, 1)
   await rate({ verdict: null, expected: 'missed' })
   assert.equal((await row()).activity.rated, 0)
@@ -276,8 +280,18 @@ test('owner reviews are specific to an edit, distinct from outcome counts and re
   await assert.rejects(rate({ source: other.id }))
   await assert.rejects(rate({ edit: b.id + 1 }))
   await assert.rejects(rate({ value: 'nailed' }))
+  const score = async () => {
+    const result = await packCommands(rt, w, 'workshopEvidence', { connectedOwner: true, days: 7 })
+    assert(result.wolves.some((r: any) => r.name === 'Maven' && r.pack.includes('Oracle')))
+    assert(!JSON.stringify(result).includes('Much clearer.'))
+    return result.wolves.find((r: any) => r.id === id)
+  }
+  await assert.rejects(packCommands(rt, w, 'workshopEvidence', {}))
+  await assert.rejects(packCommands(rt, p, 'workshopEvidence', { connectedOwner: true }))
   const saved = await rate()
   assert.deepEqual(await rate(), saved)
+  assert.equal((await score()).review, 1)
+  assert.equal((await score()).jobs, 0)
   assert.equal(read().history[1].review?.value, 'same')
   assert.equal(read().history[1].review?.note, 'Much clearer.')
   assert.equal(read().history[0].review, null)
@@ -285,7 +299,9 @@ test('owner reviews are specific to an edit, distinct from outcome counts and re
   assert.equal(read().revision, before.revision)
   await assert.rejects(rate({ value: 'better' }), /changed/)
   const next = await rate({ value: 'worse', expected: saved.review.at })
+  assert.equal((await score()).review, 1)
   await rate({ value: null, expected: next.review.at })
+  assert.equal((await score()).review, 0)
   assert.equal(read().history[1].review, null)
   await rate({ edit: b.id, value: 'better' })
   const row = (await packCommands(rt, w, 'workshopBlueprint', {})).find((r: any) => r.id === id)

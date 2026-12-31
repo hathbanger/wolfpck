@@ -395,6 +395,7 @@ export const commands = {
   workshopDependencySourceRemove: { surface: 'runtime', role: 'admin' },
   workshopDependencySourceSave: { surface: 'runtime', role: 'admin' },
   workshopDependencyState: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
+  workshopEvidence: { surface: 'runtime', role: 'admin', read: true },
   workshopFeedback: { surface: 'runtime', role: 'member' },
   workshopHome: { surface: 'runtime', role: 'viewer', read: true },
   workshopImpactReports: { surface: 'runtime', role: 'admin' },

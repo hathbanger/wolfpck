@@ -6,6 +6,7 @@ import { displayTime } from './display-time'
 import { CheckCircle2, ClipboardCheck, ChevronDown, LayoutGrid, Wrench } from 'lucide-react'
 import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
 import { WorkshopBlueprint } from './WorkshopBlueprint'
+import { WorkshopEvidence } from './WorkshopEvidence'
 import { WorkshopRoutines } from './WorkshopRoutines'
 import { SkillDecision } from './agent-apps/SkillDecision'
 import type { Row } from './cards'
@@ -384,7 +385,7 @@ export function WorkshopHome({
   go: (page: string) => void
   chat: (thread: string, event?: string) => void
 }) {
-  const [blueprint, setBlueprint] = useState<false | 'grid' | 'list'>(false)
+  const [blueprint, setBlueprint] = useState<false | 'grid' | 'list' | { review: string }>(false)
   const [days, setDays] = useState(7)
   const [view, setView] = useState<WorkshopHomeView>()
   const [offline, setOffline] = useState(false)
@@ -436,7 +437,13 @@ export function WorkshopHome({
     )
   if (blueprint && view.blueprints)
     return (
-      <WorkshopBlueprint initialGrid={blueprint === 'grid'} key={pack} pack={pack} back={() => setBlueprint(false)} />
+      <WorkshopBlueprint
+        review={typeof blueprint === 'object' ? blueprint.review : undefined}
+        initialGrid={blueprint === 'grid'}
+        key={pack}
+        pack={pack}
+        back={() => setBlueprint(false)}
+      />
     )
   // Older servers can still handle questions, fixes and the Improvements drawer.
   const { lead, lessons, questions, slips, stalled, working, progress, proposals = [], decisions = [] } = view
@@ -493,6 +500,14 @@ export function WorkshopHome({
             <>
               <Impact progress={progress} />
               {view.routines && <WorkshopRoutines routines={view.routines} days={progress.days} now={progress.now} />}
+              {view.evidenceXP && (
+                <WorkshopEvidence
+                  review={(review) => setBlueprint({ review })}
+                  key={pack + progress.days}
+                  pack={pack}
+                  days={progress.days}
+                />
+              )}
               <Crew progress={progress} member={member} chat={chat} />
             </>
           ) : (

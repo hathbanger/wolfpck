@@ -49,6 +49,7 @@ import { chatCommands } from '../chat-commands.ts'
 import { SideRefused, listSides, showSide } from '../side-owner.ts'
 import { linkPreview } from '../link-preview.ts'
 import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
+import { evidencePoints } from '../workshop/evidence-points.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
 import { githubLinkStates } from '../github-link-states.ts'
@@ -288,12 +289,18 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action === 'workshopAuditBrief') return rt.homebaseAudits.brief(p, rt.findPack(uid(a.source)), uid(a.recipient), rt.str(a.home,4096), z.number().int().parse(a.checked))
     return rt.homebaseAudits.state(p, rt.packs)
   }
-  if (['workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies'].includes(action)) {
+  if (['workshopEvidence','workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies'].includes(action)) {
     if (p !== rt.workshop) throw Error('Open the Workshop first.')
     const sources = workshopPacks(p).flatMap(host => {
       const oracle = rt.engine.oracles.get(host)
       return [{ pack: host, oracleFor: undefined }, ...(oracle ? [{ pack: oracle, oracleFor: host }] : [])]
     })
+    if (action === 'workshopEvidence') {
+      if (a.connectedOwner !== true) throw Error('Open Workshop as the owner.')
+      const included=sources.filter(s=>(s.oracleFor??s.pack)!==rt.commandCenter)
+      return evidencePoints(included.map(s=>s.pack),a.days===14||a.days===28?a.days:7,Date.now(),
+        new Map(included.flatMap(s=>s.oracleFor?[[s.pack.id,s.oracleFor]]:[])))
+    }
     if (action === 'workshopBlueprint' && a.source === undefined && a.member === undefined)
       return sources.flatMap(({pack,oracleFor}) => blueprintRoster(pack,oracleFor))
     const source = sources.find(s => s.pack.id === uid(a.source))?.pack

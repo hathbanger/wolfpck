@@ -3,7 +3,7 @@ import type { Pack } from '../store.ts'
 import { scrub } from '../credential-redaction.ts'
 import { visibleReply } from '../reply-samples.ts'
 import { setReplyFeedback } from '../reply-feedback.ts'
-import type { ReplyVerdict } from '../reply-verdicts.ts'
+import type { FeedbackFocus, ReplyVerdict } from '../reply-verdicts.ts'
 
 const day = 86400000
 const week = day * 7
@@ -96,7 +96,8 @@ export function wolfActivity(p: Pick<Pack, 'one' | 'rows'>, now: number) {
 export function wolfReplies(p: Pack, member: string, now = Date.now()) {
   return p
     .rows(
-      `select e.id event,e.at,e.thread,json_extract(e.body,'$.text') answer,f.verdict
+      `select e.id event,e.at,e.thread,json_extract(e.body,'$.text') answer,f.verdict,
+ json_extract(f.evidence,'$.feedbackFocus') focus
  from events e left join reply_feedback f on f.event=e.id ${visibleReply}
  and e.author=? and e.at>? and e.at<=? order by e.at desc,e.rowid desc limit 5`,
       member,
@@ -112,6 +113,7 @@ export function wolfReplies(p: Pack, member: string, now = Date.now()) {
         text: text.slice(0, 6000),
         truncated: text.length > 6000,
         verdict: r.verdict as ReplyVerdict | null,
+        focus: r.focus as FeedbackFocus | null,
       }
     })
 }

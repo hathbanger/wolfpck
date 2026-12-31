@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import type { Evaluation } from './evaluate.ts'
 import type { Journal } from './ledger.ts'
 import { signals } from './session-signals.ts'
-import { replyVerdicts, verdictLabels } from '../../runtime/reply-verdicts.ts'
+import { feedbackFocuses, focusLabels, replyVerdicts, verdictLabels } from '../../runtime/reply-verdicts.ts'
 
 type Period = Evaluation['periods'][number]
 type Feedback = Period['feedback'][number]
@@ -110,6 +110,7 @@ function nextStep(f: Feedback, queue: Evaluation['feedbackQueue']) {
 
 function feedbackPanel([f, prior]: Period['feedback'], packs: number, queue: Evaluation['feedbackQueue']) {
   const [action, how] = nextStep(f, queue)
+  const reasons = feedbackFocuses.filter((k) => f.reasons?.[k]).map((k) => focusLabels[k] + ' · ' + n(f.reasons[k]))
   const evidence = f.checked
     ? `${n(f.passing)} of ${count(f.checked, 'later check')} passed`
     : f.applied
@@ -135,6 +136,7 @@ function feedbackPanel([f, prior]: Period['feedback'], packs: number, queue: Eva
         ? `<table><thead><tr><th>Rating</th><th>Now</th><th>Previous</th></tr></thead><tbody>
       ${replyVerdicts.map((v) => `<tr><th scope="row">${verdictLabels[v]}</th><td>${n(f.verdicts[v])}</td><td>${n(prior.verdicts[v])}</td></tr>`).join('')}
     </tbody></table>
+    <p>${reasons.length ? 'What mattered most · ' + reasons.join(' / ') : 'No reasons recorded. Choose Add why beside a rating in chat.'}</p>
     <p>${n(f.ratings)} replies rated, previously ${n(prior.ratings)}. ${n(f.completed)} linked to completed jobs or turns, ${n(f.goalsMet)} to verified goals, ${n(f.priced)} with reported spend and ${n(f.unlinked)} unlinked.</p>`
         : ''
     }

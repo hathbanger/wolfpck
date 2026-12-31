@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ReplyVerdict } from './reply-verdicts.ts'
+import type { FeedbackFocus, ReplyVerdict } from './reply-verdicts.ts'
 
 // Use the same visibility checks for writes, the owner queue and offline evaluation.
 export const visibleReply = `join active_threads h on h.id=e.thread
@@ -19,6 +19,7 @@ export type ReplySample = {
   at: number
   member: string
   verdict: ReplyVerdict
+  focus?: FeedbackFocus | null
   job: string | null
   taskState: string | null
   turnState: string | null
@@ -31,7 +32,7 @@ export type ReplySample = {
 export function replySamples(db: DatabaseSync, from: number, to: number, member?: string) {
   return db
     .prepare(
-      `select f.event,f.at,e.at replied,e.author member,f.verdict,coalesce(t.root,c.id) job,
+      `select f.event,f.at,e.at replied,e.author member,f.verdict,json_extract(f.evidence,'$.feedbackFocus') focus,coalesce(t.root,c.id) job,
     t.state taskState,c.state turnState,g.state goalState,json_extract(f.evidence,'$.cost') cost,
     json_extract(f.evidence,'$.request') request
     from reply_feedback f join events e on e.id=f.event

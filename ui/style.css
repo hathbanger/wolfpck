@@ -969,6 +969,7 @@ button.identity,
 .entry:hover .by time {
   opacity: 1;
 }
+.by:has(.reply-focus) { flex-wrap: wrap; }
 .reply-feedback {
   display: inline-flex;
   align-items: center;

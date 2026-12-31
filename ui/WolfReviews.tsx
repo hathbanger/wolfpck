@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { MessageSquareText, PencilLine, Undo2 } from 'lucide-react'
-import { replyVerdicts, verdictLabels, type ReplyVerdict } from '../runtime/reply-verdicts'
+import {
+  feedbackFocuses,
+  focusLabels,
+  type FeedbackFocus,
+  replyVerdicts,
+  verdictLabels,
+  type ReplyVerdict,
+} from '../runtime/reply-verdicts'
 import type { BlueprintReview } from '../runtime/workshop/blueprint'
 import type { WolfReply } from '../runtime/workshop/wolf-activity'
 import { api } from './api'
@@ -130,8 +137,8 @@ export function ReplyReviews({ scope, turn }: { scope: ReviewScope; turn: number
       live = false
     }
   }, [pack, source, member, turn, reload])
-  async function rate(row: WolfReply, verdict: ReplyVerdict | null) {
-    if (busy || verdict === row.verdict) return
+  async function rate(row: WolfReply, verdict: ReplyVerdict | null, focus: FeedbackFocus | null = null) {
+    if (busy || (verdict === row.verdict && focus === row.focus)) return
     save(row.event)
     fail('')
     try {
@@ -144,9 +151,12 @@ export function ReplyReviews({ scope, turn }: { scope: ReviewScope; turn: number
         event: row.event,
         verdict,
         expected: row.verdict,
+        expectedFocus: row.focus,
+        focus,
       })
-      if (result?.event !== row.event || result.verdict !== verdict) throw Error('Could not confirm this reply rating.')
-      set((old) => old?.map((item) => (item.event === row.event ? { ...row, verdict } : item)))
+      if (result?.event !== row.event || result.verdict !== verdict || (result.focus ?? null) !== focus)
+        throw Error('Could not confirm this reply rating.')
+      set((old) => old?.map((item) => (item.event === row.event ? { ...row, verdict, focus } : item)))
     } catch (e) {
       fail(why(e))
       refresh((t) => t + 1)
@@ -181,11 +191,34 @@ export function ReplyReviews({ scope, turn }: { scope: ReviewScope; turn: number
           </div>
           <div className="wt-verdicts" role="group" aria-label="Rate this reply">
             {replyVerdicts.map((v) => (
-              <button key={v} disabled={!!busy} aria-pressed={row.verdict === v} onClick={() => void rate(row, v)}>
+              <button
+                key={v}
+                disabled={!!busy}
+                aria-pressed={row.verdict === v}
+                onClick={() => void rate(row, v, v === row.verdict ? row.focus : null)}
+              >
                 {verdictLabels[v]}
               </button>
             ))}
           </div>
+          {row.verdict && row.focus !== undefined && (
+            <label className="bp-line bp-note">
+              What mattered most?
+              <select
+                disabled={!!busy}
+                value={row.focus ?? ''}
+                onChange={(e) => void rate(row, row.verdict, (e.target.value || null) as FeedbackFocus | null)}
+              >
+                <option value="">{row.focus ? 'Remove reason' : 'Add why'}</option>
+                {feedbackFocuses.map((k) => (
+                  <option key={k} value={k}>
+                    {focusLabels[k]}
+                  </option>
+                ))}
+              </select>
+              <small>A reason earns 2 more review XP per linked job.</small>
+            </label>
+          )}
         </article>
       ))}
     </section>

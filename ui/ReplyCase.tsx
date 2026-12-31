@@ -7,6 +7,7 @@ export type ReplyCase = {
   label: string
   verdict: ReplyVerdict
   jobs: number
+  reasons?: string[]
   prompt: string
   costs: (number | null)[]
 }
@@ -43,6 +44,7 @@ export function ReviewReplyCase({
       <summary>
         {item.label} · {item.jobs} jobs
       </summary>
+      {!!item.reasons?.length && <p>What mattered in these examples · {item.reasons.join(' · ')}</p>}
       {item.verdict === 'expensive' ? (
         <>
           <p>Reported model spend by this agent through each of the two rated replies</p>

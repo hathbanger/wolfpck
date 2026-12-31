@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
 import { repeatGroups, replySamples } from './reply-samples.ts'
-import { verdictLabels } from './reply-verdicts.ts'
+import { focusLabels, verdictLabels } from './reply-verdicts.ts'
 import { expectationSchema } from './therapy-schema.ts'
 
 export const feedbackCaseSchema = z.object({
@@ -29,7 +29,9 @@ export function feedbackCases(p: Pack, member: string, pinned?: string[]) {
     const verdict = group[0].verdict
     const pair = group.slice(0, 2)
     const key = createHash('sha256')
-      .update(JSON.stringify(pair.map((r) => [r.event, r.at, r.verdict])))
+      .update(
+        JSON.stringify(pair.map((r) => (r.focus ? [r.event, r.at, r.verdict, r.focus] : [r.event, r.at, r.verdict]))),
+      )
       .digest('hex')
     const prompts = pair.map(
       (r) =>
@@ -48,6 +50,7 @@ export function feedbackCases(p: Pack, member: string, pinned?: string[]) {
       events: pair.map((r) => r.event),
       verdict,
       label: verdictLabels[verdict],
+      reasons: [...new Set(pair.flatMap((r) => (r.focus ? [focusLabels[r.focus]] : [])))],
       jobs: group.length,
       prompt: scrub(String(prompts.find(Boolean) ?? '')).slice(0, 2000),
       costs: pair.map((r) => r.cost),

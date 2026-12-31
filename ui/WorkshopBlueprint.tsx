@@ -252,6 +252,7 @@ function HistoryList({
 
 type Mode = 'overview' | 'edit' | 'review' | 'history' | 'replies'
 function Inspector({
+  review,
   pack,
   wolf,
   onSaved,
@@ -261,6 +262,7 @@ function Inspector({
   feedbackUpdated,
 }: {
   stale: boolean
+  review?: boolean
   feedbackUpdated: () => void
   turn: number
   pack: string
@@ -269,7 +271,7 @@ function Inspector({
   lock: (value: boolean) => void
 }) {
   const [state, setState] = useState<BlueprintState>()
-  const [mode, setMode] = useState<Mode>('overview')
+  const [mode, setMode] = useState<Mode>(review ? 'replies' : 'overview')
   const [draft, setDraft] = useState<BlueprintProfile>()
   const [group, setGroup] = useState('Voice')
   const [reason, setReason] = useState('')
@@ -670,10 +672,12 @@ export function WorkshopBlueprint({
   pack,
   back,
   initialGrid = false,
+  review,
 }: {
   pack: string
   back: () => void
   initialGrid?: boolean
+  review?: string
 }) {
   const [grid, showGrid] = useState(initialGrid)
   const [order, sortBy] = useState('pack')
@@ -688,7 +692,7 @@ export function WorkshopBlueprint({
     const timeout = setTimeout(() => expire(true), 65000)
     return () => clearTimeout(timeout)
   }, [list])
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(review ?? '')
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
   const [team, setTeam] = useState('')
@@ -960,6 +964,7 @@ export function WorkshopBlueprint({
               <section tabIndex={-1} className="bp-card bp-inspector" aria-label="Wolf details">
                 {wolf ? (
                   <Inspector
+                    review={review === keyOf(wolf)}
                     turn={turn}
                     stale={!!error || expired}
                     feedbackUpdated={() => setTurn((t) => t + 1)}

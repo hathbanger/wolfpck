@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { repeatGroups, type ReplySample } from '../../runtime/reply-samples.ts'
-import { replyVerdicts, type ReplyVerdict } from '../../runtime/reply-verdicts.ts'
+import { feedbackFocuses, type FeedbackFocus, replyVerdicts, type ReplyVerdict } from '../../runtime/reply-verdicts.ts'
 
 export function replyCounts() {
   return {
@@ -10,6 +10,7 @@ export function replyCounts() {
     goalsMet: 0,
     unlinked: 0,
     priced: 0,
+    reasons: Object.fromEntries(feedbackFocuses.map((v) => [v, 0])) as Record<FeedbackFocus, number>,
     verdicts: Object.fromEntries(replyVerdicts.map((v) => [v, 0])) as Record<ReplyVerdict, number>,
     repeats: 0,
     reviewed: 0,
@@ -31,6 +32,7 @@ export function countReplies(
   for (const s of current) {
     total.ratings++
     total.verdicts[s.verdict]++
+    if (s.focus && feedbackFocuses.includes(s.focus)) total.reasons[s.focus]++
     if (!s.job) total.unlinked++
     if ((s.taskState ?? s.turnState) === 'completed') total.completed++
     if (s.goalState === 'done') total.goalsMet++

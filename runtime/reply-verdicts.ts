@@ -9,3 +9,15 @@ export const verdictLabels: Record<ReplyVerdict, string> = {
   shouldAsk: 'Should have asked',
   forgot: 'Already told you',
 }
+
+// Fixed categories keep review labels useful across Packs without collecting another copy of a conversation.
+export const feedbackFocuses = ['accuracy', 'verification', 'context', 'clarity', 'initiative', 'efficiency'] as const
+export type FeedbackFocus = (typeof feedbackFocuses)[number]
+export const focusLabels: Record<FeedbackFocus, string> = {
+  accuracy: 'Answer accuracy',
+  verification: 'Checking the result',
+  context: 'Using prior context',
+  clarity: 'Clarity and detail',
+  initiative: 'When to ask',
+  efficiency: 'Time and cost',
+}

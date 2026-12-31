@@ -524,7 +524,11 @@ export function workshopHome(
   return {
     ...workshopBrief(w),
     progress: workshopProgress(w, byId, now, days),
-    ...(options.routines && { blueprints: true, routines: routineResults(byId.values(), now - days * day, now) }),
+    ...(options.routines && {
+      blueprints: true,
+      evidenceXP: true,
+      routines: routineResults(byId.values(), now - days * day, now),
+    }),
     lead: lead ?? null,
     lessons: explained.filter((habit) => habit.id !== lead?.id).slice(0, 8),
     learned: known.length,

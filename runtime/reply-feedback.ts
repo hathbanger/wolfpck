@@ -3,17 +3,29 @@ import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { normalizeUsage } from './model-usage.ts'
 import { buildInfo } from './version.ts'
-import { replyVerdicts } from './reply-verdicts.ts'
+import { feedbackFocuses, replyVerdicts } from './reply-verdicts.ts'
 
 const verdict = z.enum(replyVerdicts).nullable()
-const input = z.object({ thread: z.uuid(), event: z.uuid(), verdict, expected: verdict })
+const focus = z.enum(feedbackFocuses).nullable()
+const input = z.object({
+  thread: z.uuid(),
+  event: z.uuid(),
+  verdict,
+  expected: verdict,
+  focus: focus.optional(),
+  expectedFocus: focus.optional(),
+})
+const focusColumn = "json_extract(f.evidence,'$.feedbackFocus') focus"
 
 // Only rate visible replies from Pack members. Never accept a client-supplied
 // task, author, build, model, usage, prompt or verdict timestamp as evidence.
 const target = visibleReply + ' and e.thread=?'
 
 export function replyFeedback(p: Pack, thread: string) {
-  return p.rows(`select e.id event, f.verdict from reply_feedback f join events e on e.id=f.event ${target}`, thread)
+  return p.rows(
+    `select e.id event, f.verdict,${focusColumn} from reply_feedback f join events e on e.id=f.event ${target}`,
+    thread,
+  )
 }
 
 type Reply = { id: string; thread: string; task: string | null; author: string; body: string; at: number }
@@ -126,23 +138,37 @@ function evidence(p: Pack, w: Pack | undefined, e: Reply) {
 }
 
 export function setReplyFeedback(p: Pack, w: Pack | undefined, raw: unknown) {
-  const { thread, event, verdict, expected } = input.parse(raw)
+  const { thread, event, verdict, expected, focus, expectedFocus } = input.parse(raw)
+  if (focus && !verdict) throw Error('Rate the reply before adding a reason.')
   return p.tx(() => {
     const e = p.rows(`select e.* from events e ${target} and e.id=?`, thread, event)[0] as Reply | undefined
     if (!e) throw Error('This reply is no longer available for feedback.')
-    const saved = p.rows('select verdict from reply_feedback where event=?', event)[0]?.verdict ?? null
-    if (saved === verdict) return { event, verdict }
-    if (saved !== expected) throw Error('Feedback changed on another device. Refresh this chat and try again.')
+    const row = p.rows(`select f.verdict,${focusColumn} from reply_feedback f where event=?`, event)[0]
+    const saved = row?.verdict ?? null
+    const prior = row?.focus ?? null
+    // Legacy retries can keep the rating. Do not silently erase a newer reason on a stale client.
+    const next = verdict && focus === undefined && verdict === saved ? prior : (focus ?? null)
+    const result = { event, verdict, focus: next }
+    if (saved === verdict && prior === next) return result
+    if (saved !== expected || prior !== (expectedFocus ?? null))
+      throw Error('Feedback changed on another device. Refresh this chat and try again.')
     if (!verdict) p.run('delete from reply_feedback where event=?', event)
-    else if (saved) p.run('update reply_feedback set verdict=?,at=? where event=?', verdict, Date.now(), event)
+    else if (row)
+      p.run(
+        `update reply_feedback set verdict=?,at=?,evidence=json_patch(evidence,json_object('feedbackFocus',?)) where event=?`,
+        verdict,
+        Date.now(),
+        next,
+        event,
+      )
     else
       p.run(
         'insert into reply_feedback(event,verdict,at,evidence) values(?,?,?,?)',
         event,
         verdict,
         Date.now(),
-        JSON.stringify(evidence(p, w, e)),
+        JSON.stringify({ ...evidence(p, w, e), ...(next && { feedbackFocus: next }) }),
       )
-    return { event, verdict }
+    return result
   })
 }
