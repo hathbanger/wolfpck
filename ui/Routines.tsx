@@ -1,6 +1,6 @@
 import { startVisibleInterval } from './visible-interval'
 import { displayTime } from './display-time'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CalendarClock,
   Check,
@@ -19,7 +19,8 @@ import { copyText } from './clipboard'
 import { PullRequests } from './PullRequests'
 import { WatchDetails } from './WatchDetails'
 import './routines.css'
-import { RoutineDay, dayWindow } from './RoutineDay'
+import { held, steadyOrder } from './routine-order'
+import { Instruction, RoutineDay, dayWindow, firstSentence } from './RoutineDay'
 import type { RoutineRun } from '../runtime/routine-day'
 import {
   codeGardenInstruction,
@@ -169,7 +170,7 @@ export function routineList(data: Overview): Listing[] {
       id: r.id,
       kind: 'chat',
       record: r,
-      title: r.watchTitle || r.instruction,
+      title: r.title || firstSentence(r.instruction, 64),
       cadence: r.watchTitle ? 'On change' : everyLabel(r.everyMinutes),
       next: r.nextAt,
       past,
@@ -179,7 +180,7 @@ export function routineList(data: Overview): Listing[] {
           : r.watchStatus === 'blocked' ? 'Blocked'
           : r.status === 'watching' ? 'Waiting for change'
           : r.status === 'scheduled'
-          ? undefined
+          ? held(r) ? `Waiting for ${r.name} to be free` : undefined
           : r.status === 'ended'
             ? 'Finished'
             : r.status[0].toUpperCase() + r.status.slice(1),
@@ -206,7 +207,7 @@ export function routineList(data: Overview): Listing[] {
             : undefined,
     })
   }
-  return rows.sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity))
+  return steadyOrder(rows)
 }
 
 export type Action = (
@@ -342,10 +343,13 @@ export function Routines({
   const listed = rows.filter((r) => viewOf(r) === view && !onPullRequest(r))
   const pulls = rows.filter(onPullRequest)
   const wanted = find.trim().toLowerCase()
-  const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
-  const details = (item: Listing) =>
+  const visible = wanted ? listed.filter((r) => (r.title + ' ' + (r.record.instruction ?? '') + ' ' + (r.record.url ?? '') + ' ' + r.record.name).toLowerCase().includes(wanted)) : listed
+  // The day view shows the instruction itself.
+  const details = (item: Listing, instruction = false) =>
     item.kind === 'chat' ? (
-      <ChatRoutineDetails item={item} act={act} busy={busy} chat={chat} />
+      <ChatRoutineDetails item={item} act={act} busy={busy} chat={chat}>
+        {instruction && <Instruction item={item} act={act} busy={busy} />}
+      </ChatRoutineDetails>
     ) : item.kind === 'watch' ? (
       <WatchDetails pack={pack} item={item} act={act} busy={busy} chat={chat} paused={paused} loaded={data!} />
     ) : (
@@ -536,7 +540,7 @@ export function Routines({
                     className="routine-detail"
                     aria-label={item.title + ' details'}
                   >
-                    {details(item)}
+                    {details(item, true)}
                   </section>
                 )}
               </li>
@@ -770,13 +774,13 @@ function TriageDetails({
 }
 
 const units = { hours: 60, days: 1440, weeks: 10080 } as const
-function ChatRoutineDetails({ item, act, busy, chat }: { item: Listing; act: Action; busy: boolean; chat: Props['chat'] }) {
+function ChatRoutineDetails({ item, act, busy, chat, children }: { item: Listing; act: Action; busy: boolean; chat: Props['chat']; children?: ReactNode }) {
   const r = item.record
   const [editing, setEditing] = useState(false)
   const paused = r.status === 'paused'
   const editable = r.watchStatus !== 'done' && (r.status === 'scheduled' || paused)
   return <>
-    {r.watchTitle && <p>Finish when {r.watchCondition}</p>}
+    {r.watchTitle ? <p>Finish when {r.watchCondition}</p> : children}
     {r.watchObservation && <p>{r.watchObservation}</p>}
     <small>
       {r.watchCheckedAt ? 'Checked ' + displayTime(r.watchCheckedAt) : r.watchTitle ? 'Waiting for first check' : r.occurrences

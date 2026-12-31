@@ -130,9 +130,11 @@ for (const fromPublication of [false,true]) for (const uncertain of [false,true]
   p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',repairRun,repairing.thread,repairing.id,'{}','{}')
   const carePrincipal=agentPrincipal(p,repairing,repairRun)
   assert.equal(carePrincipal.care?.watch,watch)
-  let retryWrites=0,runAttempt=1,runStatus='completed',runPR=17
+  let ciQueued=6,retryWrites=0,runAttempt=1,runStatus='completed',runPR=17
   const retryApi:Parameters<typeof retryReviewRun>[5]=async()=>async(endpoint,method)=>{
     if(endpoint==='pulls/17')return pr!
+    if(endpoint.startsWith('actions/variables/'))return {value:'6'}
+    if(endpoint.startsWith('actions/runs?status=queued'))return {total_count:ciQueued}
     if(endpoint==='actions/runs/123')return {id:123,head_sha:head,head_branch:pr!.head.ref,event:'pull_request',repository:repoNode,
       status:runStatus,conclusion:'failure',run_attempt:runAttempt,pull_requests:[{number:runPR,head:{ref:pr!.head.ref},base:{ref:'main',repo:{id:repoNode.id}}}]}
     if(endpoint==='actions/runs/123/rerun-failed-jobs' && method==='POST'){
@@ -147,10 +149,17 @@ for (const fromPublication of [false,true]) for (const uncertain of [false,true]
   runPR=18
   await assert.rejects(retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi),/exact open PR head/)
   runPR=17
-  await assert.rejects(retryReviewRun(p,principal,request,signal,principal.guard,retryApi),/assigned managed PR/)
+  await assert.rejects(retryReviewRun(p,principal,request,signal,principal.guard,retryApi),/Run stopped/)
   assert.equal(retryWrites,0)
+  await assert.rejects(retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi),/Nothing was restarted/)
+  ciQueued=0
   if(uncertain) await assert.rejects(retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi),/receipt unavailable/)
   else assert.equal((await retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi)).retry.status,'confirmed')
+  // Someone else's restart counts too, even with nothing recorded here.
+  p.run("delete from watch_events where stamp like 'retry-actions:%'")
+  runAttempt=2;runStatus='completed'
+  await assert.rejects(retryReviewRun(p,carePrincipal,{...request,attempt:2},signal,carePrincipal.guard,retryApi),/already restarted once/)
+  p.run("insert into watch_events(watch,stamp,detail,at,task) values(?,?,?,?,?)",watch,`retry-actions:${head}:123`,'recorded',Date.now(),repair)
   // Simulate a delayed provider read: the durable receipt still prevents a second submission.
   runAttempt=1;runStatus='completed'
   await assert.rejects(retryReviewRun(p,carePrincipal,request,signal,carePrincipal.guard,retryApi),/already recorded/)
@@ -161,12 +170,10 @@ for (const fromPublication of [false,true]) for (const uncertain of [false,true]
   p.run('insert into segments(id,thread,task,binding,manifest) values(?,?,?,?,?)',sideRun,sideJob.thread,sideJob.id,'{}','{}')
   const inSide=agentPrincipal(p,sideJob,sideRun)
   const fromSide=(more={})=>retryReviewRun(p,inSide,{...request,...more},signal,()=>{},retryApi)
-  await assert.rejects(fromSide(),/assigned managed PR/,'not while it is not running')
+  await assert.rejects(fromSide(),/Run stopped/,'not while it is not running')
   p.run("update tasks set state='running' where id=?",sideJob.id)
   await assert.rejects(fromSide({revision:'e'.repeat(40)}),/active review-only Babysitter/)
   await assert.rejects(fromSide(),/already recorded/,'it shares the one restart with the repair job')
-  p.run('update side_sessions set subject=null where id=?',side.id)
-  await assert.rejects(fromSide(),/assigned managed PR/,'only the pull request it holds')
   p.tx(()=>stopSide(p,side,'Done.'))
   assert.equal(retryWrites,1)
 

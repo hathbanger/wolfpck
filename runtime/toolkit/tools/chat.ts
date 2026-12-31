@@ -182,9 +182,10 @@ export const chatTools = {
       'Team',
       'Wolfpack',
       'schedule',
-      'Schedule a recurring agent reply in this personal chat when the owner asks. For start, put the work to perform each time in instruction. Preserve requirements like a different message each time. Each occurrence runs that instruction as a fresh turn. For one check in 30 minutes use everyMinutes 30, occurrences 1. Describe the future check even if the same turn also assigns work now. For a joke every five minutes for an hour use everyMinutes 5 and occurrences 12. Omit occurrences only for ongoing requests. List schedules to get an ID to stop. Works while Wolfpack is running.',
+      'Schedule a recurring agent reply in this personal chat when the owner asks. For start, put the work to perform each time in instruction and name it in title: 2-6 plain words the owner recognizes in a list. Preserve requirements like a different message each time. Each occurrence runs that instruction as a fresh turn. For one check in 30 minutes use everyMinutes 30, occurrences 1. Describe the future check even if the same turn also assigns work now. For a joke every five minutes for an hour use everyMinutes 5 and occurrences 12. Omit occurrences only for ongoing requests. List schedules to get an ID to stop. Works while Wolfpack is running.',
       {
         action: z.enum(['start', 'list', 'stop']),
+        title: z.string().trim().min(1).max(60).optional(),
         instruction: z.string().trim().min(1).max(2000).optional(),
         everyMinutes: z.number().int().min(1).max(525600).optional(),
         occurrences: z.number().int().min(1).max(525600).optional(),
@@ -196,6 +197,7 @@ export const chatTools = {
         z.object({
           id: str,
           name: str,
+          title: str.nullish(),
           instruction: str,
           everyMinutes: num,
           occurrences: num.nullable(),

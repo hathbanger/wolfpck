@@ -65,6 +65,24 @@ export const noteMergeTried = (
   now = Date.now(),
 ) => noteShown(p, task, head, { kind: 'merge', run, target, items: conflict ? ['conflict'] : [] }, now)
 
+/** GitHub refused a call of this repair at its request limit. */
+export const noteLimitHit = (p: Pack, task: string, until: number) =>
+  p.run('update watch_repair_rounds set limited_until=max(coalesce(limited_until,0),?) where task=?', until, task)
+
+/** A report made after the limit was reset was not stopped by it: from then on the repair could go on. */
+export const settleLimitHit = (p: Pack, task: string, now: number) =>
+  p.run('update watch_repair_rounds set limited_until=null where task=? and limited_until<=?', task, now)
+
+/** The last repair of this commit stopped because GitHub refused its requests, and gets one more try. */
+export const stoppedAtLimit = (care: Row, s: Row) =>
+  !!care.limited_until &&
+  care.state === 'completed' &&
+  care.disposition === 'waiting' &&
+  care.repair_head === s.head &&
+  care.missing !== 'person' &&
+  care.strategy !== 'sort' &&
+  care.restarts < restartLimits.perHead
+
 /** A check by app and name: a rerun has another link. */
 export const failedItem = (check: Row) => 'failed:' + (check.appId ?? '') + ':' + check.name
 
@@ -104,6 +122,7 @@ export function heldRepairNeed(care: Row, s: Row): { text: string; held: boolean
   if (care.state !== 'completed' || !care.missing) return
   if (care.missing === 'person')
     return { text: care.dependency ? 'On hold: ' + brief(care.dependency) : 'On hold until a person acts', held: true }
+  if (stoppedAtLimit(care, s)) return
   // Without a named dependency the ordinary backoff still tries again, and a check that finishes is seen on the next poll.
   if (!care.dependency || care.missing === 'checks' || care.strategy !== 'repair') return
   const newer = (repairAbilities[care.missing as MissingReason] ?? 0) > (care.ability ?? 0)
@@ -144,13 +163,16 @@ export function repairRestart(
     watch,
   )
   const version = repairAbilities[care.missing as MissingReason] ?? 0
-  const change = !care.missing
-    ? conflict && !rounds.some((row) => row.strategy === 'sort') && 'sort'
-    : care.strategy === 'sort'
-      ? 'sorted'
-      : version > (care.ability ?? 0)
-        ? 'ability:' + care.missing + ':' + version
-        : targetMatters(care) && target && care.target && target !== care.target && 'target:' + target
+  const limited = care.limited_until && care.strategy !== 'sort' && care.limited_until <= now
+  const change = limited
+    ? 'limit:' + care.limited_until
+    : !care.missing
+      ? conflict && !rounds.some((row) => row.strategy === 'sort') && 'sort'
+      : care.strategy === 'sort'
+        ? 'sorted'
+        : version > (care.ability ?? 0)
+          ? 'ability:' + care.missing + ':' + version
+          : targetMatters(care) && target && care.target && target !== care.target && 'target:' + target
   if (!change) return
   const past = rounds.filter((row) => row.head === s.head && row.strategy !== 'sort')
   if (past.length >= restartLimits.perHead || past.some((row) => row.restart === change)) return
@@ -168,5 +190,7 @@ export function repairRestart(
 export function restartReason(change: string, target?: string) {
   if (change.startsWith('target:')) return 'The target branch moved to ' + target + ' since the last attempt.'
   if (change.startsWith('ability:')) return 'What stopped the last attempt has changed in Wolfpack since then.'
+  if (change.startsWith('limit:'))
+    return 'GitHub refused requests during the last attempt, because the account had reached its request limit. That limit has been reset since.'
   return 'Nobody has this pull request on hold. Try the repair again.'
 }

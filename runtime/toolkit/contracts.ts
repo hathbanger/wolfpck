@@ -152,6 +152,8 @@ export class KitError extends Error {
   readonly handoffReason?: HandoffReason
   readonly refusal?: Refusal
   code?: FailureReason
+  /** GitHub refused this call at its request limit, until this time. */
+  githubLimit?: number
 
   constructor(outcome: KitError['outcome'], message: string, reason?: 'grant'|'context', handoffReason?: HandoffReason, refusal?: Refusal) {
     super(message)

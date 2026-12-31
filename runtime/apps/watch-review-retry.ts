@@ -3,20 +3,34 @@ import { access } from '../toolkit/host.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { githubRepositoryApi, GithubWriteRejected } from '../toolkit/github-repository.ts'
+import { assertCiCapacity } from '../toolkit/ci-backlog.ts'
+import { alreadyRestarted, rerunAsPusher } from './rerun-checks.ts'
 import { reviewReadyPolicy, reviewReadyWatch } from './watch-review-ready.ts'
 import { sideRepair } from '../side-repair.ts'
 import { storedWorkspace } from '../pack-config.ts'
 
 // The owner opts in to repair of their agent-published PRs. A worker can retry
 // one failed Actions run on the exact enrolled head, after reading its failure.
-export async function retryReviewRun(p:Pack,c:Principal,input:Row,signal:AbortSignal,guard:()=>void,openApi=githubRepositoryApi) {
+const restarting = new Set<string>()
+
+/** Restarts one run at a time, so two jobs never both see it as failed and send it twice. */
+export async function retryReviewRun(...args:Parameters<typeof retryRun>) {
+  const input=args[2], key=`${githubItemLink(input.target)?.repo}/${input.runId}`
+  if(restarting.has(key))throw new KitError('stale','Another job is restarting these checks now. Use status to see where they stand.')
+  restarting.add(key)
+  try { return await retryRun(...args) } finally { restarting.delete(key) }
+}
+
+async function retryRun(p:Pack,c:Principal,input:Row,signal:AbortSignal,guard:()=>void,openApi=githubRepositoryApi,resources=new Set<string>(),repositoryOf?:Parameters<typeof rerunAsPusher>[7]) {
   const target=githubItemLink(input.target), side=target && sideRepair(p,c,target.url), assignment=c.care ?? side
   const revision=input.revision, runId=input.runId, attempt=input.attempt
   const note=scrub(String(input.note ?? '')).trim()
-  if(!assignment || target?.url!==assignment.url.toLowerCase() || !/^[a-f0-9]{40}$/.test(revision ?? '') ||
+  if(!target || target.kind!=='PR' || c.care && target.url!==c.care.url.toLowerCase() || !/^[a-f0-9]{40}$/.test(revision ?? '') ||
     !Number.isSafeInteger(runId) || runId<1 || !Number.isSafeInteger(attempt) || attempt<1 || !note)
-    throw new KitError('denied','Use the assigned managed PR URL, exact head, failed workflow run ID, attempt and verified failure reason.')
-  const policy=reviewReadyPolicy(p), enrollment=reviewReadyWatch(p,assignment.watch)
+    throw new KitError('denied','Use the PR URL, its exact head, failed workflow run ID, attempt and verified failure reason.')
+  const policy=reviewReadyPolicy(p), enrollment=assignment && reviewReadyWatch(p,assignment.watch)
+  if(!assignment || !policy || !enrollment)
+    return rerunAsPusher(p,c,{target:target.url,revision,runId,attempt},signal,guard,openApi,resources,repositoryOf)
   const authorized=()=>{
     guard(); access(p,c,'github.pull_request'); signal.throwIfAborted()
     const holds=!!side && sideRepair(p,c,side.url)?.task===side.task
@@ -44,6 +58,9 @@ export async function retryReviewRun(p:Pack,c:Principal,input:Row,signal:AbortSi
     !['failure','timed_out','cancelled','startup_failure'].includes(run.conclusion) || run.run_attempt!==attempt ||
     !run.pull_requests?.some((link:Row)=>link.number===w.number && link.base?.repo?.id===pr.base.repo.id && link.base?.ref===pr.base.ref && link.head?.ref===pr.head.ref))
     throw new KitError('stale','GitHub did not confirm this failed Actions attempt belongs to the exact open PR head.')
+  if(run.run_attempt>1)throw new KitError('stale',alreadyRestarted)
+  // Before the record below, so a full queue doesn't use up the one restart.
+  if(c.actor==='agent')await assertCiCapacity(api,w.repository,'rerun')
   const stamp=`retry-actions:${revision}:${runId}`
   const saved=p.run('insert or ignore into watch_events(watch,stamp,detail,at,task) values(?,?,?,?,?)',w.id,stamp,
     `Actions rerun attempt recorded for run ${runId}, ${revision.slice(0,12)}. ${note.slice(0,240)}`,Date.now(),assignment.task)

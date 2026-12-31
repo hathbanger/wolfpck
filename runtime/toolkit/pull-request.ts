@@ -10,7 +10,7 @@ import { packageSuitePaths, runPackageSuites, stagePnpmTestDependencies } from '
 import { stageNpmTestDependencies, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { githubLimitError, spentGithubLimit } from './github-limit.ts'
+import { githubBody, githubLimitError, spentGithubLimit } from './github-limit.ts'
 import type { desktopPublication } from './desktop-proof.ts'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -476,7 +476,9 @@ export async function pullRequest(
   const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy || !!publisher
   const execute = (file: string, args: string[], cwd: string) => {
     if (hostCommand) return hostCommand(file, args, cwd)
-    const running = exec(file, args, {
+    // Pages that gh joins into one list have no headers of their own.
+    const include = file===gh && args[0]==='api' && !args.includes('--paginate')
+    const running = exec(file, include ? [...args,'--include'] : args, {
       cwd,
       env,
       signal,
@@ -484,8 +486,8 @@ export async function pullRequest(
       maxBuffer: 4 * 1024 * 1024,
     })
     yieldToServer(running.child)
-    return running.then((r) => r.stdout.trimEnd(), async (error) => {
-      if (file===gh && !signal.aborted && spentGithubLimit(error)) throw await githubLimitError(gh,env)
+    return running.then((r) => (include ? githubBody(r.stdout,env) : r.stdout).trimEnd(), async (error) => {
+      if (file===gh && !signal.aborted && spentGithubLimit(error)) throw await githubLimitError(gh,env,error)
       throw error
     })
   }

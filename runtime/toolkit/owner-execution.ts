@@ -119,6 +119,9 @@ const stateCondition =
 
 const restrainsText = (text: string) => restraint.test(text.replace(stateCondition, ''))
 
+/** The same for one message of the owner's own. */
+export const messageRestrains = (text: string) => restrainsText(withoutHowlBackground(text))
+
 // Only the owner's words are read this way. A teammate sets a limit with lookOnly, and the worker reads their wording.
 export function restrainsChanges(execution: OwnerExecution) {
   return [

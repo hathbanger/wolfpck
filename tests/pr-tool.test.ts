@@ -442,14 +442,12 @@ test('reading . or / lists the files instead of failing', async (t) => {
 
 test('a rerun needs a reason and uses the failed attempt GitHub reports', async (t) => {
   const { pr, sent } = setup(t, {
-    'github.repository': () => ({ items: [{ jobLog: { runId: 5, attempt: 2 } }] }),
+    'github.repository': () => ({ items: [{ run: { runId: 5, attempt: 2 } }] }),
     'github.watch': () => ({ confirmation: 'Actions confirmed attempt 3.' }),
   })
-  const care = { care: { url, watch: 'w', task: 't' } }
   await pr({ action: 'status', pr: url })
-  assert.match((await pr({ action: 'rerun', check: 'test', body: 'Flaky' })).summary, /Only a job that looks after/)
-  assert.match((await pr({ action: 'rerun', check: 'test' }, care)).summary, /Read the log first/)
-  await pr({ action: 'rerun', check: 'test', body: 'The registry timed out' }, care)
+  assert.match((await pr({ action: 'rerun', check: 'test' })).summary, /Read the log first/)
+  await pr({ action: 'rerun', check: 'test', body: 'The registry timed out' })
   assert.deepEqual(sent('github.watch')[0], {
     action: 'rerun_failed',
     target: url,

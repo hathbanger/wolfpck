@@ -19,5 +19,5 @@ export async function assertCiCapacity(api: Api, repo: string, action: string) {
   if (!backlog || backlog.queued < backlog.limit) return backlog
   throw new KitError('limited',
     `CI for ${repo} has ${backlog.queued} queued runs, at or over this repository's limit of ${backlog.limit} (${ciQueueLimitVariable}). ` +
-    `Nothing was pushed. Tell the requester the pull request is waiting for CI capacity, and run action=${action} again once fewer runs are queued.`)
+    `Nothing was ${action === 'rerun' ? 'restarted' : 'pushed'}. Tell the requester the pull request is waiting for CI capacity, and run action=${action} again once fewer runs are queued.`)
 }

@@ -1,5 +1,6 @@
 import { accountReader, setQuestionReader } from './question-screen.ts'
 import { accountIdeaReader, setRoutineIdeaReader } from './routine-ideas.ts'
+import { RoutineTitles } from './routine-titles.ts'
 import { answerPage, ownerSummaryModel } from './fast-conversation.ts'
 import { summarizeAlphaResults } from './owner-summary.ts'
 import type { PageQuestion } from './page-interactions.ts'
@@ -57,6 +58,7 @@ import { refreshMounts } from './toolkit/mount-identity.ts'
 import { syncChiefReleaseGoals } from './chief-release-goals.ts'
 import { dispatchReleaseGoal } from './release-goals.ts'
 import { closeStaleRoutineTicks, dispatchChatRoutine } from './chat-routines.ts'
+import { closeEndedReviews } from './issue-autonomy.ts'
 import { endIdleWorkWatches } from './work-watches.ts'
 import { loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
 import { githubRoutine } from './routine-kinds.ts'
@@ -728,9 +730,12 @@ const roomTimer = setInterval(() => {
   }
 }, 1000)
 const summarizing = new Set<Pack>()
+const routineNames = new RoutineTitles()
 const summaryTimer = setInterval(() => {
   if (draining()) return
   for (const p of packs) {
+    void routineNames.refresh(p)
+      .catch((error) => console.error('Routine titles:', error instanceof Error ? error.message : 'unexpected error'))
     if (summarizing.has(p)) continue
     summarizing.add(p)
     void summarizeAlphaResults(p, (member) => ownerSummaryModel(p, broker, member))
@@ -830,7 +835,7 @@ const indexTimer = setInterval(() => {
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
     dispatchPlan(p)
     dispatchChatRoutine(p)
-    try { closeStaleRoutineTicks(p); endIdleWorkWatches(p) }
+    try { closeEndedReviews(p); closeStaleRoutineTicks(p); endIdleWorkWatches(p) }
     catch (error) { console.error('Routine cleanup:', error instanceof Error ? error.message : 'unexpected error') }
     if (p!==workshop && p!==commandCenter)
       void syncSlackReportRequests(p).catch(()=>console.error('Slack report registration failed.'))

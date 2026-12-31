@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "titles": {
+      "type": "array",
+      "description": "One title for each routine you were given.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "number": { "type": "integer", "description": "The routine's number." },
+          "title": { "type": "string", "description": "Two to six plain words naming the routine." }
+        },
+        "required": ["number", "title"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["titles"],
+  "additionalProperties": false
+}

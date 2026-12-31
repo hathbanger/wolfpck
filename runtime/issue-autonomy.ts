@@ -377,6 +377,20 @@ export function archiveIssueBatchReviews(p:Pack,watch:string,legacyConsent?:stri
   p.run('delete from issue_batch_reviews where watch=? and (? is null or task=?)',watch,task ?? null,task ?? null)
 }
 
+/** A queued review starts only while its pull request is watched. Once that ends, it would hold up everything else in the chat for good. */
+export function closeEndedReviews(p:Pack) {
+  const ended=p.rows(`select r.task,r.watch,t.root from issue_batch_reviews r join tasks t on t.id=r.task
+    join roots root on root.id=t.root join github_watches w on w.id=r.watch
+    where t.state='queued' and root.cancelled=0 and w.status in ('finished','stopped','consolidated')
+    and not exists(select 1 from tasks other where other.root=t.root and other.id!=t.id
+      and other.state not in ('completed','cancelled','blocked','interrupted'))`)
+  for (const review of ended) p.tx(()=>{
+    archiveIssueBatchReviews(p,review.watch,undefined,review.task)
+    p.cancel(review.root)
+  })
+  return ended.length
+}
+
 function reviewForRun(p:Pack,c:Principal) {
   return p.rows(`select r.*,w.url,w.status,w.snapshot,m.consent from issue_batch_reviews r join segments s on s.task=r.task
     join tasks t on t.id=r.task and t.owner=? and t.state='running'

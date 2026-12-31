@@ -128,7 +128,7 @@ export async function projectLookup(
     } catch(e) {
       signal.throwIfAborted()
       if (e instanceof KitError) throw e
-      if(e instanceof GithubReadLimit) throw new KitError('limited',e.message)
+      if(e instanceof GithubReadLimit) throw Object.assign(new KitError('limited',e.message),{githubLimit:e.until})
       if(e instanceof GithubReadError) throw new KitError('failed',e.message)
       throw new KitError(
         'failed',

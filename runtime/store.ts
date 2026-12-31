@@ -1738,8 +1738,8 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0, repairs = true): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere,repairs))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0, repairs = true, github = true): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere,repairs,github))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
@@ -1840,6 +1840,9 @@ export class Pack {
       and (care.task is null or ((? or exists(select 1 from app_requests request where request.task=t.id)) and cap.ordinary<${limits.pack - limits.ownerPlaces}-?
         and not exists(select 1 from busy b where (b.repository=cared.repository collate nocase and b.number=cared.number)
           or ${changing('b.id','cared.url')})))
+      -- While GitHub refuses requests, a new repair would only find that out. One that goes on, or that a person asked for, starts.
+      and (care.task is null or ? or t.epoch>0 or exists(select 1 from app_requests request where request.task=t.id)
+        or exists(select 1 from watch_repair_rounds round where round.task=t.id and round.asked=1))
       and not exists(select 1 from busy b where b.owner=t.owner and b.consultation_issue=consult.url collate nocase)
       and not exists(select 1 from busy b where
         (review.repository=b.repository collate nocase and review.number=b.number) or
@@ -1869,7 +1872,7 @@ export class Pack {
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
       then 1 else 0 end,coalesce(side.ready,t.rowid),side.woken,t.rowid limit ?`
-    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,Number(repairs),elsewhere,admit ? -1 : 1]
+    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,Number(repairs),elsewhere,Number(github),admit ? -1 : 1]
     const t = admit ? timedSql(this.db,sql,args,() => {
       for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
     }) : this.rows(sql,...args)[0]

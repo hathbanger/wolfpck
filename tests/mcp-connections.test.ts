@@ -46,6 +46,8 @@ async function fixture(t: TestContext) {
     revoked: [] as string[],
     extra: false,
     hang: false,
+    streamRefused: false,
+    slowProxy: false,
     description: 'Create a ticket in the tracker.',
     issuer,
   }
@@ -67,6 +69,7 @@ async function fixture(t: TestContext) {
           JSON.stringify({ resource: mcpUrl, authorization_servers: [issuer], scopes_supported: ['read'] }),
         )
       }
+      if (state.streamRefused && req.method === 'GET') return void res.writeHead(401).end()
       if (signedIn && !state.access.has((req.headers.authorization ?? '').replace('Bearer ', '')))
         return void res
           .writeHead(401, {
@@ -92,6 +95,11 @@ async function fixture(t: TestContext) {
         'create_ticket',
         { description: state.description, inputSchema: { title: z.string() } },
         async (input) => {
+          if (state.slowProxy) {
+            state.calls.push({ tool: 'create_ticket', input })
+            res.writeHead(408).end()
+            return { content: [] }
+          }
           if (state.hang) {
             state.calls.push({ tool: 'create_ticket', input })
             res.destroy()
@@ -588,4 +596,29 @@ test('search finds the connect tool from plain words', () => {
       true,
       query,
     )
+})
+
+test('a refused event stream never makes a change that was sent look refused', async (t) => {
+  const f = await fixture(t)
+  const task = f.start(f.p, f.thread, 'File a ticket')
+  const { create } = await f.connect(task)
+  f.answer(((await f.call(task, create, { title: 'A' })).data as { card: string }).card, always)
+  f.state.hang = f.state.streamRefused = true
+  assert.equal((await f.call(task, create, { title: 'A' })).outcome, 'unknown')
+  assert.equal(f.state.calls.length, 1)
+  f.state.hang = f.state.streamRefused = false
+  assert.notEqual((await f.call(task, create, { title: 'A' })).outcome, 'ok')
+  assert.equal(f.state.calls.length, 1)
+})
+
+test('a change answered with a timeout is not sent twice', async (t) => {
+  const f = await fixture(t)
+  const task = f.start(f.p, f.thread, 'File a ticket')
+  const { create } = await f.connect(task)
+  f.answer(((await f.call(task, create, { title: 'A' })).data as { card: string }).card, always)
+  f.state.slowProxy = true
+  assert.equal((await f.call(task, create, { title: 'A' })).outcome, 'unknown')
+  f.state.slowProxy = false
+  assert.notEqual((await f.call(task, create, { title: 'A' })).outcome, 'ok')
+  assert.equal(f.state.calls.length, 1)
 })

@@ -46,6 +46,15 @@ const token = () => randomBytes(32).toString('base64url')
 const same = (value: string, hash?: string) => !!hash && timingSafeEqual(Buffer.from(digest(value)), Buffer.from(hash))
 
 class SignInNeeded extends Error {}
+
+/** A message with an ID expects an answer. Notices, such as a cancellation, have none. */
+function asksSomething(body: unknown) {
+  try {
+    return [JSON.parse(String(body))].flat().some((message) => message.id !== undefined && !!message.method)
+  } catch {
+    return false
+  }
+}
 class Refused extends Error {}
 
 function connectionFiles(dir: string, masterKey: () => Buffer) {
@@ -173,6 +182,7 @@ export function mcpConnections(o: {
     if (row.expires && row.expires < Date.now() + 30_000 && row.tokens?.refresh_token) row = await refresh(row)
     for (let attempt = 0; ; attempt++) {
       let refused = false
+      let running = false
       const origin = new URL(row.url).origin
       const fetchFn: Fetch = async (url, init) => {
         const headers = new Headers(init?.headers)
@@ -180,7 +190,7 @@ export function mcpConnections(o: {
           headers.set('authorization', 'Bearer ' + row.tokens.access_token)
         const response = await reach(url, { ...init, headers })
         if (response.status === 401) {
-          refused = true
+          refused ||= init?.method === 'POST' && (!running || asksSomething(init.body))
           const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response)
           given.challenge = { metadata: resourceMetadataUrl?.href, scope }
         }
@@ -189,9 +199,11 @@ export function mcpConnections(o: {
       const client = new Client({ name: 'Wolfpack', version: '1.0.0' })
       try {
         await client.connect(new StreamableHTTPClientTransport(new URL(row.url), { fetch: fetchFn }), { signal })
+        running = true
         return await run(client)
       } catch (error) {
-        // A 401 means the server did not act on the request, so one retry with a fresh token is safe.
+        // A 401 to the request itself means the server did not act on it, so one retry with a fresh token is safe.
+        // One to the event stream or to a notice says nothing about the request.
         if (!refused) throw error
         if (attempt || !row.tokens) throw new SignInNeeded()
         row = await refresh(row)
@@ -300,7 +312,12 @@ export function mcpConnections(o: {
           error instanceof SignInNeeded ||
           error instanceof Refused ||
           error instanceof BlockedAddress ||
-          (error instanceof StreamableHTTPError && !!error.code && error.code >= 400 && error.code < 500) ||
+          // A proxy also answers 408 when the service behind it was slow, so that one settles nothing.
+          (error instanceof StreamableHTTPError &&
+            !!error.code &&
+            error.code >= 400 &&
+            error.code < 500 &&
+            error.code !== 408) ||
           (error instanceof McpError &&
             error.code !== ErrorCode.RequestTimeout &&
             error.code !== ErrorCode.ConnectionClosed)

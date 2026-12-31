@@ -17,6 +17,8 @@ export type RequiredChecks = {
   base: string
   checkedAt: number
   complete: boolean
+  // The rules could not be read, so this has the requirements of the last complete reading as well.
+  kept?: boolean
   checks: RequiredCheck[]
   workflows: RequiredWorkflow[]
   // Branch protections are enforced by GitHub independently of required CI.
@@ -166,6 +168,32 @@ export function assessRequiredChecks(pr: Row, contexts: Row[], rules: Row[] | nu
   }
   result.checks.sort((a, b) => a.name.localeCompare(b.name) || (a.appId ?? 0) - (b.appId ?? 0))
   return result
+}
+
+/**
+ * When the branch rules can't be read, the list only has checks that have reported. Keep the rest of the last complete list
+ * for the same commit and branch, as it was. What reported now counts. The list stays incomplete, so nothing merges on it.
+ */
+export function keepRequired(policy: RequiredChecks | undefined, last: RequiredChecks | undefined, s: Row): RequiredChecks | undefined {
+  if (policy?.complete || !last || !(last.complete || last.kept) || last.head !== s.head || last.base !== s.baseBranch) return policy
+  const now = policy ?? {...last,checks:[],workflows:[]}
+  const known = (check: RequiredCheck) => last.checks.find(c => c.name === check.name && (!c.appId || c.appId === check.appId))
+  const reported = now.checks.map(check => {
+    const before = known(check)
+    if (!before) return check
+    // A rule can name a check without its app, and the steps of a failed job are a separate read.
+    const { appId: _app, ...rest } = check
+    return { ...rest, ...(before.appId && {appId:before.appId}),
+      ...(!check.failedSteps && before.failedSteps && before.state === check.state && before.url === check.url && {failedSteps:before.failedSteps}) }
+  })
+  const seen = new Set(now.checks.map(known))
+  const checks = [...reported,...last.checks.filter(c => !seen.has(c))]
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.appId ?? 0) - (b.appId ?? 0))
+  const workflows = [...now.workflows,...last.workflows.filter(w => !now.workflows.some(n => n.path === w.path && n.source === w.source))]
+  const approvals = now.workflowApprovals
+  return { ...now, complete:false, kept:true, checks, workflows,
+    ...(!approvals?.complete && !approvals?.runs.length && {workflowApprovals:last.workflowApprovals}),
+    ...(!now.actionsIncident && last.actionsIncident && {actionsIncident:last.actionsIncident}) }
 }
 
 // Replay a newer check observation against policy last read for this base and head.

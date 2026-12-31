@@ -1,4 +1,5 @@
 import { repairPlaces } from './repair-places.ts'
+import { githubLimitedUntil } from './apps/github-read.ts'
 import { useLiveGoalReader } from './authority/goal-reader.ts'
 import { useLiveSharingReader } from './authority/sharing.ts'
 import { finishOwnerGoalTurn,goalForTask } from './durable-goals.ts'
@@ -297,7 +298,7 @@ export class Engine {
         const elsewhere = this.runningBeside(p)
         const repairs = [...this.active.values()].filter((r) => r.t.watchedRepair).length
         if (this.isOracle(p) && (activeTasks.length >= limits.oracle || activeTasks.length + elsewhere >= limits.pack - limits.ownerPlaces)) break
-        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1, elsewhere, repairs < repairPlaces && ordinary < limits.global - 1)
+        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1, elsewhere, repairs < repairPlaces && ordinary < limits.global - 1, !githubLimitedUntil())
         if (!t) break
         if (!t.issueBuild) this.lastOrdinaryClaim = p
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch

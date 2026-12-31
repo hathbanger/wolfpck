@@ -1,4 +1,3 @@
-import { sideRepair } from '../side-repair.ts'
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import { failedCheck } from '../apps/pr-observation.ts'
@@ -901,11 +900,6 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         posted?.comment ?? thread?.url ?? '',
       )
     }
-    if (!c.care && !sideRepair(p, c, url))
-      throw new KitError(
-        'failed',
-        'Only a job that looks after this pull request can restart its checks. A push starts new ones.',
-      )
     const check = pickCheck(seen, a.check)
     if (!check) throw new KitError('failed', (a.check ? 'No such check. ' : 'No check has failed. ') + listChecks(seen))
     if (!a.body)
@@ -916,7 +910,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         `${check.name} does not run on GitHub Actions, so it cannot be restarted from here. Use log to read what it reported.`,
       )
     const failure = await step('github.repository', { action: 'job_diagnostics', job: check.job })
-    const log = (failure.items as Row[]).find((item) => item.jobLog)?.jobLog
+    const log = (failure.items as Row[]).flatMap((item) => item.jobLog ?? item.run ?? [])[0]
     if (!log?.runId || !log.attempt)
       throw new KitError('failed', 'GitHub did not return the failed run for this check.')
     const retried = await step('github.watch', {

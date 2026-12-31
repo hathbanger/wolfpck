@@ -47,7 +47,7 @@ function stillRunning(p: Pack, job: string) {
             ({ number, url, repairs, merges }) =>
               `[#${number}](${url}) (${both([...(repairs ? ['repairs'] : []), ...(merges ? ['merge when ready'] : [])])})`,
           ),
-          ...schedules.map((r) => `“${short(r.watchTitle ?? r.instruction)}” (scheduled)`),
+          ...schedules.map((r) => `“${short(r.title ?? r.instruction)}” (scheduled)`),
         ].join(', ')
   return `\n\nStill going by itself: ${going}. To stop any of it, tell me which, or turn it off in Routines.`
 }

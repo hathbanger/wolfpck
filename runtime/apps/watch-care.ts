@@ -1,6 +1,6 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
 import { repairAdvice, trialVersion } from './repair-learning.ts'
-import { failedItem, givenRepair, heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, type GivenFeedback } from './repair-restarts.ts'
+import { failedItem, givenRepair, heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, stoppedAtLimit, type GivenFeedback } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { mainChatOf, repairActions, sideHolding } from '../side-holds.ts'
 import { feedbackLeft, nameMergeWait, returnHold } from './merge-queue.ts'
@@ -17,7 +17,7 @@ import { issueReviewsRequired, repositoryReviewBots, reviewBots } from '../issue
 
 const ended = new Set(['completed','interrupted','failed','blocked','cancelled'])
 export function careRecord(p: Pack, watch: string) {
-  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,r.missing,r.ability,r.target,r.given,r.head repair_head,(select count(*) from watch_repair_rounds again join watch_care_jobs job on job.task=again.task where job.watch=c.watch and again.head=r.head and again.restart!=\'sort\') restarts,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
+  return p.rows('select c.*,t.state,t.root,r.strategy,r.dependency,r.missing,r.ability,r.limited_until,r.target,r.given,r.head repair_head,(select count(*) from watch_repair_rounds again join watch_care_jobs job on job.task=again.task where job.watch=c.watch and again.head=r.head and again.restart!=\'sort\') restarts,exists(select 1 from watch_merge m where m.watch=c.watch) merge_enabled from watch_care c left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task where c.watch=?',watch)[0]
 }
 
 // A decision is something only the owner can choose. Commands to run, failed reads
@@ -186,7 +186,7 @@ const ownerRepair = (p: Pack, w: Row, s: Row) =>
 function heldBefore(p: Pack, watch: string, care: Row) {
   if (p.rows(`select 1 from watch_repair_rounds where task=? and restart is not null
       union all select 1 from watch_change_requests where task=?`,care.task,care.task).length) return
-  const last = p.rows(`select t.id task,t.state,t.root,r.strategy,r.note,r.dependency,r.missing,r.ability,r.target,r.given,r.head repair_head,e.signature
+  const last = p.rows(`select t.id task,t.state,t.root,r.strategy,r.note,r.dependency,r.missing,r.ability,r.limited_until,r.target,r.given,r.head repair_head,e.signature
     from watch_repair_rounds r join watch_care_jobs j on j.task=r.task join tasks t on t.id=r.task join watch_repair_evidence e on e.task=r.task
     where j.watch=? and r.rowid<(select rowid from watch_repair_rounds where task=?) and not(t.state='cancelled' and t.epoch=0)
     order by r.rowid desc limit 1`,watch,care.task)[0]
@@ -325,8 +325,9 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
     try { return [signatureFor(conflict),...(s.mergeable==='UNKNOWN' && s.conflicted ? [signatureFor(true)] : [])] }
     finally { outstanding = all }
   }
-  const news = firstRecord && settled && before?.signature && onlyNews(p,w.id,s.baseBranch ?? '',outstanding.filter(c => notStarted(c,s.requiredChecks)),
-    left => signatures(left).includes(before.signature))
+  const without = () => before?.signature ? onlyNews(p,w.id,s.baseBranch ?? '',outstanding.filter(c => notStarted(c,s.requiredChecks)),
+    left => signatures(left).includes(before.signature)) : undefined
+  const news = firstRecord && settled ? without() : undefined
   if (inLine) {
     const recurs = !!s.recurringReviewFiles?.length
     if (!news || !before || before.strategy!==(recurs ? 'behavior_review' : 'repair') || asked.length || returningRepairs(p,w.id,s) ||
@@ -346,6 +347,14 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
     markAdded(p,w.id,s.baseBranch ?? '',news)
     unstarted = [...unstarted,...outstanding.filter(c => news.has(checkKey(c)))]
     outstanding = outstanding.filter(c => !news.has(checkKey(c)))
+  }
+  // The last repair saw a list without these checks because the rules could not be read. Their return is no change.
+  const last: Row = JSON.parse(w.snapshot)
+  const partial = last.head===s.head && last.requiredChecks && !last.requiredChecks.complete
+  const returned = !news && partial && s.requiredChecks?.complete ? without() : undefined
+  if (returned) {
+    care.signature = signatures(new Set())[signatures(returned).indexOf(care.signature)]
+    p.run('update watch_care set signature=? where watch=?',care.signature,w.id)
   }
   const guidance = workflowGuidance(outstanding)
   const gateTopic = outstanding.length === 1 && outstanding[0].location === 'external' ? 'a required workflow in another repository' :
@@ -411,7 +420,8 @@ export function observeCare(p: Pack, watch: Row, s: Row, feedback?: string, reso
   if (repeated && strategy==='compare' && care.strategy==='compare' && care.state==='blocked' &&
       care.disposition==='waiting' && !care.dependency && !selectors.length && !formatFailure) return
   // A newly available recovery route runs on the next poll, even during the old strategy's backoff.
-  const newRoute = ['formatter','compare','behavior_review','scope_review'].includes(strategy) && strategy !== care.strategy
+  // So does one that GitHub's request limit stopped: GitHub said when to try again.
+  const newRoute = ['formatter','compare','behavior_review','scope_review'].includes(strategy) && strategy !== care.strategy || restart?.startsWith('limit:')
   if (same && (care.disposition === 'critical' || (!newRoute && Date.now() < care.next_work))) return
   const manual = ownerRepair(p,w,s)
   if (manual && restart==='sort') return
@@ -558,6 +568,11 @@ function presentCare(care: Row, w: Row, s: Row, paused: boolean, thread: string,
   if (care.disposition === 'critical') return present('attention',care.note)
   const need = heldRepairNeed(care,s)
   if (need) return present('following',need.text+(care.dependency && !need.held ? ' · '+care.dependency : ''))
+  if (stoppedAtLimit(care,s)) {
+    const reset = new Date(care.limited_until)
+    return present('following',"Stopped at GitHub's request limit · "+(care.limited_until > Date.now()
+      ? 'tries again after '+reset.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}) : 'tries again soon'))
+  }
   if (care.disposition === 'waiting' && care.state === 'blocked' && care.next_work) {
     const retry = care.next_work > Date.now()
       ? 'retry at '+new Date(care.next_work).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})

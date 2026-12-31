@@ -65,7 +65,7 @@ function upcoming(
   return { at }
 }
 
-function firstSentence(text: string, limit = 96) {
+export function firstSentence(text: string, limit = 96) {
   const first = text.trim().split(/\n|(?<=[.!?])\s/)[0] ?? ''
   return first.length > limit ? first.slice(0, limit - 1).trimEnd() + '…' : first
 }
@@ -279,7 +279,7 @@ function Ideas({ pack, agent, act, busy }: { pack: string; agent: Row; act: Acti
   )
 }
 
-function Instruction({ item, act, busy }: { item: Listing; act: Action; busy: boolean }) {
+export function Instruction({ item, act, busy }: { item: Listing; act: Action; busy: boolean }) {
   const r = item.record
   const [text, setText] = useState<string>(r.instruction)
   useEffect(() => setText(r.instruction), [r.id, r.instruction])

@@ -8,12 +8,13 @@ import {
   remoteTools,
   type ConnectedTool,
 } from './extensions/connected.ts'
-import { keepCardOpen, readTypedAnswer } from './authority/card-answer.ts'
+import { keepCardOpen, readTypedAnswer, wroteSince } from './authority/card-answer.ts'
 import { waitsEnd, type ProposedAction } from './authority/reader.ts'
 import { outsideAddress } from './oracle/site.ts'
 import { checkApprovalOpen } from './open-questions.ts'
 import { withdrawQuestion } from './unanswered-questions.ts'
 import { digest as hashCodingInput } from './toolkit/coding/local.ts'
+import { messageRestrains } from './toolkit/owner-execution.ts'
 import { deny, KitError, scrub, type Principal, type Row } from './toolkit/contracts.ts'
 
 type Broker = (op: string, args: Row, signal?: AbortSignal) => Promise<any>
@@ -55,6 +56,23 @@ function runningTask(p: Pack, c: Principal) {
   return task
 }
 
+const sentUnconfirmed = 'The server did not confirm this change. Read the destination before trying again.'
+
+/**
+ * The owner said not to change things: in the request, while the job ran or in an answer to it. A tool they always
+ * allow then asks again. This never approves anything, so it reads every word of theirs in the whole assignment.
+ */
+const restrained = (p: Pack, c: Principal) =>
+  c.ownerRestraint ||
+  p
+    .rows(
+      `select json_extract(e.body,'$.text') text from events e join tasks t on t.id=e.task
+          where t.root=?1 and e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id)
+        union all select i.text from conversation_instructions i join tasks t on t.id=i.task where t.root=?1`,
+      c.root,
+    )
+    .some(({ text }) => messageRestrains(String(text)))
+
 type Question = {
   action: unknown
   what: string
@@ -84,7 +102,8 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
   const allowed = () =>
     tool &&
     !c.readOnlyTask &&
-    (c.ownerPeople || c.ownerExecution) &&
+    !restrained(p, c) &&
+    (c.ownerPeople || c.ownerExecution || c.slackOwnerDM) &&
     p.rows(
       'select 1 from mcp_allowed where connection=? and tool=? and definition=?',
       tool.connection,
@@ -103,9 +122,12 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
   }
   const answered = latest()
   const { answer, typed } = JSON.parse(answered?.answer ?? '{}')
-  const button = [once, decline].includes(answer) || (answer === always && !!tool && !typed)
+  // Slack has no buttons, so there the exact words of the choice are the only way to pick it.
+  const chosen = [once, decline].includes(answer) || (answer === always && !!tool && (!typed || !!c.slackOwnerDM))
+  // A yes can be taken back until the change goes out, so what they wrote after it is read too.
+  const button = () => chosen && (answer === decline || !wroteSince(p, answered!.card))
   const read =
-    answered && !button && !allowed()
+    answered && !button() && !allowed()
       ? await readTypedAnswer(
           p,
           { root: c.root!, member: c.member! },
@@ -123,10 +145,11 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
       throw new KitError('conflict', 'The owner’s answer changed. Call this again with the same input.')
     if (answer === decline || read?.state === 'held')
       throw new KitError('denied', 'The owner said no to this. Do not do it another way.')
-    const yes = button ? Date.now() - answered!.at < approvalLifetime : read?.state === 'approved' && read.current()
+    const yes = button() ? Date.now() - answered!.at < approvalLifetime : read?.state === 'approved' && read.current()
     if (yes) {
       p.run("update mcp_approvals set state='used' where card=?", answered!.card)
-      if (button && answer === always && tool)
+      // What they wrote after choosing it was read for this one change only, so it can’t open the tool for good.
+      if (button() && answer === always && tool && !c.readOnlyTask)
         p.run(
           'insert or replace into mcp_allowed values(?,?,?,?)',
           tool.connection,
@@ -160,8 +183,7 @@ function failed(row: Row, reply: Row, write = false): never {
       'setup_required',
       `The sign-in for ${new URL(row.url).host} has ended. In the owner’s own chat, mcp.connect with ${row.url} gives them a new sign-in link.`,
     )
-  if (reply.failure === 'unknown' && write)
-    throw new KitError('unknown', 'The server did not confirm this change. Read the destination before trying again.')
+  if (reply.failure === 'unknown' && write) throw new KitError('unknown', sentUnconfirmed)
   throw new KitError('failed', scrub(String(reply.message)))
 }
 
@@ -359,25 +381,35 @@ export async function callConnected(call: Call & { tool: string; input: Row; wri
     throw new KitError('denied', 'An Oracle only reads, and this tool can change things.', 'context')
   if (write) {
     const action = ['call', remote.connection, remote.tool.name, remote.tool.definition, input]
-    const asked = await approve(call, {
-      action,
-      what: connectedCall(remote.tool.name, remote.name),
-      question: connectedCard(remote.tool.name, remote.name, remote.host, input).question,
-      host: remote.host,
-      details: input,
-      standing: remote,
-    })
+    const asked = await approve(
+      { ...call, guard },
+      {
+        action,
+        what: connectedCall(remote.tool.name, remote.name),
+        question: connectedCard(remote.tool.name, remote.name, remote.host, input).question,
+        host: remote.host,
+        details: input,
+        standing: remote,
+      },
+    )
     if (asked) return { state: 'asked' as const, ...asked, host: remote.host }
     signal.throwIfAborted()
+    guard()
     call.writing(hashCodingInput(canonical(action)))
   }
-  const reply = await broker('mcpCall', { ...target, tool: remote.tool.name, arguments: input }, signal)
-  if (c.externalConversation) guard()
-  if (reply.failure) {
-    drop(reply)
-    failed(row, reply, write)
+  let reply: Row
+  let body = ''
+  try {
+    reply = await broker('mcpCall', { ...target, tool: remote.tool.name, arguments: input }, signal)
+    if (c.externalConversation) guard()
+    if (reply.failure) drop(reply)
+    else body = content(reply.result)
+  } catch (error) {
+    // It may have gone out. “Failed” or “denied” would let the next run send it a second time.
+    if (write) throw new KitError('unknown', sentUnconfirmed)
+    throw error
   }
-  const body = content(reply.result)
+  if (reply.failure) failed(row, reply, write)
   return {
     state: 'done' as const,
     card: null,

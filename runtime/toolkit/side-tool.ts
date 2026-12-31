@@ -27,7 +27,11 @@ export function holdForSide(inv: InvokeState): boolean | Promise<boolean> {
   const held = holdChange(p, c, tool, a, key)
   if (held) Object.assign(inv.result, held)
   if (held) return true
-  const pushesTo = tool === 'github.pull_request' && a.action === 'update' && githubItemLink(a.target)?.url
+  // Restarting checks changes the pull request's state like a push does.
+  const pushesTo =
+    ((tool === 'github.pull_request' && a.action === 'update') ||
+      (tool === 'github.watch' && a.action === 'rerun_failed')) &&
+    githubItemLink(a.target)?.url
   if (pushesTo) claimPush(inv, pushesTo)
   // Nothing reads the owner's "wait" before a message leaves an app on the screen either.
   if (c.side === 'side' && tool === 'desktop.app' && a.action === 'send')

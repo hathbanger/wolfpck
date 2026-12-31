@@ -19,6 +19,7 @@ import { workerReply } from './fixtures/fast-conversation.ts'
 import { fixtureBinding, tempPack } from './fixtures/pack.ts'
 import { currentTask } from '../ui/app/current-task.ts'
 import { repairPatience, repairPlaces } from '../runtime/repair-places.ts'
+import { githubLimitedUntil, noteGithubLimit } from '../runtime/apps/github-read.ts'
 import { limits, type Pack } from '../runtime/store.ts'
 import { claimPush, holdForSide } from '../runtime/toolkit/side-tool.ts'
 
@@ -555,15 +556,16 @@ test('a repair waits while another job is changing its pull request', async (t) 
 
 // A push as the host sees it: in the list of running calls until it ends.
 function pusher(p: Pack, task: string, number: number, action = 'update') {
+  const tool = action === 'rerun_failed' ? 'github.watch' : 'github.pull_request'
   const key = randomUUID()
   const run = randomUUID()
   const row = p.one('select * from tasks where id=?', task)
   p.run('insert into segments(id,thread,task) values(?,?,?)', run, row.thread, task)
   const c = { run, session: row.thread, member: row.owner, root: row.root, actor: 'agent' }
-  running.set(key, { p, c, tool: 'github.pull_request', abort: new AbortController() } as never)
+  running.set(key, { p, c, tool, abort: new AbortController() } as never)
   const a = { action, target: pull(number) }
   return {
-    begin: () => holdForSide({ p, c, tool: 'github.pull_request', a, key, result: {} } as never),
+    begin: () => holdForSide({ p, c, tool, a, key, result: {} } as never),
     end: () => void running.delete(key),
   }
 }
@@ -581,6 +583,7 @@ test('while a repair works on a pull request only the repair pushes to it', asyn
     }
   }
   assert.throws(() => push(own, 8), /A repair is working on this pull request now/)
+  assert.throws(() => push(own, 8, 'rerun_failed'), /A repair is working on this pull request now/)
   assert.equal(push(own, 8, 'inspect'), false)
   assert.equal(push(own, 9), false)
   assert.equal(push(repairs[0]!, 8), false)
@@ -671,6 +674,22 @@ test('a repair the owner asked for starts when automatic ones have taken every p
   )
   engine.tick()
   assert.deepEqual(started.slice(repairPlaces), [asked], 'a fifth automatic one waits')
+})
+
+test('while GitHub refuses requests no new repair starts, and other work, a running repair and one the owner asked for do', async (t) => {
+  const { p, repairs, handOff } = await repairQueue(t, [8, 9, 10, 11])
+  const started: string[] = []
+  const engine = new Engine(new Set([p]), async () => assert.fail('no model call'))
+  Object.assign(engine, { run: async (_: unknown, task: { id: string }) => void started.push(task.id) })
+  p.run('update tasks set epoch=1 where id=?', repairs[1]!)
+  p.run('update watch_repair_rounds set asked=1 where task=?', repairs[2]!)
+  const other = handOff('Read the release notes')
+  noteGithubLimit(Date.now() + 1500)
+  engine.tick()
+  assert.deepEqual(new Set(started), new Set([other, repairs[1], repairs[2]]))
+  await new Promise((resolve) => setTimeout(resolve, githubLimitedUntil()! - Date.now() + 10))
+  engine.tick()
+  assert.deepEqual(new Set(started.slice(3)), new Set([repairs[0], repairs[3]]), 'they start after the reset')
 })
 
 test("a chat's status line is about the owner's request while a repair runs beside it", async (t) => {

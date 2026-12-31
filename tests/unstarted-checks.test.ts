@@ -4,12 +4,12 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { requiredEntries, requirementMet, type RequiredCheck } from '../runtime/apps/required-checks.ts'
+import { keepRequired, requiredEntries, requirementMet, type RequiredCheck } from '../runtime/apps/required-checks.ts'
 import { careRecord, observeCare } from '../runtime/apps/watch-care.ts'
-import { manageWatches, packPullRequestWatches } from '../runtime/github-watches.ts'
+import { dispatchWatch, manageWatches, packPullRequestWatches, runWatchCheck } from '../runtime/github-watches.ts'
 import { Pack } from '../runtime/store.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
-import { ownerPrincipal } from '../runtime/toolkit/host.ts'
+import { invoke, ownerPrincipal } from '../runtime/toolkit/host.ts'
 
 const url = 'https://github.com/org/repo/pull/1'
 const job = 'https://github.com/org/repo/actions/runs/1/job/2'
@@ -64,13 +64,15 @@ async function setup(t: TestContext) {
   /** One poll that sees these required checks. */
   const see = (checks: RequiredCheck[], change: Row = {}, expire = true) => {
     Object.assign(state, change)
-    state.requiredChecks = { base: 'main', head: state.head, checkedAt: 0, complete: true, checks, workflows: [] }
+    const list = checks.toSorted((a, b) => a.name.localeCompare(b.name))
+    state.requiredChecks = { base: 'main', head: state.head, checkedAt: 0, complete: true, checks: list, workflows: [] }
     if (change.requiredChecks) Object.assign(state.requiredChecks, change.requiredChecks)
     if (expire) p.run('update watch_care set next_work=0')
-    const saved = JSON.parse(p.one('select snapshot from github_watches').snapshot)
-    p.run('update github_watches set snapshot=?', JSON.stringify({ ...saved, ...state }))
     const w = p.one('select * from github_watches where id=?', watch)
-    return observeCare(p, w, { ...state }, undefined, undefined, change.policy)
+    const saved = JSON.parse(w.snapshot)
+    const now = { ...saved, ...state, requiredChecks: keepRequired(state.requiredChecks, saved.requiredChecks, state) }
+    p.run('update github_watches set snapshot=?', JSON.stringify(now))
+    return observeCare(p, w, now, undefined, undefined, change.policy)
   }
   const report = async (disposition = 'waiting', missing?: string, dependency?: string) => {
     const { task: id, root } = care()
@@ -79,9 +81,30 @@ async function setup(t: TestContext) {
     await manageWatches(p, { ...c, root, care: { task: id, watch, url } }, input, lookup, c.guard)
     p.run("update tasks set state='completed' where id=?", id)
   }
+  /** A whole poll in which the pull request can be read, but its reviews and rules can't. */
+  const poll = async () => {
+    p.run('update watch_care set next_work=0')
+    const id = dispatchWatch(p, Date.now(), watch)
+    assert.ok(id)
+    p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?", Date.now(), id)
+    const read: typeof invoke = async (_p, principal) => {
+      principal.guard()
+      const data = await lookup()
+      return { id: randomUUID(), outcome: 'ok', summary: 'OK', data, provenance: [], artifacts: [], next: null }
+    }
+    await runWatchCheck(
+      p,
+      p.one('select * from tasks where id=?', id),
+      new AbortController().signal,
+      read,
+      async () => {
+        throw Error('GitHub request limit')
+      },
+    )
+  }
   const summary = () => packPullRequestWatches(p).watches.find((row) => row.id === watch)!.care!.summary
   const input = () => p.one('select input from tasks where id=?', care().task).input as string
-  return { p, see, jobs, care, report, summary, input, state, watch }
+  return { p, see, poll, jobs, care, report, summary, input, state, watch }
 }
 type Held = 'repair' | 'older repair' | 'behavior review'
 /** A repair that stopped at something outside its reach. Older ones did not record what kind of thing that was. */
@@ -123,7 +146,7 @@ test('it does not start a repair on a finished pull request, whatever the kind o
   assert.equal(f.jobs(), 0)
   f.see([passed, fresh, { name: 'Outside', state: 'EXPECTED' }])
   assert.equal(f.jobs(), 0)
-  assert.match(f.summary(), /Required checks Policy, Outside have not started on this commit/)
+  assert.match(f.summary(), /Required checks Outside, Policy have not started on this commit/)
   assert.equal(
     f.p.rows("select 1 from watch_events where detail like '%not started%'").length,
     0,
@@ -292,4 +315,116 @@ test('the check still counts as an unmet requirement for merging', async (t) => 
       .map((check) => check.name),
     ['Policy'],
   )
+})
+
+/** What the watch gets when GitHub refuses to show the rules: only the checks that reported. */
+const limited = { requiredChecks: { complete: false } }
+const reported = (checks: RequiredCheck[]) => checks.filter((check) => check.state !== 'EXPECTED')
+
+for (const kind of ['repair', 'older repair', 'behavior review'] as const)
+  test(`a refused reading of the rules does not release a held repair (${kind})`, async (t) => {
+    const f = await setup(t)
+    if (kind === 'behavior review')
+      f.state.recurringReviewFiles = [{ path: 'a.ts', revisions: ['c'.repeat(40), 'd'.repeat(40)], findings: [] }]
+    const all = [passed, failed, fresh]
+    f.see(all)
+    await f.report('waiting', 'tests', 'A database for the unit tests')
+    if (kind === 'older repair') f.p.run('update watch_repair_rounds set missing=null,given=null')
+    for (let n = 0; n < 2; n++) {
+      f.see(reported(all), limited)
+      f.see(reported(all), limited)
+      f.see(all)
+    }
+    assert.equal(f.jobs(), 1)
+    f.see([passed, { ...failed, name: 'Types' }], limited)
+    assert.equal(f.jobs(), 2, 'a check that really failed does')
+  })
+
+test('a refused reading of the rules is no news on a finished pull request', async (t) => {
+  const f = await setup(t)
+  f.see([passed, fresh])
+  assert.equal(f.jobs(), 1)
+  await f.report('waiting', 'checks', 'The Policy check')
+  for (let n = 0; n < 2; n++) {
+    f.see([passed], limited)
+    f.see([passed, fresh])
+  }
+  assert.equal(f.jobs(), 1)
+  f.see([passed, { ...fresh, state: 'SUCCESS' }])
+  f.see([passed], limited)
+  assert.equal(f.jobs(), 1)
+})
+
+test('a refused reading leaves a queued repair in line, once', async (t) => {
+  const f = await setup(t)
+  f.see([passed, failed, fresh])
+  const { task } = f.care()
+  f.see([passed, failed], limited)
+  f.see([passed, failed, fresh])
+  assert.deepEqual([f.jobs(), f.care().task, stateOf(f.p, task)], [1, task, 'queued'])
+})
+
+test('a repair given an incomplete list stays held when the whole list is back', async (t) => {
+  for (const missing of ['checks', null]) {
+    const f = await setup(t)
+    f.see([passed, fresh])
+    const head = 'b'.repeat(40)
+    f.see([failed], { head, ...limited })
+    const { task } = f.care()
+    await f.report('waiting', 'checks', 'A rerun of Unit')
+    if (!missing) f.p.run('update watch_repair_rounds set missing=null,given=null')
+    f.see([passed, failed, fresh])
+    f.see([passed, failed, fresh])
+    assert.equal(f.care().task, task)
+    f.see([passed, failed, fresh], { head: 'd'.repeat(40) })
+    assert.notEqual(f.care().task, task, 'a new commit starts one')
+  }
+})
+
+test('a poll that GitHub refuses halfway keeps the last complete list', async (t) => {
+  const f = await setup(t)
+  const run = (check: RequiredCheck) => ({ ...check, required: true })
+  Object.assign(f.state, { providerId: 'P1', repositoryId: 'R1', ci: 'FAILURE', failed: ['Unit'] })
+  Object.assign(f.state, { checks: [run(passed), run(failed)] })
+  f.see([passed, failed, fresh])
+  await f.report('waiting', 'tests', 'A database for the unit tests')
+  f.p.run('update watch_repair_rounds set missing=null,given=null')
+  const { task } = f.care()
+  await f.poll()
+  const { requiredChecks } = JSON.parse(f.p.one('select snapshot from github_watches').snapshot)
+  assert.equal(requiredChecks.complete, false)
+  assert.deepEqual(
+    requiredChecks.checks.map((check: RequiredCheck) => [check.name, check.state]),
+    [
+      ['Lint', 'SUCCESS'],
+      ['Policy', 'EXPECTED'],
+      ['Unit', 'FAILURE'],
+    ],
+  )
+  assert.equal(f.care().task, task)
+})
+
+test('what is kept of the rules never makes a pull request mergeable', () => {
+  const s = { head: 'a'.repeat(40), baseBranch: 'main' }
+  const list = (checks: RequiredCheck[], complete: boolean, change: object = {}) => ({
+    ...{ head: s.head, base: 'main', checkedAt: 0, complete, checks, workflows: [] },
+    ...change,
+  })
+  const workflows = [{ path: 'policy.yml', source: 7, ref: 'main', state: 'SUCCESS' }]
+  const good = list([{ name: 'Lint', state: 'SUCCESS' }, fresh], true, { workflows })
+  const kept = keepRequired(list([passed], false), good, s)!
+  assert.deepEqual(
+    [kept.complete, kept.checks, kept.workflows],
+    [false, [{ name: 'Lint', state: 'SUCCESS' }, fresh], workflows],
+  )
+  assert.deepEqual(keepRequired(list([passed], false), kept, s)!.checks, kept.checks, 'a second refusal keeps it too')
+  assert.equal(keepRequired(undefined, good, s)!.complete, false)
+  const whole = list([passed], true)
+  assert.equal(keepRequired(whole, good, s), whole, 'a complete list replaces it')
+  for (const other of [
+    { ...s, head: 'b'.repeat(40) },
+    { ...s, baseBranch: 'dev' },
+  ])
+    assert.deepEqual(keepRequired(list([passed], false), good, other)!.checks, [passed])
+  assert.deepEqual(keepRequired(list([passed], false), list([fresh], false), s)!.checks, [passed])
 })

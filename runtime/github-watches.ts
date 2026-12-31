@@ -7,10 +7,10 @@ import { assessReviewReady, reviewOnlyWatch, reviewReadyPolicy, reviewReadyWatch
 import { projectLookup } from './toolkit/project.ts'
 import { recordManagedPRWait } from './apps/managed-pr-wait.ts'
 import { storedWorkspace } from './pack-config.ts'
-import { pendingCheck, pendingSentinelApproval, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
+import { keepRequired, pendingCheck, pendingSentinelApproval, requiredAtObservation, requiredEntries, requirementMet, type RequiredChecks } from './apps/required-checks.ts'
 import { failedCheck, summarizeChecks } from './apps/pr-observation.ts'
 import { externalEvidenceUrl, githubItemLink } from './toolkit/evidence-url.ts'
-import { missingGuide, repairAbilities, type MissingReason } from './apps/repair-restarts.ts'
+import { missingGuide, repairAbilities, settleLimitHit, type MissingReason } from './apps/repair-restarts.ts'
 import { asksDecision, carePresentation, careRecord, observeCare, setCare, suspendCare } from './apps/watch-care.ts'
 import { checkWatchMerge, enableWatchMerge, recordMergeRequest, mergeBlockers, readMergeEvidence, recurringReviewFiles, rememberReportFindings, reviewersForHead, type ReportFinding, type WatchReviewers } from './apps/watch-merge.ts'
 import { archiveIssueBatchReviews,authorizesExistingIssuePR,endedBatchMerge,issueBatchHasOtherWork,issueReviewsRequired,repositoryReviewBots, reviewSetupStep } from './issue-autonomy.ts'
@@ -1011,6 +1011,7 @@ export async function manageWatches(
         throw new KitError('failed','Say what is missing in the missing field: '+missingGuide+'.')
       p.run('update watch_repair_rounds set note=?,dependency=?,missing=?,ability=? where task=?',note,dependency,missing ?? null,
         missing ? repairAbilities[missing] ?? null : null,assignment.task)
+      settleLimitHit(p,assignment.task,now)
       if (a.disposition === 'waiting') {
         const {minutes} = watchPolicy(p,w.id)
         const attempts = round.attempts
@@ -1516,6 +1517,7 @@ export async function runWatchCheck(
     if (mergedByWatch) {
       state={...state,state:'MERGED'}
     }
+    if (state.kind==='pull_request') state.requiredChecks = keepRequired(state.requiredChecks,previousSnapshot.requiredChecks,state)
     message = changes(JSON.parse(w.snapshot), state)
     if (mergedByWatch) message=['Babysitter merged into '+state.baseBranch+' · '+String(state.head).slice(0,7),checkedEarlier(p,w,state)].filter(Boolean).join(' · ')
     if (w.error)

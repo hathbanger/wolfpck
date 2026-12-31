@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test'
 import { managedHomebase, resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
 import { Pack } from '../runtime/store.ts'
 import type { z } from 'zod'
-import { catalog } from '../runtime/toolkit/contracts.ts'
+import { catalog, KitError } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, checkHostAction, invoke, ownerPrincipal, toolPresentation } from '../runtime/toolkit/host.ts'
 import { observeCare } from '../runtime/apps/watch-care.ts'
 import { updateIssue } from '../runtime/toolkit/issue-update.ts'
@@ -61,7 +61,7 @@ function fixture(t: TestContext) {
   p.run("insert into watch_care_jobs values(?,?,'')",task,watch)
   p.run('insert into watch_care(watch,task) values(?,?)',watch,task)
   const c = agentPrincipal(p,p.one('select * from tasks where id=?',task),run)
-  const state = {log:syntheticLog,logs:0,logError:false,prHead:head,jobUrl:url,revokeOnRead:false,advanceOnRead:false}
+  const state = {log:syntheticLog,logs:0,logError:undefined as unknown,skipped:false,prHead:head,jobUrl:url,revokeOnRead:false,advanceOnRead:false}
   const provider = {
     async resolveRemotes(actual: string) {
       assert.equal(actual,checkout)
@@ -78,7 +78,7 @@ function fixture(t: TestContext) {
         if (endpoint.startsWith('actions/jobs/')) {
           const id = Number(endpoint.split('/').at(-1))
           if (id === 90 || id === 91) throw Error('Not Found')
-          return {...job,id,html_url:id === job.id ? state.jobUrl : url.replace(String(job.id),String(id))}
+          return {...job,...(state.skipped && {conclusion:'skipped'}),id,html_url:id === job.id ? state.jobUrl : url.replace(String(job.id),String(id))}
         }
         if (endpoint === 'pulls/42') return {number:42,node_id:'PR_fixture',state:'open',head:{sha:state.prHead},base:{repo:{full_name:repo}}}
         if (endpoint === `check-runs/${job.id}/annotations?per_page=30`)
@@ -92,7 +92,7 @@ function fixture(t: TestContext) {
       state.logs++
       if (state.revokeOnRead) p.run("update github_watches set status='paused' where id=?",watch)
       if (state.advanceOnRead) state.prHead = 'c'.repeat(40)
-      if (state.logError) throw Error('provider stderr must not reach the model')
+      if (state.logError) throw state.logError
       return state.log
     },
   }
@@ -131,6 +131,30 @@ test('job_log reads the report of a check that is not an Actions job, and keeps 
   assert.equal(data.items[0].app,'Licences')
   assert.equal(state.logs,0)
   assert.equal((await read({action:'job_log',job:91,revision:undefined})).outcome,'failed')
+})
+
+test('a log that does not come back says why, without quoting GitHub', async t => {
+  const {read,state,c} = fixture(t)
+  const reader = {...c,care:undefined}
+  const why = async () => read({action:'job_log',revision:undefined},reader)
+  for (const [error,reason] of [
+    [Object.assign(Error('x'),{stderr:'gh: secret words (HTTP 404)'}),/no longer has this log/],
+    [Object.assign(Error('x'),{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'}),/over 6 MB/],
+    [Object.assign(Error('x'),{killed:true}),/took too long/],
+    [Error('secret words'),/^GitHub did not return this log\.$/],
+  ] as const) {
+    state.logError = error
+    const result = await why()
+    assert.equal(result.outcome,'failed')
+    assert.match(result.summary,reason)
+    assert.doesNotMatch(result.summary,/secret words/)
+  }
+  state.logError = new KitError('limited','GitHub reached its request limit.')
+  assert.equal((await why()).outcome,'limited')
+  const before = state.logs
+  state.skipped = true
+  assert.match((await why()).summary,/was skipped/)
+  assert.equal(state.logs,before)
 })
 
 test('a job reads on its own commit, says when the pull request moved, and never crosses repositories', async t => {
@@ -178,7 +202,7 @@ test('unassigned reads keep annotations without excerpts; an unavailable log say
   assert.equal(ordinary.outcome,'ok',ordinary.summary)
   assert.doesNotMatch(JSON.stringify(ordinary),/jobLog/)
   assert.equal(state.logs,0)
-  state.logError = true
+  state.logError = Error('provider stderr must not reach the model')
   const unavailable = await read()
   assert.equal(unavailable.outcome,'ok',unavailable.summary)
   assert.match(JSON.stringify(unavailable),/"status":"unavailable"/)

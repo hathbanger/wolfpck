@@ -2,6 +2,7 @@ import { sideAnswerSchema } from './side-answers.ts'
 import { messageStartSchema } from './message-starts.ts'
 import { sideGoalSchema, sideKindSchema, sideSchema } from './side-sessions.ts'
 import type { Pack } from './store.ts'
+import { routineTitleSchema } from './routine-titles.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
 import { ownerDecisionSchema } from './authority/decide.ts'
 import { refusalSchema } from './authority/refusals.ts'
@@ -201,6 +202,20 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('alter table watch_repair_rounds add column given text')
     },
   },
+  // Repairs that GitHub's request limit stopped, and those a person asked for.
+  'repair-github-limit': {
+    after: ['repair-restarts'],
+    up(p) {
+      p.db.exec(`alter table watch_repair_rounds add column limited_until integer;
+        alter table watch_repair_rounds add column asked integer not null default 0`)
+      // The last repair of a pull request stopped there when GitHub answered none of its calls after a refusal.
+      const calls = `segments s join kit_activity k on k.run=s.id where s.task=watch_repair_rounds.task
+        and k.tool in ('github.pull_request','github.repository','github.issue_update')`
+      p.db.exec(`update watch_repair_rounds set limited_until=(select max(k.at) from ${calls} and k.outcome='limited')
+        where task in (select c.task from watch_care c join tasks t on t.id=c.task where c.disposition='waiting' and t.state='completed')
+          and (select max(k.at) from ${calls} and k.outcome='limited')>coalesce((select max(k.at) from ${calls} and k.outcome='ok'),0)`)
+    },
+  },
   'repair-restarts': {
     up(p) {
       p.db.exec(`alter table watch_repair_rounds add column missing text;
@@ -246,6 +261,11 @@ export const migrations: Record<string, Migration> = {
         primary key(url,review))`)
       p.db.exec(`create table watch_change_requests(watch text not null references github_watches on delete cascade, review integer not null,
         task text, primary key(watch,review))`)
+    },
+  },
+  'routine-titles': {
+    up(p) {
+      p.db.exec(routineTitleSchema)
     },
   },
   'run-stops': {

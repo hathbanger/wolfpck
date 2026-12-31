@@ -73,14 +73,14 @@ export function remoteTools(space: string, listed: unknown): RemoteTool[] {
 }
 
 // Reads and changes share this surface. Whether a change may run is decided on each call.
-export function connectedAllowed(c: Principal, readOnly: boolean, url?: string) {
+export function connectedAllowed(c: Principal, readOnly: boolean) {
   if (c.actor === 'owner') return readOnly
-  // Only the paired owner's own turn can discover Linear reads. Never trust a server's display name.
-  const slackRead = !!c.slackOwnerDM && c.privateAccess && !c.scheduled && readOnly && url === linearEndpoint
+  // In Slack only the paired owner's own direct message counts. The pairing is checked again on each call.
+  const ownerInSlack = !!c.slackOwnerDM && c.privateAccess && !c.scheduled
   return (
     (c.privateAccess || !!c.ownerExecution) &&
     (readOnly || !c.readOnlyRole) &&
-    (!c.externalConversation || slackRead) &&
+    (!c.externalConversation || ownerInSlack) &&
     !c.telegramGuestLevel &&
     !c.telegramOwnerRepository &&
     !c.slackNotesOnly &&
@@ -147,7 +147,7 @@ function load(p: Pack) {
         output: z.unknown(),
         timeoutMs: 90_000,
         newestRunOnly: true,
-        allowed: (c) => connectedAllowed(c, tool.readOnly, row.url),
+        allowed: (c) => connectedAllowed(c, tool.readOnly),
         run: async () => {
           throw Error('Connected tools run through their server')
         },

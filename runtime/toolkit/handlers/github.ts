@@ -34,7 +34,7 @@ export async function githubWatchTool(inv: InvokeState): Promise<'settled' | voi
         inv.signal.throwIfAborted()
       }
       if (inv.a.action==='rerun_failed') {
-        const data=await retryReviewRun(inv.p,inv.c,inv.a,inv.signal,guard)
+        const data=await retryReviewRun(inv.p,inv.c,inv.a,inv.signal,guard,undefined,inv.projectResources)
         inv.projectResources.add('github.issues')
         inv.result.data=data
         inv.result.provenance=[data.retry.url]

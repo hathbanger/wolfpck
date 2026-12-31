@@ -3,7 +3,7 @@ import { canReadFullJobLog, failedStepExcerpts, jobLogPage } from './github-job-
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { githubLimitError, spentGithubLimit } from './github-limit.ts'
+import { githubBody, githubLimitError, noteRefusal, spentGithubLimit } from './github-limit.ts'
 import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -515,6 +515,7 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
         gh,
         [
           'api',
+          '--include',
           '--hostname',
           'github.com',
           '--method',
@@ -534,7 +535,7 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
         request.child.stdin?.on('error', () => {})
         request.child.stdin?.end(JSON.stringify(body))
       }
-      const output = (await request).stdout
+      const output = githubBody((await request).stdout, environment())
       // GitHub may return an empty 201 for workflow approval or a rerun.
       if (!output.trim() && method === 'POST' && /^actions\/runs\/\d+\/(?:approve|rerun-failed-jobs)$|^actions\/workflows\/\d+\/dispatches$/.test(endpoint)) return null
       return JSON.parse(output)
@@ -546,7 +547,8 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
         // Without a status gh never reached GitHub, so a missing sign-in wrote nothing.
         const signIn = status ? undefined : githubSignInError(err)
         if (signIn) throw signIn
-        if (status==='403' && /rate limit|abuse detection/i.test(diagnostic)) throw new GithubWriteRejected('429')
+        const refused = await noteRefusal(gh, environment(), err)
+        if (refused) throw Object.assign(new GithubWriteRejected('429'), { githubLimit: refused })
         if (
           status &&
           ['400', '401', '403', '404', '405', '409', '410', '422', '429'].includes(status)
@@ -557,7 +559,7 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
           'GitHub did not confirm the write. Inspect the conversation before retrying.',
         )
       }
-      if (spentGithubLimit(err)) throw await githubLimitError(gh, environment())
+      if (spentGithubLimit(err)) throw await githubLimitError(gh, environment(), err)
       const signIn = githubSignInError(err)
       if (signIn) throw signIn
       if (endpoint.startsWith('environments') && ['401', '403', '404'].includes(status ?? ''))
@@ -627,10 +629,22 @@ export function prettierWarnings(log: string) {
   return [...paths]
 }
 
-async function readJobLog(repo: string, job: number, signal: AbortSignal) {
-  const gh = await ghBin()
+/** Why a finished job's log did not come back, so nobody retries one that is gone or gives up on one that is there. */
+function unreadLog(error: Row) {
+  if (/HTTP (?:404|410)\b/.test(String(error.stderr))) return 'GitHub no longer has this log. Trying again will not help.'
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'This log is over 6 MB. Use job_diagnostics for its failed steps.'
+  if (error.killed) return 'GitHub took too long to send this log. Try once more.'
+  return 'GitHub did not return this log.'
+}
+
+async function readJobLog(repo: string, job: number, signal: AbortSignal, bin?: string) {
+  const gh = bin ?? await ghBin()
+  const env = environment()
   const log = await exec(gh,['api','--hostname','github.com','--allow-escape-sequences','repos/'+repo+'/actions/jobs/'+job+'/logs'],
-    {env:environment(),signal,timeout:16000,maxBuffer:6*1024*1024})
+    {env,signal,timeout:16000,maxBuffer:6*1024*1024}).catch(async (error) => {
+    signal.throwIfAborted()
+    throw spentGithubLimit(error) ? await githubLimitError(gh, env) : error
+  })
   return log.stdout
 }
 
@@ -802,6 +816,9 @@ export async function inspectRepository(
           excerpts: evidence}})
       }
     }
+    // What a restart needs. A job that reads the excerpts has it there.
+    if (!excerpts && failed.length && job.status === 'completed')
+      items.push({run: {runId: job.run_id,attempt: Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 ? job.run_attempt : null}})
     const moved = [
       a.revision && !job.head_sha.startsWith(a.revision) ? 'This job ran on '+job.head_sha+', not on '+a.revision+'.' : undefined,
       await movedPullRequest(c,api,repo,job.head_sha,signal),
@@ -833,6 +850,8 @@ export async function inspectRepository(
           '. GitHub serves its log when it ends.',
       )
     }
+    if (job.conclusion === 'skipped')
+      throw new KitError('failed', 'This job was skipped, so it has no log.')
     let log: string
     if (report)
       log = [report.output?.title, report.output?.summary, report.output?.text].filter(Boolean).join('\n')
@@ -840,9 +859,10 @@ export async function inspectRepository(
     else
       try {
         log = await provider.readJobLog(repo, a.job, signal)
-      } catch {
+      } catch (error) {
         signal.throwIfAborted()
-        throw new KitError('failed', 'GitHub did not return this log. It may have expired or be over 6 MB.')
+        if (error instanceof KitError) throw error
+        throw new KitError('failed', unreadLog(error as Row))
       }
     signal.throwIfAborted()
     c.guard()

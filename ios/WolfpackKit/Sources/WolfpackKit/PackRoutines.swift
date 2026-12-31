@@ -42,6 +42,7 @@ public struct PackRoutines: Decodable, Equatable, Sendable {
         public let member: String
         public let name: String
         public let thread: String
+        public let title: String?
         public let instruction: String
         public let everyMinutes: Int
         public let occurrences: Int?
@@ -107,7 +108,7 @@ public struct PackRoutines: Decodable, Equatable, Sendable {
             case .preset("github-issue-triage", _, _): return "GitHub issue triage"
             case .preset(let key, _, _): return PackRoutines.statusLabel(key)
             case .chat(let chat):
-                if let title = chat.watchTitle { return title }
+                if let title = chat.watchTitle ?? chat.title { return title }
                 let line = chat.instruction.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces) ?? ""
                 if line.isEmpty { return "Chat routine" }
                 return line.count <= 100 ? line : String(line.prefix(99)) + "…"
@@ -188,9 +189,16 @@ public struct PackRoutines: Decodable, Equatable, Sendable {
             return .preset(key, preset.routine, preset.runs)
         }
         let items = saved + chatRoutines.map(Item.chat) + watches.map(Item.watch)
+        // A routine whose agent is busy is retried every moment, and a watch polls often. Their times can't decide the order.
+        let soon = Date().timeIntervalSince1970 * 1000 + 2_000
+        func time(_ item: Item) -> Double {
+            guard let next = item.nextAt else { return .infinity }
+            if case .watch = item { return 0 }
+            return next <= soon ? 0 : next
+        }
         return items.sorted { lhs, rhs in
-            let left = lhs.nextAt ?? .infinity
-            let right = rhs.nextAt ?? .infinity
+            let left = time(lhs)
+            let right = time(rhs)
             if left != right { return left < right }
             let leftActivity = lhs.lastActivity ?? 0
             let rightActivity = rhs.lastActivity ?? 0

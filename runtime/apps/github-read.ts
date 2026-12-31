@@ -2,9 +2,49 @@
 // overlap. Keep mutations in order and share backoff across all callers.
 export class GithubReadError extends Error {}
 export class GithubReadLimit extends Error {
-  constructor(seconds: number) {
+  /** When GitHub said it takes requests again. Not set when this server's own queue was full. */
+  readonly until?: number
+  constructor(seconds: number, until?: number) {
     super('GitHub rate limit. Retry after ' + seconds + ' seconds.')
+    this.until = until
   }
+}
+
+// Until when GitHub refuses an account's requests. The account of this computer has no name here.
+const refusedUntil = new Map<string, number>()
+export function noteGithubLimit(until: number, account = '') {
+  refusedUntil.set(account, Math.max(refusedUntil.get(account) ?? 0, until))
+}
+/** The time GitHub gave for taking requests again, while that is still to come. */
+export function githubLimitedUntil(now = Date.now(), account = '') {
+  const until = refusedUntil.get(account) ?? 0
+  return until > now ? until : undefined
+}
+
+/** Splits what gh prints with --include. Without headers, all of it is the body. */
+export function splitGithubResponse(output: string) {
+  const boundary = /^HTTP\/\S/.test(output) ? /\r?\n\r?\n/.exec(output) : null
+  if (!boundary) return { headers: '', body: output }
+  return { headers: output.slice(0, boundary.index), body: output.slice(boundary.index + boundary[0].length) }
+}
+
+/**
+ * When GitHub takes requests again, as its headers say. Each budget (REST, GraphQL) names its own reset once it is spent.
+ * The secondary limits, which slow down bursts, say how long to wait instead.
+ */
+export function limitInHeaders(headers: string) {
+  const raw = (key: string) =>
+    headers
+      .split(/\r?\n/)
+      .find((line) => line.toLowerCase().startsWith(key + ':'))
+      ?.split(':')
+      .slice(1)
+      .join(':')
+      .trim()
+  const reset = Number(raw('x-ratelimit-reset')), after = raw('retry-after')
+  const times = [raw('x-ratelimit-remaining') === '0' ? reset * 1000 : NaN,
+    after ? /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after) : NaN].filter((time) => time > 0)
+  return times.length ? Math.max(...times) : undefined
 }
 
 const concurrentQueries = 4
@@ -60,7 +100,7 @@ export async function githubRead(
   const attempt = () => schedule(signal, query, async () => {
     signal.throwIfAborted()
     if (Date.now() < retryAt)
-      throw new GithubReadLimit(Math.ceil((retryAt - Date.now()) / 1000))
+      throw new GithubReadLimit(Math.ceil((retryAt - Date.now()) / 1000), retryAt)
     let output: string, transportError = '',
       failed = false
     try {
@@ -81,34 +121,19 @@ export async function githubRead(
     if (!boundary) throw new GithubReadError(transportError || 'GitHub response headers unavailable.')
     const headers = output.slice(0, boundary.index),
       body = output.slice(boundary.index + boundary[0].length)
-    const raw = (key: string) =>
-      headers
-        .split(/\r?\n/)
-        .find((line) => line.toLowerCase().startsWith(key + ':'))
-        ?.split(':')
-        .slice(1)
-        .join(':')
-        .trim()
-    const remaining = raw('x-ratelimit-remaining'),
-      reset = Number(raw('x-ratelimit-reset')),
-      after = raw('retry-after')
-    if (remaining === '0' && reset > 0)
-      retryAt = Math.max(retryAt, reset * 1000)
-    if (after) {
-      const until = /^\d+$/.test(after)
-        ? Date.now() + Number(after) * 1000
-        : Date.parse(after)
-      if (Number.isFinite(until)) retryAt = Math.max(retryAt, until)
-    }
+    retryAt = Math.max(retryAt, limitInHeaders(headers) ?? 0)
     if (failed) {
       if (/HTTP\/\S+ (?:403|429)/i.test(headers) && /rate limit/i.test(body))
         retryAt = Math.max(retryAt, Date.now() + 60000)
-      if (retryAt > Date.now())
-        throw new GithubReadLimit(Math.ceil((retryAt - Date.now()) / 1000))
+      if (retryAt > Date.now()) {
+        noteGithubLimit(retryAt)
+        throw new GithubReadLimit(Math.ceil((retryAt - Date.now()) / 1000), retryAt)
+      }
       const status = headers.match(/^HTTP\/\S+\s+(\d{3})/i)?.[1]
       if (status && !status.startsWith('2')) throw new GithubReadError('GitHub read returned HTTP ' + status + '.')
       throw new GithubReadError(transportError || 'GitHub returned an incomplete GraphQL response.')
     }
+    if (retryAt > Date.now()) noteGithubLimit(retryAt)
     return JSON.parse(body)
   })
   try {

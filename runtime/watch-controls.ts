@@ -43,6 +43,7 @@ export function startPullRequestCare(p: Pack, id: string, revision: string) {
     if (snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN') return false
     watchOwner(p, watch)
     setCare(p, watch, snapshot, true)
+    p.run('update watch_repair_rounds set asked=1 where task=(select task from watch_care where watch=?)', id)
     return true
   })
 }
@@ -85,6 +86,7 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string, over
     // Roll back the reset when the only work was a conflict that GitHub is still checking.
     if (!task && snapshot.mergeable === 'UNKNOWN' && snapshot.conflicted)
       throw Error('GitHub is recalculating this pull request. Try again when the conflict check finishes.')
+    if (task) p.run('update watch_repair_rounds set asked=1 where task=?', task)
     if (task && need?.held) {
       const note = '\nSomeone in the Pack saw that hold and chose to continue with this repair now.'
       p.run('update tasks set input=input||? where id=?', note, task)

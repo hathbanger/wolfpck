@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { catalog } from '../runtime/toolkit/contracts.ts'
 import { describeInputError } from '../runtime/toolkit/input-errors.ts'
 import { githubLimitError, spentGithubLimit } from '../runtime/toolkit/github-limit.ts'
+import { githubLimitedUntil } from '../runtime/apps/github-read.ts'
 import { githubRepositoryApi } from '../runtime/toolkit/github-repository.ts'
 import { dynamicTools, sessionDynamicTools } from '../runtime/toolkit/native-wire.ts'
 import { describeFault } from '../runtime/toolkit/tool-fault.ts'
@@ -147,6 +148,47 @@ test('a spent GitHub allowance is reported with its reset time, not as missing p
     assert.match(error.message, /resets in about 10 minutes\. This is not a permission problem/)
     const unknown = await githubLimitError(join(dir, 'missing'), { ...process.env, GH_CONFIG_DIR: dir + '-other' })
     assert.match(unknown.message, /Wait a few minutes/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the time to try again comes from the answer GitHub gave', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wp-gh-headers-'))
+  const now = Math.floor(Date.now() / 1000)
+  try {
+    const answer = (status: string, headers: string[], body = '{}') =>
+      `printf '%s\\r\\n' 'HTTP/2.0 ${status}' ${headers.map((line) => `'${line}'`).join(' ')} '' '${body}'`
+    await writeFile(
+      join(dir, 'gh'),
+      `#!/bin/sh
+case "$*" in
+  *rate_limit*) echo asked >> '${dir}/asked'; exit 1;;
+  *core*) ${answer('403 Forbidden', ['X-Ratelimit-Remaining: 0', `X-Ratelimit-Reset: ${now + 900}`])}
+    echo 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' >&2; exit 1;;
+  *burst*) ${answer('403 Forbidden', ['X-Ratelimit-Remaining: 4000', `X-Ratelimit-Reset: ${now + 900}`, 'Retry-After: 1200'])}
+    echo 'gh: You have exceeded a secondary rate limit. (HTTP 403)' >&2; exit 1;;
+  *last*) ${answer('200 OK', ['X-Ratelimit-Remaining: 0', `X-Ratelimit-Reset: ${now + 1800}`], '{"name":"last"}')};;
+  *) ${answer('200 OK', ['X-Ratelimit-Remaining: 12'], '{"name":"fine"}')};;
+esac
+`,
+      { mode: 0o755 },
+    )
+    const api = await githubRepositoryApi('example/repo', AbortSignal.timeout(20_000), join(dir, 'gh'))
+    const near = (seconds: number) => (error: { outcome: string; githubLimit: number }) =>
+      error.outcome === 'limited' && Math.abs(error.githubLimit / 1000 - now - seconds) < 10
+    assert.deepEqual(await api('fine'), { name: 'fine' })
+    assert.equal(githubLimitedUntil(), undefined)
+    await assert.rejects(api('core'), near(900))
+    assert.equal(githubLimitedUntil(), (now + 900) * 1000)
+    await assert.rejects(api('burst'), near(1200))
+    await assert.rejects(
+      api('burst', 'POST', {}),
+      (error: { outcome: string; githubLimit: number }) => error.outcome === 'failed' && error.githubLimit > 0,
+    )
+    assert.deepEqual(await api('last'), { name: 'last' }, 'the call that used the last request still counts')
+    assert.equal(githubLimitedUntil(), (now + 1800) * 1000)
+    await assert.rejects(readFile(join(dir, 'asked')), 'the answer had the time, so nothing else was asked')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

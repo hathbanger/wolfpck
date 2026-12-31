@@ -228,7 +228,8 @@ export async function commandCenterHome(projects: readonly Pack[], includeRoutin
         where c.id=t.thread and json_extract(s.config,'$.archivedAt') is not null)
       order by (t.state='running') desc, at desc,t.rowid desc`)
     const upcoming = paused || !includeRoutines ? [] : p.rows(`select * from (
-      select r.id,r.next_at at,r.thread,a.name agent,r.instruction title,0 builtIn
+      select r.id,r.next_at at,r.thread,a.name agent,
+        coalesce((select title from work_watches where routine=r.id),(select title from routine_titles where routine=r.id),r.instruction) title,0 builtIn
       from chat_routines r join active_threads h on h.id=r.thread join active_agents a on a.id=r.member
       where r.stopped=0 and r.next_at is not null
       union all

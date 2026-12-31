@@ -6,11 +6,13 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { liveGithubIssues } from '../runtime/ceremony-services.ts'
 import { Pack } from '../runtime/store.ts'
-import { toolOutput } from '../runtime/toolkit/contracts.ts'
+import { KitError, toolOutput } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../runtime/toolkit/host.ts'
+import { repositoryProvider } from '../runtime/toolkit/github-repository.ts'
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
-import { noteMergeTried, restartLimits } from '../runtime/apps/repair-restarts.ts'
+import { noteLimitHit, noteMergeTried, restartLimits } from '../runtime/apps/repair-restarts.ts'
 import { careRecord, recordUnreportedCare } from '../runtime/apps/watch-care.ts'
+import { migrations } from '../runtime/migrations.ts'
 import { retryPullRequestCare } from '../runtime/watch-controls.ts'
 import { dispatchWatch, manageWatches, packPullRequestWatches, runWatchCheck } from '../runtime/github-watches.ts'
 
@@ -788,4 +790,116 @@ test('GitHub recalculating a conflict on one commit starts no job', async (t) =>
     'UNKNOWN',
     'a new commit has no known answer',
   )
+})
+
+const minute = 60_000
+/** Lets the limit that refused these repairs reset, as if that had been some time ago. */
+const reset = (p: Pack) =>
+  p.run('update watch_repair_rounds set limited_until=? where limited_until is not null', Date.now() - 1)
+
+for (const missing of ['access', 'checks', 'tests'])
+  test(`a repair that stopped at GitHub's request limit gets one more try after the reset (${missing})`, async (t) => {
+    const { p, members } = pack(t)
+    const f = await pull(p, members[0], 1)
+    noteLimitHit(p, f.job().id, Date.now() + 20 * minute)
+    await f.report(missing)
+    await f.poll()
+    assert.equal(f.jobs(), 1, 'not before the time GitHub gave')
+    assert.match(f.summary(), /^Stopped at GitHub's request limit · tries again after /)
+    reset(p)
+    // The time GitHub gave decides, not the longer waits between ordinary tries.
+    p.run('update watch_care set next_work=?', Date.now() + 6 * 3600_000)
+    await f.poll({}, false)
+    assert.equal(f.jobs(), 2)
+    assert.match(f.job().input, /That limit has been reset since/)
+    await f.report(missing)
+    f.age(30 * 24 * 3600_000)
+    await f.poll()
+    assert.equal(f.jobs(), 2, 'once')
+  })
+
+test('a call that GitHub refuses at its limit is recorded with the repair that made it', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  const { id, thread } = f.job()
+  p.run("insert into segments(id,thread,task,binding,manifest) values('run',?,?,'{}','{}')", thread, id)
+  p.run("update tasks set state='running',epoch=epoch+1,started=? where id=?", Date.now(), id)
+  // The homebase is only identified, never read: the remote is fake.
+  p.run("update pack_workspace set homebase='/usr/share', location='local' where id=1")
+  const until = Date.now() + 20 * minute
+  const refused = {
+    ...repositoryProvider,
+    resolveRemotes: async () => [{ name: 'origin', github: 'org/repo' }] as never,
+    connect: async () => async () => {
+      throw Object.assign(new KitError('limited', 'GitHub is temporarily refusing requests.'), { githubLimit: until })
+    },
+  }
+  const input = { action: 'branches' }
+  const c = agentPrincipal(p, f.job(), 'run')
+  const result = await invoke(p, c, 'github.repository', input, undefined, undefined, false, undefined, refused)
+  assert.equal(result.outcome, 'limited', result.summary)
+  assert.equal(p.one('select limited_until from watch_repair_rounds where task=?', id).limited_until, until)
+})
+
+test('a repair that outlasted the limit, or that a person holds, did not stop at it', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  noteLimitHit(p, f.job().id, Date.now() - 1)
+  await f.report('access')
+  await f.poll()
+  assert.equal(f.jobs(), 1)
+  const other = await pull(p, members[0], 2)
+  noteLimitHit(p, other.job().id, Date.now() + minute)
+  await other.report('person')
+  reset(p)
+  await other.poll()
+  assert.equal(other.jobs(), 1)
+  assert.match(other.summary(), /^On hold/)
+})
+
+test('repairs that stopped at one limit do not all start at its reset', async (t) => {
+  const { p, members } = pack(t, restartLimits.perPack + 1)
+  const pulls: Awaited<ReturnType<typeof pull>>[] = []
+  for (let n = 0; n < members.length * 2; n++) {
+    const f = await pull(p, members[n % members.length], n + 1)
+    noteLimitHit(p, f.job().id, Date.now() + minute)
+    await f.report('access')
+    pulls.push(f)
+  }
+  reset(p)
+  const started = () => pulls.filter((f) => f.jobs() === 2).length
+  for (const f of pulls) await f.poll()
+  assert.equal(started(), restartLimits.perPack)
+  for (let round = 0; round < pulls.length; round++) {
+    for (const f of pulls) if (f.job().state === 'queued') await f.report('access')
+    for (const f of pulls) await f.poll()
+  }
+  assert.equal(started(), pulls.length)
+})
+
+test('an update finds the repairs that stopped at the limit before it was recorded', async (t) => {
+  const { p, members } = pack(t)
+  const calls = async (number: number, ...outcomes: string[]) => {
+    const f = await pull(p, members[0], number)
+    const { id, thread, root } = f.job()
+    p.run("insert into segments(id,thread,task,binding,manifest) values(?,?,?,'{}','{}')", 'run-' + number, thread, id)
+    outcomes.forEach((outcome, n) =>
+      p.run(
+        `insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome,job_allowance)
+          values(?,'agent',?,'',?,?,?,'github.pull_request','','',?,?,0)`,
+        ...[randomUUID(), members[0], thread, 'run-' + number, root, 1000 + n, outcome],
+      ),
+    )
+    await f.report('access')
+    return f
+  }
+  const stopped = await calls(1, 'ok', 'limited')
+  const recovered = await calls(2, 'limited', 'ok')
+  const never = await calls(3, 'ok', 'failed')
+  p.db.exec(
+    'alter table watch_repair_rounds drop column limited_until; alter table watch_repair_rounds drop column asked',
+  )
+  migrations['repair-github-limit'].up(p)
+  for (const f of [stopped, recovered, never]) await f.poll()
+  assert.deepEqual([stopped.jobs(), recovered.jobs(), never.jobs()], [2, 1, 1])
 })

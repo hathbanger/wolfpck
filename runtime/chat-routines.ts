@@ -12,6 +12,7 @@ import {
   type Principal,
   type Row,
 } from './toolkit/contracts.ts'
+import { nameRoutine } from './routine-titles.ts'
 import { publishWorkWatchStatus } from './work-watches.ts'
 
 export const chatRoutineMigration = `
@@ -75,7 +76,7 @@ export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.cons
 
 export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 100) {
   return p.rows(
-    `select r.id,r.thread,r.member,a.name,r.instruction,(select den from den_routines where routine=r.id) den,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
+    `select r.id,r.thread,r.member,a.name,coalesce(w.title,named.title) title,r.instruction,(select den from den_routines where routine=r.id) den,coalesce(c.every_minutes,r.every_minutes) everyMinutes,
     r.occurrences,r.next_at nextAt,
     s.clock localClock,s.zone timeZone,json_extract(s.destination,'$.name') slackChannel,
     (select d.state from slack_report_deliveries d where d.tick=last.id) slackDelivery,
@@ -90,7 +91,8 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
     from chat_routines r join active_agents a on a.id=r.member
     left join chat_routine_controls c on c.routine=r.id
     left join slack_report_routines s on s.routine=r.id
-    left join work_watches w on w.routine=r.id ${lastTick}
+    left join work_watches w on w.routine=r.id
+    left join routine_titles named on named.routine=r.id ${lastTick}
     where (? is null or r.thread=?) and (? is null or r.id=?) order by (r.next_at is not null) desc,r.first_at desc limit ?`,
     thread ?? null,
     thread ?? null,
@@ -196,7 +198,9 @@ export function manageChatRoutines(
   const routines = chatRoutineList(p, chat, row.id)
   if (c.side === 'side' && routines[0]?.instruction !== instruction)
     throw new KitError('conflict', 'This request already has a different routine at that interval.')
-  return { routines }
+  // A request keeps its first routine at an interval, and that one is not renamed after another.
+  if (routines[0]?.instruction !== instruction || !nameRoutine(p, row.id, a.title)) return { routines }
+  return { routines: chatRoutineList(p, chat, row.id) }
 }
 
 // Claim an occurrence and enqueue its normal agent turn in one transaction.

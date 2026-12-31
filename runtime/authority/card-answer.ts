@@ -34,6 +34,20 @@ function typedOn(p: Pack, card: string): OwnerSaid[] {
   }))
 }
 
+/** Whether they wrote a message in the same chats after their newest answer on this card. Picking a choice on another card is none. */
+export function wroteSince(p: Pack, card: string) {
+  const said = typedOn(p, card)
+  const later = said.slice(said.findLastIndex((one) => !one.limitsOnly) + 1).map((one) => one.id)
+  return (
+    p.rows(
+      `select 1 from events e where id in (select value from json_each(?)) and not exists(
+        select 1 from cards k, json_each(k.scope,'$.answers') choice
+          where k.id=json_extract(e.body,'$.request') and choice.value=json_extract(e.body,'$.text')) limit 1`,
+      JSON.stringify(later),
+    ).length > 0
+  )
+}
+
 export type TypedAnswer =
   | { state: 'approved'; current: () => boolean }
   | { state: 'held' }

@@ -62,10 +62,11 @@ export class RoutineQuotaPacer {
     sides = true,
     elsewhere = 0,
     repairs = true,
+    github = true,
   ) {
     const pressure = ordinary && pressuredProviders(p, now)
     if (!pressure || !pressure.size)
-      return p.tx(() => p.claim(active, ordinary, builds, undefined, sides, elsewhere, repairs))
+      return p.tx(() => p.claim(active, ordinary, builds, undefined, sides, elsewhere, repairs, github))
     const starts = this.starts.get(p) ?? new Map<string, number>()
     let admittedProvider: string | undefined
     const task = p.tx(() =>
@@ -85,6 +86,7 @@ export class RoutineQuotaPacer {
         sides,
         elsewhere,
         repairs,
+        github,
       ),
     )
     // Claim commits before charging a slot. Deferred tasks stay queued with no new attempt.

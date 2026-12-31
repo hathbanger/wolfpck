@@ -1157,7 +1157,7 @@ export function checkHostAction(c: Principal, t: ToolId, a: Row) {
       (githubItemLink(a.target)?.url!==c.batchRepair.url || !repairActions.includes(a.action ?? 'inspect') ||
       (['check','update'].includes(a.action) && a.revision!==c.batchRepair.head)))
     throw new KitError('denied','Inspect, check or update the assigned pull request at its repair head.','context')
-  if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher) && !(a.action === 'merge_when_ready' && c.ownerMerge))
+  if (t === 'github.watch' && (!c.privateAccess || c.goalRecipient) && !(a.action === 'start' && a.watcher) && !(a.action === 'merge_when_ready' && c.ownerMerge) && a.action !== 'rerun_failed')
     throw new KitError('denied','Start a watch with a named assignee from this shared assignment.','context')
   if (c.chiefOfStaffHandoff) {
     const {name,alpha,alphaMember} = c.chiefOfStaffHandoff

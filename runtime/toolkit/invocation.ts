@@ -25,6 +25,7 @@ import { describeFault, logFault } from './tool-fault.ts'
 import { recordGithubSignIn } from '../github-sign-in.ts'
 import { commandLogKind, type CommandLog } from './command-output.ts'
 import { projectLookup } from './project.ts'
+import { noteLimitHit } from '../apps/repair-restarts.ts'
 import { rememberSources } from '../source-context.ts'
 import { isCoreTool, prAction, type ExecutionToolId } from './contracts.ts'
 import { toolAudience, toolSpec, toolOutput } from './contracts.ts'
@@ -500,6 +501,7 @@ export function explainFailure(inv: InvokeState, e: unknown) {
   if (t === 'team.consult' && !signal.aborted) {
     inv.handoffReason = e instanceof KitError ? e.handoffReason : inv.inConsultation ? 'runtime-fault' : undefined
   }
+  if (e instanceof KitError && e.githubLimit && c.care) noteLimitHit(p, c.care.task, e.githubLimit)
   result.outcome = signal.aborted
     ? inv.browserReceipt ||
       inv.remoteWrite ||

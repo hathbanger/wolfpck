@@ -1,6 +1,7 @@
 import { issueEvidence } from './apps/issue-presentation.ts'
 import { githubAuthor, githubAuthorFilter } from './toolkit/github-author.ts'
 import { githubRead } from './apps/github-read.ts'
+import { githubBody, noteRefusal } from './toolkit/github-limit.ts'
 import { checkEvidence, checkIdentityFields, reviewEvidence, feedbackNote } from './apps/pr-observation.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -30,22 +31,30 @@ export async function cli(
   const path = hostPathExecutable([name], [cwd], fallback)
   if (!path) throw Error(`CLI unavailable: install ${name} on the trusted host PATH.`)
   const graphql=name==='gh' && args[0]==='api' && args.includes('graphql')
-  const run=()=>execute(path, graphql?[...args,'--include']:args, {
+  const env = {
+    HOME: userInfo().homedir,
+    PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+    CI: '1',
+    NO_COLOR: '1',
+    GH_PROMPT_DISABLED: '1',
+    GH_NO_UPDATE_NOTIFIER: '1',
+    FLY_NO_UPDATE_CHECK: '1',
+  }
+  // Pages that gh joins into one list have no headers of their own.
+  const headers=name==='gh' && args[0]==='api' && !args.includes('--paginate')
+  const run=()=>execute(path, headers?[...args,'--include']:args, {
     cwd,
     signal,
     timeout: graphql ? 25000 : 10000,
     maxBuffer: 6 * 1024 ** 2,
-    env: {
-      HOME: userInfo().homedir,
-      PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      CI: '1',
-      NO_COLOR: '1',
-      GH_PROMPT_DISABLED: '1',
-      GH_NO_UPDATE_NOTIFIER: '1',
-      FLY_NO_UPDATE_CHECK: '1',
-    },
+    env,
   })
-  return graphql ? githubRead(signal,async()=>(await run()).stdout,args.some(arg => /^query=\s*query\b/.test(arg))) : JSON.parse((await run()).stdout)
+  if (graphql) return githubRead(signal,async()=>(await run()).stdout,args.some(arg => /^query=\s*query\b/.test(arg)))
+  const {stdout} = await run().catch(async (error) => {
+    if (name==='gh' && !signal.aborted) await noteRefusal(path,env,error)
+    throw error
+  })
+  return JSON.parse(headers ? githubBody(stdout,env) : stdout)
 }
 const clean = (v: unknown) =>
   typeof v === 'string'
