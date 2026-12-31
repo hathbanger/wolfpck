@@ -11,6 +11,8 @@ import {
   FileText,
   History,
   Layers,
+  LayoutGrid,
+  List,
   Minus,
   PenLine,
   Plus,
@@ -23,6 +25,9 @@ import {
 } from 'lucide-react'
 import type { BlueprintProfile, BlueprintState, BlueprintWolf, Indicators } from '../runtime/workshop/blueprint'
 import { WorkshopFitting } from './WorkshopFitting'
+import { EditReview, ReplyReviews, type ReviewScope } from './WolfReviews'
+import { WolfGrid, WolfPulse, UpgradeList, TunerGuide } from './WorkshopWolfGrid'
+import { keyOf, upgrades } from './wolf-tuner'
 import { traits } from './blueprint-traits'
 import { Face } from './Chrome'
 import { api } from './api'
@@ -44,7 +49,6 @@ const date = (at: number) =>
   new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const fmt = (n: number) => n.toLocaleString()
 const why = (e: unknown) => (e instanceof Error ? e.message : 'Couldn’t load the blueprint.')
-const keyOf = (r: BlueprintWolf) => r.source + '/' + r.id
 const signals = {
   early: 'Collecting data',
   up: 'Improved',
@@ -131,12 +135,14 @@ function Comparison({
 }
 function Change({
   entry: e,
+  scope,
   minimum,
   now,
   restore,
   profile,
 }: {
   entry: HistoryEntry
+  scope: ReviewScope
   minimum: number
   now: number
   restore: (e: HistoryEntry) => void
@@ -156,6 +162,7 @@ function Change({
         <SignalBadge value={e.signal} />
       </div>
       <h3>{e.reason}</h3>
+      {e.review !== undefined && <EditReview scope={scope} edit={e.id} review={e.review} />}
       {e.signal === 'changed' && (
         <p>
           The saved profile, model or linked instructions changed outside this edit. Treat the comparison as
@@ -196,7 +203,15 @@ function Change({
     </article>
   )
 }
-function HistoryList({ state, restore }: { state: BlueprintState; restore: (e: HistoryEntry) => void }) {
+function HistoryList({
+  state,
+  restore,
+  scope,
+}: {
+  scope: ReviewScope
+  state: BlueprintState
+  restore: (e: HistoryEntry) => void
+}) {
   return (
     <div className="bp-history">
       <p>
@@ -223,6 +238,7 @@ function HistoryList({ state, restore }: { state: BlueprintState; restore: (e: H
         <Change
           key={e.id}
           entry={e}
+          scope={scope}
           minimum={state.minimum}
           now={state.now}
           restore={restore}
@@ -234,14 +250,18 @@ function HistoryList({ state, restore }: { state: BlueprintState; restore: (e: H
   )
 }
 
-type Mode = 'overview' | 'edit' | 'review' | 'history'
+type Mode = 'overview' | 'edit' | 'review' | 'history' | 'replies'
 function Inspector({
   pack,
   wolf,
   onSaved,
   lock,
   turn,
+  stale,
+  feedbackUpdated,
 }: {
+  stale: boolean
+  feedbackUpdated: () => void
   turn: number
   pack: string
   wolf: BlueprintWolf
@@ -261,6 +281,7 @@ function Inspector({
   const request = useRef('')
   const editing = mode === 'edit' || mode === 'review'
   const { source, id: member } = wolf
+  const scope = { pack, source, member, updated: feedbackUpdated }
   useEffect(() => {
     if (editing) return
     return startVisibleRefresh(
@@ -374,6 +395,11 @@ function Inspector({
           <button aria-pressed={mode === 'history'} onClick={() => open('history')}>
             Changes {history.length || ''}
           </button>
+          {wolf.activity && (
+            <button aria-pressed={mode === 'replies'} onClick={() => open('replies')}>
+              Review replies
+            </button>
+          )}
         </div>
       )}
       {saved && (
@@ -384,6 +410,7 @@ function Inspector({
       {offline && <p role="alert">{offline} Reconnecting…</p>}
       {mode === 'overview' && (
         <>
+          {wolf.activity && <WolfPulse wolf={wolf} stale={stale || !!offline} />}
           {history.length > 0 && (
             <button className="bp-latest" onClick={() => open('history')}>
               <SignalBadge value={history[0].signal} />
@@ -453,13 +480,39 @@ function Inspector({
               )}
             </div>
           </div>
-          <div className="bp-tip">
-            <Lightbulb size={17} />
-            <span>
-              <b>Suggested next step</b>
-              {tip}
-            </span>
-          </div>
+          {wolf.activity && state.source ? (
+            <UpgradeList
+              wolf={wolf}
+              profile={profile}
+              choose={(idea) => {
+                if (idea.target === 'history' || idea.target === 'replies') return open(idea.target)
+                start()
+                if (idea.rule) {
+                  setDraft({ ...profile, role: [profile.role.trimEnd(), idea.rule].filter(Boolean).join('\n\n') })
+                  setReason(idea.detail)
+                }
+                const field =
+                  idea.target === 'directory' ? (blank.includes('ownership') ? 'ownership' : blank[0]) : 'role'
+                if (field)
+                  requestAnimationFrame(() => {
+                    const area = document.querySelector<HTMLTextAreaElement>(
+                      '.bp-field textarea[aria-label="' + fields[field] + '"]',
+                    )
+                    area?.focus()
+                    if (area && idea.rule)
+                      area.setSelectionRange(area.value.length - idea.rule.length, area.value.length)
+                  })
+              }}
+            />
+          ) : (
+            <div className="bp-tip">
+              <Lightbulb size={17} />
+              <span>
+                <b>Suggested next step</b>
+                {tip}
+              </span>
+            </div>
+          )}
           <details className="bp-full">
             <summary>Read role and profile</summary>
             <div className="bp-role">{profile.role}</div>
@@ -484,7 +537,8 @@ function Inspector({
           </p>
         </>
       )}
-      {mode === 'history' && <HistoryList state={state} restore={start} />}
+      {mode === 'replies' && <ReplyReviews scope={scope} turn={turn} />}
+      {mode === 'history' && <HistoryList scope={scope} state={state} restore={start} />}
       {mode === 'edit' && (
         <>
           <h3>Edit the profile</h3>
@@ -612,9 +666,28 @@ function Inspector({
   )
 }
 
-export function WorkshopBlueprint({ pack, back }: { pack: string; back: () => void }) {
+export function WorkshopBlueprint({
+  pack,
+  back,
+  initialGrid = false,
+}: {
+  pack: string
+  back: () => void
+  initialGrid?: boolean
+}) {
+  const [grid, showGrid] = useState(initialGrid)
+  const [order, sortBy] = useState('pack')
+  const [subset, limitTo] = useState('all')
+  const section = useRef<HTMLElement>(null)
   const [fitting, fit] = useState<string>()
   const [list, setList] = useState<BlueprintWolf[]>()
+  const [expired, expire] = useState(false)
+  useEffect(() => {
+    if (!list) return
+    expire(false)
+    const timeout = setTimeout(() => expire(true), 65000)
+    return () => clearTimeout(timeout)
+  }, [list])
   const [selected, setSelected] = useState('')
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -674,7 +747,54 @@ export function WorkshopBlueprint({ pack, back }: { pack: string; back: () => vo
   const wolf = filtered.find((w) => keyOf(w) === selected) ?? filtered[0]
   function focus(w: BlueprintWolf) {
     setSelected(keyOf(w))
+    showGrid(false)
+    if (grid) requestAnimationFrame(() => section.current?.querySelector<HTMLElement>('.bp-inspector')?.focus())
   }
+  const enabled = !!all[0]?.activity
+  const inGrid = grid && enabled
+  const search = (
+    <div className="bp-search">
+      <label>
+        <Search size={16} />
+        <input
+          aria-label="Find a wolf"
+          disabled={locked}
+          placeholder="Find a wolf…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </label>
+      <select
+        aria-label="Filter blueprints by Pack"
+        disabled={locked}
+        value={team}
+        onChange={(e) => setTeam(e.target.value)}
+      >
+        <option value="">All Packs</option>
+        {[...packs].map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+  const cards = inGrid
+    ? filtered.filter((w) =>
+        subset === 'input'
+          ? w.activity.input > 0
+          : subset === 'unrated'
+            ? !w.activity.rated
+            : subset === 'ideas'
+              ? upgrades(w).length > 0
+              : true,
+      )
+    : []
+  if (order === 'jobs') cards.sort((a, b) => b.activity.completed - a.activity.completed)
+  if (order === 'stopped') cards.sort((a, b) => b.activity.stopped - a.activity.stopped)
+  if (order === 'name') cards.sort((a, b) => a.name.localeCompare(b.name))
+  if (order === 'pack') cards.sort((a, b) => a.packName.localeCompare(b.packName))
+
   if (fitting !== undefined)
     return (
       <WorkshopFitting
@@ -693,12 +813,31 @@ export function WorkshopBlueprint({ pack, back }: { pack: string; back: () => vo
       />
     )
   return (
-    <section className="shop bp" aria-label="Agent blueprints">
+    <section ref={section} className="shop bp" aria-label="Agent blueprints">
       <div className="shop-heading">
         <button className="shop-plain" onClick={back} disabled={locked}>
           <ArrowLeft size={16} /> Workshop
         </button>
-        <h1>Agent blueprints</h1>
+        <h1>{inGrid ? 'Wolf tuner' : 'Agent blueprints'}</h1>
+        {enabled && (
+          <div className="shop-switch" role="group" aria-label="Roster view">
+            <button
+              disabled={locked}
+              aria-pressed={inGrid}
+              onClick={() => {
+                showGrid(true)
+                requestAnimationFrame(() =>
+                  section.current?.querySelector<HTMLButtonElement>('.wt-card[data-current=true]')?.focus(),
+                )
+              }}
+            >
+              <LayoutGrid size={15} /> Grid
+            </button>
+            <button disabled={locked} aria-pressed={!inGrid} onClick={() => showGrid(false)}>
+              <List size={15} /> Details
+            </button>
+          </div>
+        )}
         <button
           className="shop-go"
           disabled={locked || !list}
@@ -758,80 +897,90 @@ export function WorkshopBlueprint({ pack, back }: { pack: string; back: () => vo
               Latest Blueprint edits · Needs a look includes declines, mixed results and changed context.
             </p>
           )}
-          <div className="bp-grid">
-            <div className="bp-card bp-roster">
-              <div className="bp-search">
-                <label>
-                  <Search size={16} />
-                  <input
-                    aria-label="Find a wolf"
-                    disabled={locked}
-                    placeholder="Find a wolf…"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-                <select
-                  aria-label="Filter blueprints by Pack"
-                  disabled={locked}
-                  value={team}
-                  onChange={(e) => setTeam(e.target.value)}
-                >
-                  <option value="">All Packs</option>
-                  {[...packs].map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
+          {inGrid ? (
+            <>
+              <div className="wt-tools">
+                {search}
+                <div className="bp-search">
+                  <select aria-label="Filter wolf activity" value={subset} onChange={(e) => limitTo(e.target.value)}>
+                    <option value="all">All activity</option>
+                    <option value="input">Needs input</option>
+                    <option value="unrated">No ratings</option>
+                    <option value="ideas">Possible upgrades</option>
+                  </select>
+                  <select aria-label="Sort wolves" value={order} onChange={(e) => sortBy(e.target.value)}>
+                    <option value="pack">By Pack</option>
+                    <option value="jobs">Most jobs completed</option>
+                    <option value="stopped">Most stopped</option>
+                    <option value="name">By name</option>
+                  </select>
+                </div>
               </div>
-              <div className="bp-label bp-line">
-                <span>{filtered.length} matching</span>
-                <span>Role size</span>
+              <div className="bp-line wt-summary">
+                <span>
+                  <b>
+                    {cards.length} of {all.length} wolves
+                  </b>{' '}
+                  · Last 7 days · {error || expired ? 'Last read' : 'Updated'} {date(all[0].activity.at)}
+                </span>
+                <TunerGuide />
               </div>
-              <div className="bp-list">
-                {filtered.map((w) => (
-                  <button key={keyOf(w)} aria-pressed={w === wolf} disabled={locked} onClick={() => focus(w)}>
-                    <Face agent={w} />
-                    <span>
-                      <b>{w.name}</b>
-                      <small>
-                        {w.packName}
-                        {w.oracle ? ' · Oracle' : w.alpha ? ' · Alpha' : w.session ? ' · Session' : ''}
-                      </small>
-                      {w.signal && <SignalBadge value={w.signal} />}
-                    </span>
-                    <span className="bp-size">
-                      {fmt(w.size)}
-                      <span className="bp-meter">
-                        <i className={w.size >= 3600 ? 'bp-high' : ''} style={{ width: w.size / 40 + '%' }} />
+              <WolfGrid selected={selected} wolves={cards} stale={!!error || expired} onSelect={focus} />
+            </>
+          ) : (
+            <div className="bp-grid">
+              <div className="bp-card bp-roster">
+                {search}
+                <div className="bp-label bp-line">
+                  <span>{filtered.length} matching</span>
+                  <span>Role size</span>
+                </div>
+                <div className="bp-list">
+                  {filtered.map((w) => (
+                    <button key={keyOf(w)} aria-pressed={w === wolf} disabled={locked} onClick={() => focus(w)}>
+                      <Face agent={w} />
+                      <span>
+                        <b>{w.name}</b>
+                        <small>
+                          {w.packName}
+                          {w.oracle ? ' · Oracle' : w.alpha ? ' · Alpha' : w.session ? ' · Session' : ''}
+                        </small>
+                        {w.signal && <SignalBadge value={w.signal} />}
                       </span>
-                    </span>
-                  </button>
-                ))}
+                      <span className="bp-size">
+                        {fmt(w.size)}
+                        <span className="bp-meter">
+                          <i className={w.size >= 3600 ? 'bp-high' : ''} style={{ width: w.size / 40 + '%' }} />
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
+              <section tabIndex={-1} className="bp-card bp-inspector" aria-label="Wolf details">
+                {wolf ? (
+                  <Inspector
+                    turn={turn}
+                    stale={!!error || expired}
+                    feedbackUpdated={() => setTurn((t) => t + 1)}
+                    key={keyOf(wolf)}
+                    pack={pack}
+                    wolf={wolf}
+                    lock={setLocked}
+                    onSaved={() => {
+                      setFilter('all')
+                      setSelected(keyOf(wolf))
+                      setQuery('')
+                      setTeam('')
+                      setTurn((t) => t + 1)
+                    }}
+                  />
+                ) : (
+                  <p>No matching wolves. Change the search or select All wolves.</p>
+                )}
+              </section>
             </div>
-            <section className="bp-card bp-inspector" aria-label="Wolf details">
-              {wolf ? (
-                <Inspector
-                  turn={turn}
-                  key={keyOf(wolf)}
-                  pack={pack}
-                  wolf={wolf}
-                  lock={setLocked}
-                  onSaved={() => {
-                    setFilter('all')
-                    setSelected(keyOf(wolf))
-                    setQuery('')
-                    setTeam('')
-                    setTurn((t) => t + 1)
-                  }}
-                />
-              ) : (
-                <p>No matching wolves. Change the search or select All wolves.</p>
-              )}
-            </section>
-          </div>
+          )}
         </>
       )}
     </section>

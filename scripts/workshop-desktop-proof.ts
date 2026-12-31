@@ -186,13 +186,10 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack', id)
   await button('Workshop').click()
   const dashboard=page.getByRole('region',{name:'Workshop',exact:true})
-  await dashboard.getByRole('button',{name:'Agent blueprints',exact:true}).click()
+  await dashboard.getByRole('button',{name:'Wolf tuner',exact:true}).click()
   const blueprints=page.getByRole('region',{name:'Agent blueprints',exact:true})
   const control=(name:string)=>blueprints.getByRole('button',{name,exact:true})
   const proof=process.env.WOLFPACK_BLUEPRINT_PROOF
-  await blueprints.getByLabel('Filter blueprints by Pack').selectOption({label:'Desktop team'})
-  await blueprints.getByRole('button',{name:/Rivet/}).click()
-  await expect(blueprints.getByRole('heading',{name:'Rivet'})).toBeVisible()
   const capture=async (name:string)=>{
     assert(await blueprints.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=window.innerWidth+1))
     if(proof){
@@ -203,10 +200,53 @@ try {
       writeFileSync(proof+'-'+name+'.png',Buffer.from(data,'base64'))
     }
   }
+  const cards=blueprints.locator('.wt-card')
+  await expect(cards.first()).toBeVisible()
+  await capture('grid')
+  await blueprints.getByLabel('Sort wolves').selectOption('jobs')
+  await blueprints.getByLabel('Find a wolf').fill('Rivet')
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText('No ratings')
+  await blueprints.getByLabel('Find a wolf').fill('')
+  await blueprints.getByLabel('Filter blueprints by Pack').selectOption({label:'Desktop team'})
+  await blueprints.getByRole('button',{name:/Rivet/}).click()
+  await expect(blueprints.getByRole('heading',{name:'Rivet'})).toBeVisible()
   await capture('audit')
+  await control('Review replies').click()
+  const tunerReply=blueprints.locator('.wt-replies article').filter({hasText:'The image loaded.'})
+  const nailed=tunerReply.getByRole('button',{name:'Nailed it'})
+  await nailed.click()
+  await expect(nailed).toHaveAttribute('aria-pressed','true')
+  assert((await cmd('replyFeedback',{pack:id,thread})).some((r:any)=>r.event===evidence&&r.verdict==='nailed'))
+  await capture('replies')
+  await control('Grid').click()
+  await expect(cards.filter({hasText:'Rivet'})).toContainText('1/1 nailed it')
+  await cards.filter({hasText:'Rivet'}).click()
+  await control('Review replies').click()
+  await tunerReply.getByRole('button',{name:'Undo rating'}).click()
+  await expect(nailed).toHaveAttribute('aria-pressed','false')
+  const replies=blueprints.locator('.wt-replies article')
+  for (const text of ['The image loaded.', 'The fixture arrived.']) {
+    const missed=replies.filter({hasText:text}).getByRole('button',{name:'Missed it'})
+    await missed.click()
+    await expect(missed).toHaveAttribute('aria-pressed','true')
+  }
+  await control('Blueprint').click()
+  await expect(blueprints.getByText('Try “Finish the loop”')).toBeVisible()
+  await control('Preview trait').click()
+  await expect(blueprints.getByLabel('Role instructions',{exact:true})).toHaveValue(/Before closing a task/)
+  await control('Cancel').click()
+  await control('Review replies').click()
+  for (const text of ['The image loaded.', 'The fixture arrived.']) {
+    const undo=replies.filter({hasText:text}).getByRole('button',{name:'Undo rating'})
+    await undo.click()
+    await expect(undo).toHaveCount(0)
+  }
+  await control('Blueprint').click()
   await control('Edit wolf').click()
   const role=blueprints.getByLabel('Role instructions',{exact:true})
   const original=await role.inputValue()
+  assert.equal(original,'Desktop engineer')
   await blueprints.getByText('Add a working trait').click()
   await blueprints.getByRole('button',{name:'Creative',exact:true}).click()
   await expect(blueprints.getByRole('button',{name:/Analogy/})).toBeVisible()
@@ -227,7 +267,21 @@ try {
     finally {db.close()}
   }
   assert.equal(storedRole(),updated)
+  await control('Better').click()
+  await expect(control('Better')).toHaveAttribute('aria-pressed','true')
+  await control('Add a note').click()
+  await blueprints.getByLabel('Change feedback note').fill('The answer came first.')
+  await control('Save note').click()
+  await expect(blueprints.getByText('The answer came first.')).toBeVisible()
+  const review=async()=> (await cmd('workshopBlueprint',{pack:info.id,source:id,member})).history[0].review
+  assert.equal((await review()).note,'The answer came first.')
   await capture('history')
+  await control('Same').click()
+  await expect(control('Same')).toHaveAttribute('aria-pressed','true')
+  assert.equal((await review()).value,'same')
+  await control('Clear change rating').click()
+  await expect(control('Same')).toHaveAttribute('aria-pressed','false')
+  assert.equal(await review(),null)
   await blueprints.getByText('See exact changes').click()
   await control('Review restoring previous values').click()
   await control('Save and monitor').click()
@@ -355,7 +409,7 @@ try {
   const state = await cmd('workshopState', owner)
   assert.equal(state.reviews.length, 1)
   console.log(
-    'Workshop creation, Blueprint trait save and restore, scoped consent, review tools, restart, proposal approval, Pack discovery, disabling and activity passed.',
+    'Workshop creation, tuner filtering, reply ratings, trait preview, edit reviews, Blueprint trait save and restore, scoped consent, review tools, restart, proposal approval, Pack discovery, disabling and activity passed.',
   )
 } finally {
   await app.close().catch(() => {})

@@ -1,0 +1,9 @@
+.change-feedback{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.change-feedback strong{margin-right:auto;font-size:14px;font-weight:600}
+.change-feedback button[type=button]{border:1px solid var(--line);border-radius:9px;padding:7px 10px;display:inline-flex;align-items:center;gap:4px;background:var(--surface);color:var(--ink);font:inherit;font-weight:580;cursor:pointer}
+.change-feedback button:not(:disabled):hover{background:var(--hover)}
+.change-feedback button:disabled{opacity:.55;cursor:default}
+.change-feedback button[data-choice]{--choice:var(--blue)}
+.change-feedback button[data-choice=better]{--choice:light-dark(#087558,#63e4ba)}
+.change-feedback button[data-choice=worse]{--choice:light-dark(#a33c23,#ffaf98)}
+.change-feedback button[data-choice][aria-pressed=true]{color:var(--choice);border-color:var(--choice);background:color-mix(in srgb,var(--choice) 10%,var(--surface))}

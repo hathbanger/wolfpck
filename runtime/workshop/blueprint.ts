@@ -1,3 +1,4 @@
+import { wolfActivity } from './wolf-activity.ts'
 import { basename } from 'node:path'
 import { z } from 'zod'
 import { captureAgentWorkspace } from '../agent-instructions.ts'
@@ -73,6 +74,7 @@ type Entry = {
   profile: BlueprintProfile
   version: string
   prior: Indicators
+  review?: BlueprintReview | null
   priorDrift?: boolean
   start: number
   closed: { at: number; counts: Indicators; drift: boolean } | null
@@ -115,6 +117,7 @@ export function blueprintState(p: Pack, member: string, now = Date.now()) {
       id: e.id,
       at: e.at,
       reason: e.reason,
+      review: e.review ?? null,
       before: e.before,
       profile: e.profile,
       start: e.start,
@@ -126,16 +129,19 @@ export function blueprintState(p: Pack, member: string, now = Date.now()) {
 export type BlueprintState = ReturnType<typeof blueprintState>
 
 export function blueprintRoster(p: Pack, oracleFor?: Pack, now = Date.now()) {
+  const stats = wolfActivity(p, now)
   const host = oracleFor ?? p
   const packName = host.one('select name from pack').name as string
   const brief = storedWorkspace(p).instructionMode
   const rows = p.rows(`select a.id,a.name,a.avatar,a.portrait_index,a.color,a.pattern,a.glasses,a.role,
+   (coalesce(trim(d.ownership),'')='') noOwner,
+   (coalesce(trim(d.description),'')='')+(coalesce(trim(d.ownership),'')='')+(coalesce(trim(d.dayToDay),'')='')+(coalesce(trim(d.specialties),'')='') blanks,
    exists(select 1 from pack_alpha where member=a.id) alpha,
    exists(select 1 from pack_second where member=a.id) second,
    exists(select 1 from issue_build_members where member=a.id) session,
    exists(select 1 from council_members where kind='agent' and id=a.id) council,
    (select count(*) from member_instructions where member=a.id) linked
-   from active_agents a order by alpha desc,session,a.name collate nocase`)
+   from active_agents a left join teammate_profiles d on d.member=a.id order by alpha desc,session,a.name collate nocase`)
   const tracked = hasHistory(p)
     ? new Set(p.rows('select distinct member from therapy_blueprint_edits').map((r) => r.member))
     : null
@@ -163,6 +169,10 @@ export function blueprintRoster(p: Pack, oracleFor?: Pack, now = Date.now()) {
       brief,
       signal,
       edited: latest?.at ?? null,
+      review: latest?.review?.value ?? null,
+      missing: Number(r.blanks),
+      noOwner: !!r.noOwner,
+      activity: stats(id),
     }
   })
 }
@@ -240,5 +250,42 @@ export function saveBlueprint(p: Pack, input: unknown, now = Date.now()) {
       record,
     )
     return { id: Number(row.lastInsertRowid) }
+  })
+}
+
+const feedbackSchema = z.object({
+  edit: z.number().int().positive(),
+  expected: z.number().int().positive().nullable(),
+  value: z.enum(['better', 'same', 'worse']).nullable(),
+  note: z
+    .string()
+    .trim()
+    .max(280)
+    .refine((text) => scrub(text) === text, 'Keep credentials out of feedback.')
+    .default(''),
+})
+export type BlueprintReview = { value: NonNullable<z.infer<typeof feedbackSchema>['value']>; note: string; at: number }
+
+// This belongs to one exact edit, independently of its measured outcome.
+// Keep it under the same owner-only exclusions as the rest of the history.
+export function reviewBlueprint(p: Pack, member: string, raw: unknown) {
+  const { edit, expected, value, note } = feedbackSchema.parse(raw)
+  return p.tx(() => {
+    const row =
+      hasHistory(p) && p.rows('select record from therapy_blueprint_edits where id=? and member=?', edit, member)[0]
+    if (!row) throw Error('This edit is unavailable for this wolf.')
+    const record = JSON.parse(row.record)
+    const previous: BlueprintReview | null = record.review ?? null
+    if ((previous?.value ?? null) === value && (!value || previous?.note === note)) return { edit, review: previous }
+    if ((previous?.at ?? null) !== expected)
+      throw Error('This review changed. Refresh and check it before rating again.')
+    const review = value ? { value, note, at: Math.max(Date.now(), (previous?.at ?? 0) + 1) } : null
+    p.run(
+      'update therapy_blueprint_edits set record=? where id=? and member=?',
+      JSON.stringify({ ...record, review }),
+      edit,
+      member,
+    )
+    return { edit, review }
   })
 }

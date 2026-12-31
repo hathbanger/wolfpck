@@ -55,7 +55,8 @@ import { githubLinkStates } from '../github-link-states.ts'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem, rootId } from '../deck.ts'
 import { designAgent } from '../agent-design.ts'
 import { packDashboard } from '../pack-dashboard.ts'
-import { blueprintRoster, blueprintState, saveBlueprint } from '../workshop/blueprint.ts'
+import { rateWolfReply, wolfReplies } from '../workshop/wolf-activity.ts'
+import { blueprintRoster, blueprintState, reviewBlueprint, saveBlueprint } from '../workshop/blueprint.ts'
 import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
 import { howlAct } from '../daily-howl.ts'
 import { commandCenterDeck } from '../command-center-home.ts'
@@ -287,7 +288,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action === 'workshopAuditBrief') return rt.homebaseAudits.brief(p, rt.findPack(uid(a.source)), uid(a.recipient), rt.str(a.home,4096), z.number().int().parse(a.checked))
     return rt.homebaseAudits.state(p, rt.packs)
   }
-  if (action === 'workshopBlueprint' || action === 'workshopBlueprintSave') {
+  if (['workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies'].includes(action)) {
     if (p !== rt.workshop) throw Error('Open the Workshop first.')
     const sources = workshopPacks(p).flatMap(host => {
       const oracle = rt.engine.oracles.get(host)
@@ -297,7 +298,15 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       return sources.flatMap(({pack,oracleFor}) => blueprintRoster(pack,oracleFor))
     const source = sources.find(s => s.pack.id === uid(a.source))?.pack
     if (!source) throw Error('This Pack is no longer available.')
-    if (action === 'workshopBlueprint') return blueprintState(source,uid(a.member))
+    const member = uid(a.member)
+    if (action === 'workshopBlueprint') return blueprintState(source,member)
+    if (action === 'workshopBlueprintReplies' || action === 'workshopBlueprintFeedback') {
+      source.one('select id from active_agents where id=?', member)
+      if (action === 'workshopBlueprintReplies') return wolfReplies(source, member)
+      if (a.target === 'edit') return reviewBlueprint(source, member, a)
+      if (a.target === 'reply') return rateWolfReply(source, p, member, a)
+      throw Error('Choose a reply or Blueprint edit to rate.')
+    }
     return saveBlueprint(source,{member:a.member,key:a.key,revision:a.revision,reason:a.reason,changes:a.changes})
   }
   if (action === 'workshopHome' || action === 'workshopAct') {

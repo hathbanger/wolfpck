@@ -8,7 +8,8 @@ import { Pack } from '../runtime/store.ts'
 import { mayRun, readCommands } from '../server/roles.ts'
 import { packCommands } from '../runtime/commands/pack.ts'
 import type { RuntimeContext } from '../runtime/commands/context.ts'
-import { blueprintState, saveBlueprint, compareSignals } from '../runtime/workshop/blueprint.ts'
+import { workState, upgrades } from '../ui/wolf-tuner.ts'
+import { blueprintRoster, blueprintState, saveBlueprint, compareSignals } from '../runtime/workshop/blueprint.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
 
 function setup(t: TestContext) {
@@ -188,4 +189,132 @@ test('a different model makes the previous window and the following baseline inc
     read(now + 29).history.map((h) => h.signal),
     ['down', 'changed', 'changed'],
   )
+})
+test('the tuner counts each settled job once in its own rolling week and separates live work', async (t) => {
+  const { rt, w, p, id, thread } = setup(t)
+  const now = Date.now(),
+    day = 86400000
+  const job = (at: number, state: string) => {
+    const task = p.message(thread, 'A job', true)
+    p.event(thread, task, id, 'text', { text: 'Done' })
+    p.run('update events set at=? where task=?', at, task)
+    p.run('update tasks set state=? where id=?', state, task)
+    return task
+  }
+  job(now - 200, 'completed')
+  job(now - 6 * day - 200, 'completed')
+  job(now - 8 * day, 'completed')
+  job(now - 15 * day, 'completed')
+  job(now - 500, 'blocked')
+  job(now - 500, 'cancelled')
+  const crossing = job(now - 8 * day, 'completed')
+  const extra = p.event(thread, crossing, id, 'text', { text: 'Later' })
+  p.run('update events set at=? where id=?', now - 200, extra)
+  job(now - 300, 'waiting_for_input')
+  const roster = await packCommands(rt, w, 'workshopBlueprint', {})
+  const r = roster.find((x: any) => x.id === id)
+  assert.equal(r.missing, 4)
+  assert.equal(r.activity.completed, 2)
+  assert.equal(r.activity.previous, 1)
+  assert.equal(r.activity.stopped, 1)
+  assert.equal(r.activity.input, 1)
+  assert.deepEqual(r.activity.daily, [1, 0, 0, 0, 0, 0, 1])
+  assert.equal(roster.find((x: any) => x.name === 'Finch' && x.id !== id).activity.completed, 0)
+  assert.equal(r.activity.rated, 0)
+  assert(!JSON.stringify(roster).includes('A job'))
+})
+test('the owner can rate a visible reply from Workshop, with the same verdict in chat', async (t) => {
+  const { rt, w, p, id, thread, other } = setup(t)
+  const event = p.event(thread, null, id, 'text', { text: 'Private result' })
+  const args = { member: id, source: p.id, thread, event, target: 'reply', expected: null, verdict: 'nailed' }
+  const rate = (o = {}) => packCommands(rt, w, 'workshopBlueprintFeedback', { ...args, ...o })
+  for (const name of ['workshopBlueprintReplies', 'workshopBlueprintFeedback']) {
+    assert(mayRun('admin', name))
+    assert(!mayRun('member', name))
+    assert(!mayRun('operator', name))
+    assert(!mayRun('viewer', name))
+    await assert.rejects(packCommands(rt, p, name, args))
+  }
+  const replies = () => packCommands(rt, w, 'workshopBlueprintReplies', args)
+  const row = async () => (await packCommands(rt, w, 'workshopBlueprint', {})).find((r: any) => r.id === id)
+  assert.equal((await replies())[0].text, 'Private result')
+  assert(!JSON.stringify(await row()).includes('Private result'))
+  await assert.rejects(rate({ source: other.id }))
+  await rate()
+  assert.equal((await replies())[0].verdict, 'nailed')
+  assert.equal((await row()).activity.positive, 1)
+  assert.deepEqual(
+    (await packCommands(rt, p, 'replyFeedback', { thread })).map((r: any) => ({ ...r })),
+    [{ event, verdict: 'nailed' }],
+  )
+  await assert.rejects(rate({ verdict: 'missed' }), /changed/)
+  await rate({ verdict: 'missed', expected: 'nailed' })
+  assert.equal((await row()).activity.feedback.missed, 1)
+  await rate({ verdict: null, expected: 'missed' })
+  assert.equal((await row()).activity.rated, 0)
+  await rate()
+  p.run('insert into hidden_messages(event) values(?)', event)
+  assert.deepEqual(await replies(), [])
+  assert.equal((await row()).activity.rated, 0)
+  await assert.rejects(rate({ expected: 'nailed', verdict: 'missed' }))
+})
+test('owner reviews are specific to an edit, distinct from outcome counts and reversible', async (t) => {
+  const { rt, w, p, id, edit, read, other } = setup(t)
+  const a = saveBlueprint(p, edit('First'))
+  const b = saveBlueprint(p, edit('Second'))
+  const before = read()
+  const args = {
+    member: id,
+    source: p.id,
+    target: 'edit',
+    edit: a.id,
+    expected: null,
+    value: 'same',
+    note: 'Much clearer.',
+  }
+  const rate = (o = {}) => packCommands(rt, w, 'workshopBlueprintFeedback', { ...args, ...o })
+  await assert.rejects(rate({ source: other.id }))
+  await assert.rejects(rate({ edit: b.id + 1 }))
+  await assert.rejects(rate({ value: 'nailed' }))
+  const saved = await rate()
+  assert.deepEqual(await rate(), saved)
+  assert.equal(read().history[1].review?.value, 'same')
+  assert.equal(read().history[1].review?.note, 'Much clearer.')
+  assert.equal(read().history[0].review, null)
+  assert.equal(read().history[1].signal, before.history[1].signal)
+  assert.equal(read().revision, before.revision)
+  await assert.rejects(rate({ value: 'better' }), /changed/)
+  const next = await rate({ value: 'worse', expected: saved.review.at })
+  await rate({ value: null, expected: next.review.at })
+  assert.equal(read().history[1].review, null)
+  await rate({ edit: b.id, value: 'better' })
+  const row = (await packCommands(rt, w, 'workshopBlueprint', {})).find((r: any) => r.id === id)
+  assert.equal(row.review, 'better')
+  assert(!JSON.stringify(row).includes('Much clearer.'))
+})
+
+test('the tuner distinguishes a missing update from idle time and suggests traits only for repeated ratings', (t) => {
+  const { p, id, read } = setup(t)
+  const wolf = blueprintRoster(p).find((r) => r.id === id)!
+  const { activity } = wolf
+  const profile = read().profile
+  assert.equal(workState(activity, true).label, 'Unknown')
+  assert.equal(workState({ ...activity, packPaused: true }).label, 'Pack paused')
+  assert.equal(workState({ ...activity, packPaused: false }).label, 'Available')
+  assert.equal(workState({ ...activity, packPaused: false, running: 1, input: 1 }).label, '1 needs input')
+  assert.equal(workState({ ...activity, packPaused: false, paused: 2 }).label, '2 paused')
+  assert.equal(upgrades(wolf)[0].title, 'Clarify ownership')
+  activity.feedback.missed = 1
+  assert.equal(
+    upgrades(wolf, profile).some((i) => i.rule),
+    false,
+  )
+  activity.feedback.missed = 2
+  const idea = upgrades(wolf, profile)[0]
+  assert.match(idea.title, /Finish the loop/)
+  assert(idea.rule)
+  assert.equal(upgrades(wolf, { ...profile, role: idea.rule })[0].target, 'replies')
+  assert.equal(upgrades(wolf, { ...profile, role: 'x'.repeat(3990) })[0].target, 'replies')
+  assert.equal(upgrades({ ...wolf, review: 'worse' }, profile)[0].target, 'history')
+  assert.deepEqual(read().profile, profile)
 })
