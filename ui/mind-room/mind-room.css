@@ -141,6 +141,10 @@
 .mind-form label { margin: 0; }
 .mind-form > div { display: flex; gap: 8px; }
 
+.mind-sessions { display: grid; gap: 8px; padding: 12px 20px 0; }
+.mind-sessions > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.mind-room .mind-sessions select { min-width: 0; width: 100%; margin: 0; }
+
 .mind-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mind-record { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 16px 20px; }
 .mind-room .mine > .markdown { background: color-mix(in oklab, var(--surface), var(--blue) 18%); color: var(--ink); }

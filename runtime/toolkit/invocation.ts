@@ -820,12 +820,19 @@ export function settleInvocation(inv: InvokeState) {
       p.run('insert or replace into toolkit_failures values(?,?,?)', key, kind, scrub(result.summary).slice(0, 360))
       recordRefusal(p, key, inv.refusal, kind)
       if (inv.failureReason) p.run('insert or replace into toolkit_failure_reasons values(?,?)', key, inv.failureReason)
-      if (input != null)
-        p.run(
-          'insert or replace into toolkit_failure_inputs values(?,?)',
-          key,
-          scrub(JSON.stringify(input)).slice(0, 600),
-        )
+      if (input != null) {
+        const evidence = scrub(JSON.stringify(input))
+        // A truncated PR edit is not parseable. Keep its known operation rather
+        // than a fragment of source text with no usable action field.
+        const action = (input as Row).action
+        const stored =
+          t === 'github.pull_request' &&
+          evidence.length > 600 &&
+          ['update', 'check', 'open', 'inspect'].includes(action)
+            ? JSON.stringify({ action })
+            : evidence.slice(0, 600)
+        p.run('insert or replace into toolkit_failure_inputs values(?,?)', key, stored)
+      }
       const repeats =
         c.actor === 'agent' && !inv.turnEnded && kind !== 'transient' ? similarFailures(p, c.run, t, key) : 0
       if (repeats > 2)

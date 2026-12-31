@@ -182,8 +182,11 @@ export function telegramInbox(file: string, bot: string, config: TelegramConfig,
               if (dm.photo!==undefined) db.prepare('insert into telegram_photos values(?,?,?)').run(scope,turnId,dm.photo)
               if (part && !paired && (!dm.reply_to || part==='request'))
                 db.prepare('insert into telegram_pending_request values(?,?,?,?,?,?,?)').run(scope,id,dm.message_id,dm.user,sent,now+pairWindowMs,part)
-              if (config.pack!==commandCenterPack && dm.user!==ownerUser)
+              if (config.pack!==commandCenterPack && dm.user!==ownerUser) {
                 recordTelegramConversationMessage(db,baseScope,dm.user,dm.message_id,'incoming',dm.text,dm.at??now)
+                if (dm.reply_to && !dm.material && dm.photo===undefined)
+                  db.prepare('insert or ignore into telegram_conversation_reply_links values(?,?,?,?)').run(baseScope,dm.user,dm.message_id,dm.reply_to)
+              }
               queued = true
             }
           }

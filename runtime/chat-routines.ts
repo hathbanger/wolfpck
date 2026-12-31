@@ -71,6 +71,33 @@ export function routineOwnerOrigin(p: Pack, task: string, resource: 'team.consul
     and not exists(select 1 from kit_denials where member=r.member and resource in ('routine.chat',?))`,task,resource,resource,resource)[0]
 }
 
+/**
+ * The same for a run the owner started by hand: the message that opened it, if the routine's text was saved in the routine
+ * editor and still stands. Text an agent wrote, or a run that joined a waiting job, gives nothing.
+ */
+export function handRunOrigin(p: Pack, task: string) {
+  return p.rows(
+    `select run.id event,r.instruction from tasks lead
+      join roots job on job.id=lead.root and job.cancelled=0
+      join events run on run.task=lead.id and run.thread=lead.thread and run.author='owner' and run.kind='text'
+        and json_extract(run.body,'$.text')=lead.input
+      join chat_routines r on r.id=json_extract(run.body,'$.routineText') and r.member=lead.owner and r.thread=lead.thread
+        and r.instruction=lead.input and r.stopped=0
+      join tasks original on original.id=r.request_task and original.owner=r.member and original.thread=r.thread and original.parent is null
+      join roots source on source.id=original.root and source.cancelled=0
+      join events saved on saved.task=original.id and saved.thread=r.thread and saved.author='owner' and saved.kind='text'
+        and json_extract(saved.body,'$.text')=original.input and json_extract(saved.body,'$.ownerRoutineEditor')=1
+      join active_threads h on h.id=r.thread and h.owner=r.member and h.peer is null
+      join active_agents a on a.id=r.member
+      where lead.id=? and lead.parent is null and (select paused from pack)=0
+        and not exists(select 1 from groups where id=h.id)
+        and not exists(select 1 from hidden_messages where event in (run.id,saved.id))
+        and not exists(select 1 from kit_disabled where tool='routine.chat')
+        and not exists(select 1 from kit_denials where member=r.member and resource='routine.chat') limit 1`,
+    task,
+  )[0]
+}
+
 export function routineHandoffOrigin(p: Pack, task: string, resource: 'team.consult' | 'connections.send' = 'team.consult') {
   return routineOwnerOrigin(p,task,resource)
 }

@@ -1,3 +1,5 @@
+import { runRoutineNow } from '../runtime/routine-day.ts'
+import { sessionAllows } from '../runtime/toolkit/session-policy.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
@@ -59,6 +61,102 @@ test('Chief turns one blocked tool back on from the owner’s own words, and the
   const again=claim(pack,original.task.id)
   assert.equal((await invoke(pack,again.principal,'pack.query',{sql:'select 42 as fixture_count'})).outcome,'ok')
   assert.equal(center.rows("select 1 from events where task=? and json_extract(body,'$.permissionCase')=?",lead.task.id,item.case).length,1)
+})
+
+async function openSlackRepair(f:ReturnType<typeof fixture>) {
+  const {pack,worker,center,chief,claim,call,member}=f
+  const {chiefMessage}=await import('../runtime/command-center.ts')
+  startStream(pack)
+  await off(pack,member(pack,worker),'pack.query')
+  const work=claim(pack,pack.message(worker,'Check 42 fixture records.'))
+  const input={sql:'select 42 as fixture_count'}
+  const refused=await invoke(pack,work.principal,'pack.query',input)
+  assert.equal(refused.outcome,'denied')
+  pack.finish(work.task,'blocked')
+  readPlainly(center,plainGrant)
+  const text='Restore pack.query for Rook in Widgets and notify Slack UMORGAN to retry.'
+  const lead=claim(center,chiefMessage(center,chief.thread,uuid(),text,{ownerComposer:true,reportAuthorized:true,authenticatedDirectOwner:true}))
+  const opened=await call(center,lead.principal,{action:'request',pack:'Widgets',member:'Rook',invocation:refused.id})
+  assert.equal(opened.outcome,'ok',opened.summary)
+  const item=opened.data as Row
+  assert.equal(item.result,'fixed')
+  assert.ok(item.task,'the authorized notice belongs to a tracked Latch task')
+  return {item,work,input,lead}
+}
+
+test('Chief hands one verified member repair to Latch for an explicitly authorized Slack retry notice',async t=>{
+  const f=fixture(t),{w,pack,alpha,server,latch,claim,call,center}=f
+  const {installPermissionsResident}=await import('../runtime/workshop/permissions-resident.ts')
+  assert.deepEqual(installPermissionsResident(w),latch)
+  const {item,work,input,lead}=await openSlackRepair(f)
+  const job=claim(w,item.task)
+  assert.equal(job.task.owner,latch.member)
+  const notify=()=>call(w,job.principal,{action:'notify',case:item.case})
+  const status=async()=>((await call(w,job.principal,{action:'status',case:item.case})).data as Row).cases[0] as Row
+  const file=join(server,'server.sqlite'),config={team:'TTEST',pack:pack.id,thread:alpha,pairingHash:'0'.repeat(64),pairingExpires:1}
+  const inbox=slackInbox(file,config,'UMORGAN');t.after(()=>inbox.close())
+  const receive=(ts:string,root:string,user='UMORGAN')=>inbox.receive({channel:'DMORGAN',ts,root,user,text:'worked'})
+  receive('100.000001','100.000001')
+  inbox.accepted(inbox.queued()[0].key,uuid())
+  let received=0,available=false
+  const route:OutboundConnection={channel:'slack',scope:{pack:pack.id,thread:alpha},identity:'TTEST',
+    async resolve(recipient){return available ? inbox.connectedDMs().filter(dm=>dm.user===recipient).map(dm=>({id:dm.channel})) : []},
+    async send(destination,message){assert.equal(destination,'DMORGAN');assert.match(message,/pack.query grant for Rook/);received++;return '200.000001'}}
+  const resolve=connectedMessageResolver(()=>[route])
+  const broker=(loseAck:boolean)=>{
+    const send=connectedMessageSender(file,()=>[route],async request=>connectedDeliveryAuthorized(w,request))
+    bindDiagnostics(async(op,args,signal)=>{
+      if(op==='connectedMessageResolve')return resolve(args,signal!)
+      if(op!=='connectedMessageSend')throw Error('Unexpected fixture operation '+op)
+      const receipt=await send(args,signal!)
+      if(loseAck && receipt.state==='sent')throw Error('Fixture lost the broker acknowledgement')
+      return receipt
+    })
+  }
+  broker(false)
+  assert.equal(((await notify()).data as Row).state,'unavailable')
+  assert.equal(received,0)
+  available=true
+  assert.equal((await call(w,job.principal,{action:'notify',case:item.case,recipient:'UOTHER'})).outcome,'denied')
+  broker(true)
+  assert.notEqual((await notify()).outcome,'ok')
+  assert.equal(received,1)
+  broker(false) // New sender, same persisted receiving ledger.
+  const resent=await notify()
+  assert.equal(resent.outcome,'ok',resent.summary)
+  const delivered=(resent.data as Row).notification
+  assert.equal(delivered.state,'sent');assert.equal(delivered.reference,'200.000001');assert.ok(delivered.receipt)
+  assert.equal(((await notify()).data as Row).notification.receipt,delivered.receipt)
+  assert.equal(received,1)
+  assert.equal(receive('201.000001','100.000001'),'queued')
+  assert.equal(receive('202.000001','200.000001','UOTHER'),'ignored')
+  assert.equal((await status()).notification.retryObserved,false)
+  assert.equal(receive('203.000001','200.000001'),'queued')
+  const answered=await status()
+  assert.equal(answered.notification.retryObserved,true)
+  assert.equal(answered.notification.retry.reference,'203.000001')
+  assert.notEqual(answered.repairs[0].verification.state,'operation_verified')
+  center.finish(lead.task,'completed')
+  resumeUnblockedJobs(w,null)
+  const again=claim(pack,work.task.id)
+  assert.equal((await invoke(pack,again.principal,'pack.query',{sql:'select 7 as fixture_count'})).outcome,'ok')
+  assert.notEqual((await status()).repairs[0].verification.state,'operation_verified')
+  const retried=await invoke(pack,again.principal,'pack.query',input)
+  assert.equal(retried.outcome,'ok',retried.summary)
+  const verified=(await status()).repairs[0].verification
+  assert.equal(verified.state,'operation_verified')
+  assert.equal(verified.receipt,retried.id)
+})
+
+test('a revoked member grant cannot send a queued Slack retry notice',async t=>{
+  const f=fixture(t),{w,pack,worker,claim,call,member}=f
+  const {item}=await openSlackRepair(f)
+  await off(pack,member(pack,worker),'pack.query')
+  const job=claim(w,item.task)
+  let calls=0
+  bindDiagnostics(async()=>{calls++;throw Error('Revocation must stop the notice before the broker')})
+  assert.equal((await call(w,job.principal,{action:'notify',case:item.case})).outcome,'denied')
+  assert.equal(calls,0)
 })
 
 test('a fault inside Wolfpack goes to Latch with the owner’s screenshot, and no access changes',async t=>{
@@ -176,6 +274,21 @@ test('a denied Telegram guest gets in only from a card for that person and level
   assert.equal((notice.data as Row).notification.reference,'200');assert.equal(deliveries.length,1);assert.equal(deliveries[0].user,'101');assert.match(deliveries[0].text,/work access to Nova in Widgets/)
   assert.equal((await call(w,owner.principal,{action:'notify'})).outcome,'ok');assert.equal(deliveries.length,1)
   assert.equal(db.prepare("select count(*) n from connected_message_deliveries where state='sent'").get()!.n,1)
+  const caseId = (open.data as Row).case
+  const status = async () => ((await call(w, owner.principal, { action: 'status', case: caseId })).data as Row).cases[0]
+  const reply = (update: number, user: number, target?: number) => telegramUpdate({ update_id: update, message: {
+    message_id: 200 + update, from: { id: user, is_bot: false }, chat: { id: user, type: 'private' }, text: 'worked',
+    ...(target && { reply_to_message: { message_id: target } }),
+  } })!
+  assert.equal(inbox.receive(reply(2, 101, 199)), true)
+  assert.equal((await status()).notification.retryObserved, false)
+  assert.equal(inbox.receive(reply(3, 101, 200)), true)
+  // The transient turn-to-reply pointer is removed when the inbox answers the turn.
+  inbox.sent(3, '101')
+  const statusAfterReply = await status()
+  assert.equal(statusAfterReply.notification.retry.outcome, 'recipient_reported_success')
+  assert.equal(statusAfterReply.notification.retry.reference, '203')
+  assert.equal(statusAfterReply.repairs[0].verification.originalOperation, 'awaiting_retry')
 })
 
 test('looking, access that is already on, and an engineering handoff have distinct outcomes',async t=>{
@@ -795,4 +908,20 @@ test('an operator lane with owner transport flags has no task-local owner author
   assert.equal(principal.ownerExecution,false)
   assert.equal(principal.permissionsRole,undefined)
   assert.equal((await invoke(w,principal,pluginInventory,{})).outcome,'denied')
+})
+
+test('a routine run by hand leaves Latch its short tool list and an Alpha its role', (t) => {
+  const f = fixture(t)
+  const run = (p: Pack, member: string) => {
+    const input = { member, instruction: 'Restore the access that was reported', everyMinutes: 1440, firstAt: Date.now() + 86_400_000 }
+    const saved = createOwnerRoutine(p, input, Date.now(), false, true)
+    return f.claim(p, runRoutineNow(p, String(saved.id)).task).principal
+  }
+  const latch = run(f.w, f.latch.member)
+  assert.equal(latch.permissionsRole, 'resident')
+  assert.equal(latch.ownerExecution, true)
+  for (const tool of ['computer.terminal', 'github.create_issue', 'workspace.push'] as const)
+    assert.equal(sessionAllows(latch, tool), false, tool)
+  assert.equal(sessionAllows(latch, 'work.proof'), true)
+  assert.equal(run(f.pack, f.member(f.pack, f.alpha)).permissionsRole, 'alpha')
 })

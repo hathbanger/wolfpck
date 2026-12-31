@@ -5,6 +5,13 @@ import { openIdea } from '../oracle/ideas.ts'
 import { backdrops, type Backdrop } from '../oracle/backdrops.ts'
 import * as map from '../oracle/map.ts'
 import { showIdea } from '../oracle/opened.ts'
+import {
+  oracleSessionHistory,
+  oracleSessions,
+  sessionWorking,
+  startOracleSession,
+  strategistThread,
+} from '../oracle/sessions.ts'
 import { hasOracle, openOracle } from '../oracle/store.ts'
 import { packAlphaContacts } from '../command-center-home.ts'
 import { ownerEndsSide, showSide } from '../side-owner.ts'
@@ -75,10 +82,15 @@ function changeMap(store: Pack, input: z.infer<typeof change>) {
 }
 
 /** A message sent twice, as after a lost connection, is one message. */
-function tellStrategist(store: Pack, key: string, text: string): string {
-  const prior = store.rows('select result from commands where id=?', key)[0]
-  if (prior) return prior.result
-  const { thread } = oracleRow(store)!
+function tellStrategist(store: Pack, thread: string, key: string, text: string): string {
+  const prior = store.rows(
+    'select commands.result, tasks.thread from commands left join tasks on tasks.id=commands.result where commands.id=?',
+    key,
+  )[0]
+  if (prior) {
+    if (prior.thread !== thread) throw Error('That message request belongs to a different session.')
+    return prior.result
+  }
   const task = store.message(thread, text, false, undefined, false, undefined, undefined, undefined, {
     requestKey: key,
     peopleOwner: true,
@@ -89,16 +101,14 @@ function tellStrategist(store: Pack, key: string, text: string): string {
 
 const chatPage = 60
 
-const strategistWorks = (store: Pack) =>
-  store.rows("select 1 from tasks where thread=? and state in ('queued','running') limit 1", oracleRow(store)!.thread)
-    .length > 0
-
-function strategistChat(store: Pack, before?: number) {
-  const { thread, member } = oracleRow(store)!
+function strategistChat(store: Pack, thread: string, before?: number) {
+  const { member } = oracleRow(store)!
   const rows = store
     .rows(
       `select rowid seq,id,author,kind,json_extract(body,'$.text') text,at from events
-        where thread=?1 and kind in ('text','error') and author in ('owner','system',?2) and (?3 is null or rowid<?3) order by rowid desc limit ?4`,
+        where ${oracleSessionHistory} and kind in ('text','error') and author in ('owner','system',?)
+          and (?4 is null or rowid<?4) order by rowid desc limit ?`,
+      thread,
       thread,
       member,
       before ?? null,
@@ -108,7 +118,7 @@ function strategistChat(store: Pack, before?: number) {
   return {
     thread,
     entries: rows.map((row) => ({ ...row, author: row.author === member ? 'oracle' : row.author })),
-    working: strategistWorks(store),
+    working: sessionWorking(store, thread),
   }
 }
 
@@ -134,8 +144,10 @@ export async function oracleCommands(
   }
   const store = open
   if (!store) throw Error('This Pack’s Oracle is off.')
+  const session = () => strategistThread(store, a.session === undefined ? undefined : uid(a.session))
   switch (action) {
-    case 'oracleMap':
+    case 'oracleMap': {
+      const sessions = oracleSessions(store)
       return {
         ...setting(host, store),
         goals: map.listGoals(store),
@@ -153,8 +165,15 @@ export async function oracleCommands(
               where exists(select 1 from tasks t where t.thread=s.thread and t.state in ('queued','running'))`,
           )
           .map((row) => row.id),
-        talking: strategistWorks(store),
+        talking: sessions.some((session) => session.working),
+        sessions,
       }
+    }
+    case 'oracleSession': {
+      const key = uid(a.key)
+      const source = a.source === undefined ? undefined : uid(a.source)
+      return store.tx(() => ({ thread: startOracleSession(store, key, source) }))
+    }
     case 'oracleIdea':
       return showIdea(store, uid(a.id))
     case 'oracleHistory':
@@ -170,14 +189,14 @@ export async function oracleCommands(
     }
     case 'oracleChat': {
       const from = z.number().int().min(0).optional().parse(a.from)
-      if (a.idea === undefined) return strategistChat(store, from)
+      if (a.idea === undefined) return strategistChat(store, session(), from)
       const { side } = map.ideaById(store, uid(a.idea))
       return side ? showSide(store, side, from) : { entries: [], state: 'resting' }
     }
     case 'oracleMessage': {
       const key = uid(a.key)
       const text = rt.str(a.text)
-      if (a.idea === undefined) return store.tx(() => ({ task: tellStrategist(store, key, text) }))
+      if (a.idea === undefined) return store.tx(() => ({ task: tellStrategist(store, session(), key, text) }))
       return store.tx(() => ({
         task: ownerToSide(store, openIdea(store, uid(a.idea)), key, text, { peopleOwner: true, connectedOwner: false }),
       }))
@@ -189,7 +208,7 @@ export async function oracleCommands(
       }
       for (const { root } of store.rows(
         "select root from tasks where thread=? and state in ('queued','running')",
-        oracleRow(store)!.thread,
+        session(),
       )) {
         store.cancel(root)
         rt.engine.stop(store, root)

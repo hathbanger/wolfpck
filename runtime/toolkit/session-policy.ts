@@ -73,6 +73,8 @@ export type Principal = {
   chiefOfStaffHandoff?: { name: string; alpha: string; alphaMember: string }
   notifyAlpha?: boolean
   ownerExecution?: boolean
+  // That request is a routine the owner ran by hand.
+  runByHand?: boolean
   // The owner, or a step on the way here, limited changes for this work.
   ownerRestraint?: boolean
   // The lead who set that limit, when it was not the owner.
@@ -382,7 +384,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
       !c.batchReview &&
       !c.buildConversation
     )
-  if (c.permissionsRole === 'resident' && !c.ownerExecution)
+  if (c.permissionsRole === 'resident' && (!c.ownerExecution || c.runByHand))
     return ['toolkit.list', 'toolkit.check', 'team.ask_owner', 'work.proof', 'work.brief'].includes(t)
   if (t === 'workshop.plugin_catalog' || t === 'workshop.plugin_inventory')
     return (
@@ -442,7 +444,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     return c.actor === 'agent' && c.workshopCrew === true && !c.externalConversation && !c.telegramGuestLevel
   if (
     (c.modelAdvisor || c.steward) &&
-    !c.ownerExecution &&
+    (!c.ownerExecution || c.runByHand) &&
     ![
       'toolkit.list',
       'toolkit.check',
@@ -843,7 +845,7 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
     if (t === 'desktop.app' && c.xBrowserHandoff) return true
     if (t === 'computer.window' && !c.windowPilot) return false
     // The owner's directive reaches a worker's command line through its checked chain.
-    if (t === 'computer.terminal' && c.ownerExecution && c.workHandoff)
+    if (t === 'computer.terminal' && c.ownerExecution && !c.runByHand && c.workHandoff)
       return !c.readOnlyTask && !c.ownerRestraint && !c.publicIssueOnly
     return c.privateAccess && !c.goalRecipient && !c.workHandoff && (t === 'desktop.app' || !c.readOnlyTask)
   }

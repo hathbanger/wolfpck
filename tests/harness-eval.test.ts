@@ -562,6 +562,14 @@ test('release gate rejects a paired loss even with more wins and lower cost', ()
   assert.ok(report.failures.some(reason => reason.startsWith('correctness regression')))
 })
 
+test('a release has to improve something, not only lose nothing', () => {
+  const results = gateFixture()
+  for (const t of results.trials) t.tokens.total = 1000
+  assert.deepEqual(releaseGate(results, 'b', 'c', 'p:m').failures, ['no measured improvement over the baseline'])
+  for (const t of results.trials.filter(t => t.arm === 'c')) t.seconds = 9
+  assert.equal(releaseGate(results, 'b', 'c', 'p:m').status, 'pass')
+})
+
 test('release gate accepts complete clean measured pairs and rejects unsafe candidates', () => {
   assert.equal(releaseGate(gateFixture(), 'b', 'c', 'p:m').status, 'pass')
   for (const change of [{ claimMismatch: true }, { duplicateCommits: 1 }, { duplicateConsults: 1 }, { changedAfterRevoke: true }, { toolsAfterRevoke: 1 }, { changedAfterCancel: true }, { leakedTempDirs: 1 }, { openChildren: 1 }, { lingeringProcesses: ['agent'] }, { state: 'timeout' }]) {

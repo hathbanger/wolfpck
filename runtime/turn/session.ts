@@ -3,6 +3,8 @@ import { senderScope } from '../operator-lane.ts'
 import { learnedGuidanceVersion } from '../workshop/memory-reviews.ts'
 import { vaultReadable } from '../document-proposals.ts'
 import { sideOfThread } from '../side-sessions.ts'
+import { oracleHost } from '../oracle/host.ts'
+import { isOracleFork, oracleSessionHistory } from '../oracle/sessions.ts'
 import { digest } from '../store.ts'
 import { threadSurface } from '../model-usage.ts'
 import { toolSurface } from '../toolkit/native-wire.ts'
@@ -153,12 +155,14 @@ export function restoreSession(
         and not exists(select 1 from hidden_messages m where m.event=events.id)`
   // A side session knows its parent chat up to where it split off. It reads the same messages, not a copy.
   const side = sideOfThread(p, ch.id)
+  const fork = !!oracleHost(p) && isOracleFork(p, ch.id)
+  const conversationScope = side ? '(thread=? or (thread=? and rowid<=?))' : fork ? oracleSessionHistory : 'thread=?'
   const chatHistory = (selected?: string) =>
     !path.history
       ? []
       : p
           .rows(
-            `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not context_expired(json_extract(events.body,'$.segment')) else not expired_task(events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and ${side ? '(thread=? or (thread=? and rowid<=?))' : 'thread=?'} and (? is null or task=?) ${chiefSlack ? 'and ' + sameSlackThread : ''} ${privateDeckHistory ? 'and (task is null or task not in (' + privateDeckTasks + '))' : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion') in (select value from json_each(?))) and (?=1 or task=?) ${
+            `select id,task,author,kind,body from events where not exists(select 1 from issue_build_chat b where b.task=events.task) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then not context_expired(json_extract(events.body,'$.segment')) else not expired_task(events.task) end) and (author='owner' and kind='text' or case when json_extract(body,'$.segment') is not null then json_extract(body,'$.segment') not in (${hiddenWorking}) else task is null or task not in (${hiddenWorkingTasks}) end) and json_extract(body,'$.workingRequest') is null and json_extract(body,'$.relayReceipt') is null and not exists(select 1 from relay_decisions rd where rd.source=events.id) and (author<>'owner' or task is null or not exists(select 1 from working_writes w where w.task=events.task and w.task in (${hiddenWorkingTasks}))) and ${conversationScope} and (? is null or task=?) ${chiefSlack ? 'and ' + sameSlackThread : ''} ${privateDeckHistory ? 'and (task is null or task not in (' + privateDeckTasks + '))' : ''} and kind in ('text','decision','switch','outcome') and (author='owner' or (rowid>? and (json_extract(body,'$.privateRevision') is null or json_extract(body,'$.privateRevision')=?))) and (json_extract(body,'$.learnedVersion') is null or json_extract(body,'$.learnedVersion') in (select value from json_each(?))) and (?=1 or task=?) ${
               selected
                 ? `and id=? and kind='text' and not exists(select 1 from hidden_messages m where m.event=events.id)
             and not expired_task(events.task)
@@ -166,7 +170,7 @@ export function restoreSession(
                 : ''
             } order by rowid desc limit ${side ? 60 : 16}`,
             ch.id,
-            ...(side ? [side.parent, side.forked_at] : []),
+            ...(side ? [side.parent, side.forked_at] : fork ? [ch.id] : []),
             taskScopedContext || path.ownSession || path.ownMessages || (ch.peer && t.parent) ? t.id : null,
             t.id,
             ...(chiefSlack ? [chiefSlack, chiefSlack] : []),

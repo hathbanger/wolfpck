@@ -3,12 +3,14 @@ import test, { type TestContext } from 'node:test'
 import { createOwnerRoutine } from '../runtime/owner-routines.ts'
 import { runRoutineNow } from '../runtime/routine-day.ts'
 import { useSharingReader } from '../runtime/authority/sharing.ts'
+import { connectedAllowed } from '../runtime/extensions/connected.ts'
 import { ownerStartsSide, showSide } from '../runtime/side-owner.ts'
 import { stopSide } from '../runtime/side-sessions.ts'
 import { endSide, ownerToSide, tickSides, wakeSides } from '../runtime/side-work.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal } from '../runtime/toolkit/host.ts'
 import { ownerExecution } from '../runtime/toolkit/owner-execution.ts'
+import { sessionAllows } from '../runtime/toolkit/session-policy.ts'
 import { leadNote } from '../runtime/turn/request-prompt.ts'
 import { ownerLimit } from './fixtures/sharing-reader.ts'
 import { sideFixture, type Call, type Step } from './fixtures/side-session.ts'
@@ -210,6 +212,63 @@ test('a routine saved and run by hand meanwhile does not hold back a handoff', a
     const sent = await f.consult(call, { mode: 'assign', note: 'Look at it' })
     assert.equal(sent.outcome, 'ok', sent.summary)
     f.p.cancel(f.task(run).root)
+    await f.sleep(call)
+    return 'Proof has it.'
+  })
+})
+
+test('a routine run by hand gives a teammate what the owner saved, while that still stands', async (t) => {
+  for (const change of ['none', 'agent wrote it', 'hidden', 'cancelled', 'stopped'] as const) {
+    const f = team(t)
+    const member = f.p.one('select owner from threads where id=?', f.thread).owner
+    const input = { member, instruction: asked, everyMinutes: 1440, firstAt: Date.now() + 86_400_000 }
+    const saved = createOwnerRoutine(f.p, input, Date.now(), false, change !== 'agent wrote it')
+    const request = f.p.one('select request_task id from chat_routines where id=?', saved.id).id
+    const { task } = runRoutineNow(f.p, String(saved.id))
+    let child = ''
+    await f.run(async (call) => {
+      const sent = await f.consult(call, { mode: 'assign', note: 'Look at it' })
+      assert.equal(sent.outcome, 'ok', sent.summary)
+      child = sent.data.child
+      return 'Proof has it.'
+    })
+    if (change === 'hidden') f.p.run('insert into hidden_messages(event) select id from events where task=?', request)
+    if (change === 'cancelled')
+      f.p.run('update roots set cancelled=1 where id=(select root from tasks where id=?)', request)
+    if (change === 'stopped') f.p.run('update chat_routines set stopped=1 where id=?', saved.id)
+    const given = change === 'none'
+    const principal = agentPrincipal(f.p, f.task(child), crypto.randomUUID())
+    assert.equal(!!ownerExecution(f.p, f.task(task), false), given, change)
+    assert.equal(!!ownerExecution(f.p, f.task(child), false), given, change)
+    assert.equal(connectedAllowed(principal, true), given, change)
+    assert.ok(!principal.ownerPeople, 'it is not a message the owner typed')
+    assert.equal(sessionAllows(principal, 'computer.terminal'), false, 'a scheduled run hands on no terminal either')
+    const steward = { ...agentPrincipal(f.p, f.task(task), crypto.randomUUID()), steward: true }
+    assert.equal(sessionAllows(steward, 'computer.terminal'), false)
+    assert.equal(sessionAllows(steward, 'github.create_issue'), false)
+    if (given) {
+      const typed = { runByHand: false }
+      assert.equal(sessionAllows({ ...principal, ...typed }, 'computer.terminal'), true, 'only the mark holds it back')
+      assert.equal(sessionAllows({ ...steward, ...typed }, 'computer.terminal'), true)
+    }
+  }
+})
+
+test('a side session started from a run by hand keeps to the rights of that run', async (t) => {
+  const f = team(t)
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  const input = { member, instruction: asked, everyMinutes: 1440, firstAt: Date.now() + 86_400_000 }
+  runRoutineNow(f.p, String(createOwnerRoutine(f.p, input, Date.now(), false, true).id))
+  await f.run(async (call) => {
+    const started = await call('work.side', { action: 'start', goal })
+    assert.equal(started.outcome, 'ok', started.summary)
+    return 'Started.'
+  })
+  await f.run(async (call) => {
+    const { child } = (await f.consult(call, { mode: 'assign', note: 'Look at it' })).data
+    const principal = agentPrincipal(f.p, f.task(child), crypto.randomUUID())
+    assert.equal(connectedAllowed(principal, true), true)
+    assert.equal(sessionAllows(principal, 'computer.terminal'), false)
     await f.sleep(call)
     return 'Proof has it.'
   })

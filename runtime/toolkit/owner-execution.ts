@@ -1,4 +1,4 @@
-import { routineOwnerOrigin } from '../chat-routines.ts'
+import { handRunOrigin, routineOwnerOrigin } from '../chat-routines.ts'
 import { chiefAssignmentOrigin } from '../command-center.ts'
 import { chainBriefs } from '../lead-brief.ts'
 import { ownerSinceFork, sideOfJob } from '../side-origin.ts'
@@ -15,6 +15,8 @@ export type OwnerExecution = {
   event: string
   instructions: string[]
   delegated: boolean
+  // It rests on a routine the owner ran by hand, which gives no more than its scheduled run.
+  byHand?: true
   updates: { event: string; revision: number; text: string }[]
 }
 
@@ -78,6 +80,7 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
     const own = scope(origin.event, [...origin.instructions, String(input), ...step])
     return {
       ...own,
+      ...(origin.byHand && { byHand: true as const }),
       briefs: [...origin.briefs, ...own.briefs],
       // The session has the rights of the job that started it, as its main chat has. What the owner writes later reaches
       // it word for word in its prompt. A teammate working for it does not see those chats, so it is held to them here.
@@ -102,6 +105,9 @@ export function ownerExecution(p: Pack, task: Row, scheduled: boolean): OwnerExe
   }
   const owner = privateOwnerRequest(p, lead)
   if (owner && (!child || owner.id === child.request)) return scope(owner.id, [owner.input, ...step], !!child)
+  const byHand = handRunOrigin(p, lead)
+  if (byHand && (!child || byHand.event === child.request))
+    return { ...scope(byHand.event, [byHand.instruction, ...step], !!child), byHand: true }
   const chief = chiefAssignmentOrigin(p, lead)
   if (chief?.signedOwner && (!child || chief.event === child.request))
     return scope(chief.event, [chief.original, chief.request, ...step])

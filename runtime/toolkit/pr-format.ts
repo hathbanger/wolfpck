@@ -8,7 +8,7 @@ import ignore from 'ignore'
 import { parse as parseYaml } from 'yaml'
 import { editablePath } from './github-repository.ts'
 import { confinedText, editableFileLimit, safeFile, safeJson } from './sources.ts'
-import { KitError, scrub, type Row } from './contracts.ts'
+import { failure, KitError, scrub, type Row } from './contracts.ts'
 
 const unsupported = (reason: string) => new KitError('setup_required', reason)
 const sources = /\.(?:[cm]?[jt]sx?|s?css|json5?|ya?ml)$/i
@@ -165,7 +165,7 @@ async function formatPaths(work: string, paths: string[], signal: AbortSignal, h
         throw new KitError('failed','The installed formatter changed more than the verified formatting of '+path+'.')
       if (await format(formatted,settings) !== formatted) throw new KitError('failed','Prettier could not verify '+path+'.')
       if (!hidesTheSameText(raw,formatted)) {
-        if (!automatic) throw new KitError('conflict','Formatting '+path+formattingWouldReveal)
+        if (!automatic) throw failure('pr-format-protected-text','Formatting '+path+formattingWouldReveal,'conflict')
         checks.push('Formatting left to repository CI for '+path+' because it would reveal protected text.')
         continue
       }

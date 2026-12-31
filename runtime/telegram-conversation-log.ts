@@ -7,6 +7,10 @@ export const telegramConversationLog = `
     text text not null, at integer not null,
     primary key(scope,user,message)
   ) without rowid;
+  create table if not exists telegram_conversation_reply_links(
+    scope text not null, user text not null, message integer not null, reply_to integer not null,
+    primary key(scope,user,message)
+  ) without rowid;
 `
 
 export function recordTelegramConversationMessage(db: DatabaseSync, scope: string, user: string,

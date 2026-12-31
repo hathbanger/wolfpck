@@ -553,6 +553,7 @@ export function agentPrincipal(
     workshopMember: workshopOf(p) === p,
     permissionsRole: execution?.delegated && workshopOf(p) ? 'observer' : permissionsRole(p,task),
     ownerExecution: !!execution,
+    runByHand: !!execution?.byHand,
     ownerRestraint: !!execution && restrainsChanges(execution),
     leadLimit,
     ownerMerge: !telegram && !c.grouped && !care && !issueBuild && !batchReview && !batchRepair && mayAskToMerge(ownerWords(p,c),!!schedule),

@@ -148,6 +148,8 @@ export type FailureReason =
   | 'test-file-absent'
   | 'test-not-selected'
   | 'type-errors'
+  | 'pr-format-protected-text'
+  | 'pr-edit-protected-text'
 export class KitError extends Error {
   outcome: z.infer<typeof envelope>['outcome']
   readonly reason?: 'grant'|'context'
@@ -165,8 +167,8 @@ export class KitError extends Error {
     this.refusal = refusal
   }
 }
-export function failure(code: FailureReason, message: string) {
-  return Object.assign(new KitError('failed', message), { code })
+export function failure(code: FailureReason, message: string, outcome: KitError['outcome'] = 'failed') {
+  return Object.assign(new KitError(outcome, message), { code })
 }
 export function deny(): never {
   throw new KitError('denied', 'Access is unavailable for this membership.')

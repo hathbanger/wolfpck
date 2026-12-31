@@ -27,6 +27,7 @@ function readChat(value: Row, idea: string | undefined): Chat {
 export function Talk({
   pack,
   idea,
+  session,
   name,
   openers = [],
   placeholder,
@@ -34,19 +35,23 @@ export function Talk({
 }: {
   pack: string
   idea?: string
+  session?: string
   name: string
   openers?: string[]
   placeholder: string
   /** Something was sent or stopped, so the map may change. */
   changed: () => void
 }) {
-  const place = pack + (idea ?? '')
+  const place = `${pack}:${idea ? `idea:${idea}` : `oracle:${session ?? ''}`}`
   const [text, setText] = useState(drafts.get(place) ?? '')
   const [failed, setFailed] = useState('')
   const [older, setOlder] = useState<Row[]>([])
   const [reached, setReached] = useState<number | null>()
   const [thinking, setThinking] = useState(false)
-  const read = useCallback((): Promise<Row> => api.command('oracleChat', { pack, idea }), [pack, idea])
+  const read = useCallback(
+    (): Promise<Row> => api.command('oracleChat', { pack, idea, session }),
+    [pack, idea, session],
+  )
   const { value, error, again } = useBeat(read, thinking ? 1_500 : 10_000)
   const chat = useMemo(() => value && readChat(value, idea), [value, idea])
   const working = !!chat?.working
@@ -84,7 +89,7 @@ export function Talk({
     if (!said) return
     if (last.current.text !== said) last.current = { text: said, key: crypto.randomUUID() }
     atEnd.current = true
-    if (await act(() => api.command('oracleMessage', { pack, idea, text: said, key: last.current.key }))) {
+    if (await act(() => api.command('oracleMessage', { pack, idea, session, text: said, key: last.current.key }))) {
       last.current = { text: '', key: '' }
       if (words === text) write('')
     }
@@ -99,7 +104,7 @@ export function Talk({
     atEnd.current = false
     try {
       const from = idea ? Math.max(0, earlier! - 60) : earlier!
-      const page = readChat(await api.command('oracleChat', { pack, idea, from }), idea)
+      const page = readChat(await api.command('oracleChat', { pack, idea, session, from }), idea)
       // An idea's chat is read from a point to its end, the strategist's in pages.
       setOlder((now) => (idea ? page.entries : [...page.entries, ...now]))
       setReached(page.earlier ?? null)
@@ -192,7 +197,7 @@ export function Talk({
           }}
         />
         {working && !text.trim() ? (
-          <Button type="button" onClick={() => void act(() => api.command('oracleStop', { pack, idea }))}>
+          <Button type="button" onClick={() => void act(() => api.command('oracleStop', { pack, idea, session }))}>
             Stop
           </Button>
         ) : (

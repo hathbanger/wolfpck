@@ -170,6 +170,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case oracleIdea
     case oracleMap
     case oracleMessage
+    case oracleSession
     case oracleSetting
     case oracleStop
     case ownerInputState

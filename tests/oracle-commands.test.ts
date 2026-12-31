@@ -33,7 +33,7 @@ function start(t: TestContext, answer = 'ANSWER') {
 
 test('every Oracle command is for admin devices only', () => {
   const names = [...commandNames(() => true)].filter((name) => name.startsWith('oracle'))
-  assert.equal(names.length, 8)
+  assert.equal(names.length, 9)
   for (const name of names) assert.equal(commandSpec(name)?.role, 'admin', name)
 })
 

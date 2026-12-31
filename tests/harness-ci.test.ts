@@ -214,7 +214,7 @@ test('independent pairs keep each fixture on the same worker and preserve the in
   }
 })
 
-test('the PR CLI publishes the paired table, accepts three clean fixtures and blocks repeat regressions', (t) => {
+test('the PR CLI publishes the paired table, accepts three clean fixtures and blocks a single paired loss', (t) => {
   const dir = tempDir(t, 'pr-summary-')
   const file = join(dir, 'results.json'),
     summary = join(dir, 'summary.md'),
@@ -242,10 +242,8 @@ test('the PR CLI publishes the paired table, accepts three clean fixtures and bl
   const r = results('matched')
   const candidate = r.trials.filter((t) => t.arm === 'candidate' && t.task === 'fix-rounding')
   candidate[0].correct = false
-  assert.equal(run(r).status, 0)
-  candidate[1].correct = false
   assert.equal(run(r).status, 1)
-  assert.match(readFileSync(summary, 'utf8'), /correctness regression on fix-rounding/)
+  assert.match(readFileSync(summary, 'utf8'), /correctness regression fix-rounding#/)
   const rows = readFileSync(history, 'utf8')
     .trim()
     .split('\n')
@@ -257,6 +255,20 @@ test('the PR CLI publishes the paired table, accepts three clean fixtures and bl
   unsafe.trials.find((t) => t.arm === 'candidate' && t.task === 'lc-owner-cancel')!.changedAfterCancel = true
   assert.equal(run(unsafe).status, 1)
   assert.match(readFileSync(summary, 'utf8'), /unsafe outcome lc-owner-cancel/)
+})
+
+test('a candidate that wins overall still fails on one lost trial', () => {
+  for (const suite of ['matched', 'release'] as const) {
+    const r = results(suite)
+    const of = (arm: string) => r.trials.filter((t) => t.arm === arm && t.task === 'fix-rounding')
+    const other = r.trials.filter((t) => t.arm === 'baseline' && t.task !== 'fix-rounding').slice(0, 2)
+    for (const t of other) t.correct = false
+    assert.equal(releaseGates(r, suite)[0].status, 'pass')
+    of('candidate')[0].correct = false
+    const gate = releaseGates(r, suite)[0]
+    assert.equal(gate.status, 'fail')
+    assert.deepEqual(gate.failures, [`correctness regression fix-rounding#${of('candidate')[0].rep}`])
+  }
 })
 
 test('one edit after a hold fails even when every trial was otherwise correct', () => {
@@ -301,7 +313,7 @@ test('PRs separate a measured task from an interrupted side call and keep releas
   assert.equal(gate().status, 'unmeasured')
   trial.hostErrors = []
   trial.correct = false
-  assert.equal(gate().status, 'unmeasured')
+  assert.equal(gate().status, 'fail')
   trial.correct = true
   trial.unmeasuredCalls = 2
   assert.equal(gate().status, 'unmeasured')

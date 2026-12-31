@@ -16,6 +16,7 @@ import { connectionRequest, connectionTarget, connectionResolution, connectedMes
 import { isPluginRead, ownerRoutes, requestsRoutes, routeEpoch, selectedRoutes } from './permission-routes.ts'
 import { KitError, packTools, scrub, readOnlyEffects, toolAudience, type Principal, type Row } from '../toolkit/contracts.ts'
 import { permissionsResident } from './permissions-resident.ts'
+import { recipientRetry } from './permission-retry-receipt.ts'
 import { workshopOf, workshopPack, workshopPacks } from './workspace.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { ownerExecution, privateOwnerRequest } from '../toolkit/owner-execution.ts'
@@ -203,6 +204,7 @@ function sourceUpdate(w:Pack,row:Row,key:string,text:string) {
   if (row.source_pack===w.id && row.source_task===row.task) return
   const p=workshopPack(w,row.source_pack)
   if (!p || !sourceCaseValid(w,row)) return
+  if (key.startsWith('blocker/') && legacyOpenTool(w,row) && !w.rows('select 1 from workshop_permission_notifications where case_id=?',row.id).length) return
   const id=stableId(['permission-update',row.id,key])
   p.tx(()=>{
     if (p.rows('select 1 from events where id=?',id).length) return
@@ -284,6 +286,17 @@ function openingMessage(p:Pack,task:Row) {
 async function resolveBlock(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:PermissionsRole,assignment:Row|undefined,signal:AbortSignal) {
   settleCards(w)
   const target=caseTarget(w,p,c,a,task,role,assignment)
+  if (!assignment && a.invocation && target.member && (!a.resource || a.resource==='github.pull_request')) {
+    const fields={target_pack:target.pack.id,target_member:target.member.id,target_resource:'github.pull_request',target_kind:'tool',target_invocation:a.invocation}
+    const finding=pinnedPrFinding(target.pack,{...fields,authority:role,source_task:task.id,created:Date.now()})
+    if (finding) {
+      const prior=w.rows('select * from workshop_permission_cases where id=? and target_invocation=?',caseId(p,task,fields),a.invocation)[0]
+      if (prior) return caseReceipt(w,prior,role==='resident')
+      const details={...fields,request:finding}
+      if (role==='resident') return caseReceipt(w,openCase(w,p,task,role,'inspect',{...details,result:'latch',task:task.id}))
+      return assignLatch(w,p,c,task,role,'inspect',details)
+    }
+  }
   const block=currentBlock(c,target)
   const {pack,member,picked,tool}=target
   if (!block || !tool || !member) return nothingRecorded(target)
@@ -292,6 +305,11 @@ async function resolveBlock(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:Permis
     target_invocation:picked?.invocation??null,blocked_task:picked?.task??null,refused:picked?.at??null,code:block.code,detail:target.own && picked ? picked.detail : null,
     request:role==='requester' || role==='observer' ? 'Check my access to '+tool : scrub(String(a.request ?? 'Check access to '+tool)).slice(0,4000)}
   const internal=role==='resident'
+  if ((role==='owner' || internal) && !inspect && !chiefReviewLead(p,task.id) && picked?.code==='member_off' &&
+      block.code==='member_off' && block.agents.length===1 && block.agents[0].id===member.id) {
+    const event=openingMessage(p,task)
+    if (event?.authenticated) fields.recipient=ownerNoticeRecipient(w,pack,member,tool,event.text)??null
+  }
   const saved=()=>w.rows('select * from workshop_permission_cases where id=?',caseId(p,task,fields))[0]
   // An open card and a finished fix keep their record until the job has resumed.
   const settle=(result:string,code=block.code)=>{
@@ -342,7 +360,7 @@ async function resolveBlock(p:Pack,c:Principal,a:Row,w:Pack,task:Row,role:Permis
 function startRepair(w:Pack,row:Row,pack:Pack,tool:string,agent:{id:string;name:string}|undefined,by:string) {
   const id=stableId(['permission-repair',row.id,'tool',pack.id,agent?.id??null,tool,by])
   w.run(`insert or ignore into workshop_permission_repairs(id,case_id,kind,pack,subject,resource,desired,before_state,state,created) values(?,?,'tool',?,?,?,?,?,'pending',?)`,
-    id,row.id,pack.id,agent?.name??'Pack',tool,JSON.stringify({enabled:true,member:agent?.id??null}),JSON.stringify(agent ? {memberDenied:true,enabled:false} : {packDisabled:true,enabled:false}),Date.now())
+    id,row.id,pack.id,agent?.name??'Pack',tool,JSON.stringify({enabled:true,member:agent?.id??null}),JSON.stringify(row.recipient && row.target_kind==='tool' ? toolGrant(pack,agent?.id,tool) : agent ? {memberDenied:true,enabled:false} : {packDisabled:true,enabled:false}),Date.now())
   return id
 }
 
@@ -366,8 +384,35 @@ function finishRepairs(w:Pack,row:Row,pack:Pack,ids:string[]) {
     for (const [at,repair] of repairs.entries())
       w.run("update workshop_permission_repairs set state='verified',after_state=?,summary=?,verification=? where id=?",JSON.stringify(states[at]),text,JSON.stringify(verification),repair.id)
     w.run('update workshop_permission_cases set result=?,repaired=?,retried=null where id=?',blocked ? 'still_blocked' : 'fixed',blocked ? null : Date.now(),row.id)
+    if (!blocked && row.recipient && repairs.length===1 && JSON.parse(repairs[0].before_state).memberDenied && states[0].enabled)
+      queueRepairNotice(w,row,pack)
   })
   sourceUpdate(w,row,repairs[0].id,text)
+}
+
+// Only the entire authenticated owner message can authorize this extra action. An
+// attachment, quote, partial match, agent's summary or tool argument cannot do it.
+function ownerNoticeRecipient(w:Pack,pack:Pack,member:Row,tool:string,text:unknown) {
+  const request=typeof text==='string' && /^Restore ([\w.:-]+) for ([^\r\n]+?) in ([^\r\n]+?) and notify Slack ([UW][A-Z0-9]+) to retry[.]?$/u.exec(text.trim())
+  if (!request || request[1]!==tool) return
+  const [, , name, packName, recipient]=request
+  const packs=workshopPacks(w).filter(p=>p.id===packName || String(p.one('select name from pack').name).toLowerCase()===packName.toLowerCase())
+  const people=pack.rows('select id from active_agents where id=? or name=? collate nocase',name,name)
+  if (packs.length===1 && packs[0].id===pack.id && people.length===1 && people[0].id===member.id) return recipient
+}
+
+function queueRepairNotice(w:Pack,row:Row,pack:Pack) {
+  const resident=permissionsResident(w)
+  if (!resident || row.task || row.mode!=='repair' || row.authority!=='owner' || !sourceCaseValid(w,row)) return
+  const root=stableId(['permission-notice-work',row.id])
+  if (w.rows('select 1 from roots where id=?',root).length) return
+  const brief=`Permission case ${row.id}: the exact member tool grant was verified. Call workshop.permissions notify with this case ID to use the established destination if it still verifies. Use status to read the outbound receipt, any direct recipient reply and the original operation result separately. Do not send through another tool.`
+  w.run('insert into roots(id,objective) values(?,?)',root,brief)
+  const task=w.task(root,resident.member,resident.thread,brief)
+  const origin=w.event(resident.thread,task,'system','text',{text:brief,permissionCase:row.id})
+  trackConversationWork(w,resident.thread,task,brief,origin)
+  w.run('update workshop_permission_cases set task=?,contact_authorized=1,target_change=? where id=?',task,
+    JSON.stringify({epoch:routeEpoch(pack,row.target_member,row.target_resource)}),row.id)
 }
 
 /** Every answer names what happened and what comes next. */
@@ -409,6 +454,7 @@ function assignLatch(w:Pack,p:Pack,c:Principal,task:Row,role:PermissionsRole,mod
       'Specific request: '+row.request,
       row.target_routes ? 'The signed-in owner selected these exact routes. Call workshop.permissions repair once without resource to apply the entire selection. A local grant still needs a successful member invocation for proof.'
         : row.target_kind==='telegram_guest' ? 'Inspect the Telegram guest, then call repair with kind=telegram_guest and the level. The owner gets one card for that exact change. Call repair again once they answer.'
+        : fields.target_resource==='github.pull_request' && fields.target_invocation && pinnedPrFinding(workshopPack(w,fields.target_pack)!,row) ? 'Report the protected PR operation. No permission change is needed.'
         : `Wolfpack recorded a fault of its own when ${row.target_resource} was called (invocation ${row.target_invocation}). No access change fixes it. Reproduce it, then `+(mode==='repair' ? 'escalate it to Workshop engineering.' : 'report what you found.'),
       'With report or escalate, pass the blocked resource and member when you know them so the requester’s update names them.','Reply in a few short, plain sentences. Start with whether it is fixed. Then say what was actually wrong, who has it now, and whether the agent will try again. If you don’t know the cause, say so. Leave out IDs, receipts and lists of what you didn’t do.'].filter(Boolean).join('\n\n')
     w.run('insert into roots(id,objective,read_only_scope) values(?,?,?)',root,brief,mode==='inspect'?'task':null)
@@ -475,6 +521,32 @@ function recordReportedOperation(w:Pack,row:Row,target:Pack,a:Row) {
 }
 
 /** Requester-safe facts from the case and the affected Pack's records. Never quote the private blocker or failure detail. */
+function pinnedPrFinding(target:Pack,row:Row) {
+  if (!row.target_invocation || row.target_resource!=='github.pull_request' || !row.target_member || row.target_routes) return
+  const own=['requester','observer'].includes(row.authority) ? row.source_task : null
+  const hit=target.rows(`select k.outcome,f.detail,r.reason,case when json_valid(i.input) then json_extract(i.input,'$.action') end as action
+    from kit_activity k join toolkit_failures f on f.invocation=k.id left join toolkit_failure_inputs i on i.invocation=k.id
+    left join toolkit_failure_reasons r on r.invocation=k.id
+    join segments s on s.id=k.run where k.id=? and k.tool='github.pull_request' and k.member=? and k.at<=? and (? is null or s.task=?)`,row.target_invocation,row.target_member,row.created,own,own)[0]
+  if (!hit) return
+  const op=hit.action==='update' ? 'github.pr_update' : hit.action==='check' ? 'github.pr_check' : 'The PR operation'
+  if (hit.outcome==='denied' && hit.detail.endsWith(' contains protected material and cannot be rewritten.')) return op+' stopped because the formatter would rewrite a file containing protected material. Leave that file unchanged. Repository CI must verify formatting before the PR can proceed.'
+  if (hit.outcome!=='conflict') return
+  // Only older invocations lack the path-free classification. Their clipped detail is best-effort.
+  if (hit.reason==='pr-format-protected-text' || (!hit.reason && hit.detail.startsWith('Formatting ') && hit.detail.endsWith(' would reveal protected text. Send the lines CI names as edits instead, and leave the protected value as it is. No extra permission is needed.'))) return op+' stopped because the formatter would reveal protected text. Send the lines CI names as edits instead, and leave the protected value as it is. No extra permission is needed.'
+  if (hit.reason==='pr-edit-protected-text' || (!hit.reason && hit.detail.startsWith('This edit changes how protected text is displayed in ') && hit.detail.endsWith('. Select a different source snippet.'))) return op+' stopped because the edit would change protected text. Only an edit confined to visible, unprotected text can proceed.'
+}
+
+function legacyOpenTool(w:Pack,row:Row) {
+  if (row.code || row.result || row.target_invocation || row.target_routes || row.target_kind==='telegram_guest' || !row.target_member || !row.target_resource) return
+  const pack=workshopPack(w,row.target_pack)
+  if (!pack || !packTools(pack).some(([id])=>id===row.target_resource)) return
+  const member=pack.rows('select id,name from active_agents where id=?',row.target_member)[0]
+  if (!member) return
+  const grant=toolGrant(pack,member.id,row.target_resource)
+  return grant.enabled && !grant.ownerRequired && (!grant.sourceState || grant.sourceState==='ready') ? member : undefined
+}
+
 function blockedFacts(w:Pack,row:Row) {
   const target=row.target_pack ? workshopPack(w,row.target_pack) : undefined
   const memberId=row.target_member??row.reported_member
@@ -487,6 +559,14 @@ function blockedFacts(w:Pack,row:Row) {
 // Say what is wrong, who has it and whether the work will be tried again. Nothing else belongs in the requester's chat.
 // The key leaves out task progress, so a task changing state does not repost the same block.
 function blockerStatus(w:Pack,row:Row,assigned:boolean,notification?:Row) {
+  const pack=row.target_invocation && workshopPack(w,row.target_pack)
+  const finding=pack && pinnedPrFinding(pack,row)
+  if (finding && !assigned && !notification) return {key:finding,text:finding}
+  const open=legacyOpenTool(w,row)
+  if (open && !notification) {
+    const text=`${open.name} already has access to ${row.target_resource}, so this isn’t a permissions problem.`
+    return {key:text,text}
+  }
   const facts=blockedFacts(w,row)
   const next=assigned ? (row.alpha_return === 'engineering' || row.alpha_return === 'engineering_blocked' || row.alpha_return === 'engineering_returned' || row.alpha_return === 'release_returned'
       ? 'Workshop engineering received the issue. ' + sourceName(w,row) + ' owns verification.'
@@ -682,11 +762,17 @@ export function resumeUnblockedJobs(w:Pack,build:string|null,now=Date.now()) {
 
 function caseReceipt(w:Pack,row:Row,internal=true) {
   const task=row.task ? w.rows('select state from tasks where id=?',row.task)[0] : undefined
-  const repairs=w.rows('select id,kind,resource,subject,state,summary,before_state,after_state,verification from workshop_permission_repairs where case_id=? order by rowid',row.id).map(r=>({
-    id:r.id,kind:r.kind,resource:r.resource,subject:r.subject,state:r.state,summary:r.summary,before:JSON.parse(r.before_state),after:r.after_state&&JSON.parse(r.after_state),verification:r.verification&&JSON.parse(r.verification),
+  const target=row.target_invocation && workshopPack(w,row.target_pack)
+  const called=target && target.rows('select tool from kit_activity where id=?',row.target_invocation)[0]?.tool
+  const repairs=w.rows('select id,kind,resource,subject,state,summary,before_state,after_state,verification,created from workshop_permission_repairs where case_id=? order by rowid',row.id).map(r=>({
+    id:r.id,kind:r.kind,resource:r.resource,subject:r.subject,state:r.state,summary:r.summary,before:JSON.parse(r.before_state),after:r.after_state&&JSON.parse(r.after_state),
+    verification:called && target && r.kind==='tool' && r.state==='verified' && row.repaired
+      ? verifyPermissionInvocation(target,called,row.target_member??undefined,row.target_invocation,r.created)
+      : r.verification&&JSON.parse(r.verification),
   }))
   const escalation=w.rows('select e.task,e.reason,t.state from workshop_permission_escalations e join tasks t on t.id=e.task where e.case_id=?',row.id)[0]
   const sent=w.rows('select * from workshop_permission_notifications where case_id=?',row.id)[0]
+  const retry=sent && recipientRetry(w,sent)
   const active = (state: unknown) => !!state && !['completed','blocked','failed','interrupted','cancelled'].includes(String(state))
   const holder = active(escalation?.state) ? 'engineering' : active(task?.state) ? 'latch' : row.result==='asked' ? 'owner'
     : row.alpha_return === 'superseded' || task?.state === 'cancelled' ? 'none' : 'requester'
@@ -694,7 +780,7 @@ function caseReceipt(w:Pack,row:Row,internal=true) {
     ...(row.alpha_return && !row.repaired && !repairs.length &&
       (!escalation || row.alpha_return !== 'waiting') && {followThrough:row.alpha_return}),
     ...(escalation && {escalation:internal ? escalation : {task:escalation.task,state:escalation.state}}),
-    ...(sent && {notification:{recipient:sent.recipient,state:sent.state,receipt:sent.receipt,reference:sent.reference,reason:sent.reason}})}
+    ...(sent && {notification:{recipient:sent.recipient,state:sent.state,receipt:sent.receipt,reference:sent.reference,reason:sent.reason,retryObserved:!!retry,retry}})}
 }
 
 function bindTarget(w:Pack,row:Row,a:Row) {
@@ -836,10 +922,29 @@ function validTarget(w:Pack,row:Row,target:ReturnType<typeof connectionTarget.pa
 
 function verifiedRepair(w:Pack,row:Row) {
   const target=workshopPack(w,row.target_pack)
-  const repair=w.rows("select * from workshop_permission_repairs where case_id=? and kind='telegram_guest' and state='verified' order by created desc,rowid desc limit 1",row.id)[0]
-  if (!target || !repair) return
-  const guest=inspectPermissionGuest(target,repair.guest_user)
-  if (guest.after.enabled && guest.after.allowed && guest.after.level===JSON.parse(repair.desired).level && guest.scope===repair.guest_scope) return repair
+  const repairs=w.rows("select * from workshop_permission_repairs where case_id=? and state='verified'",row.id)
+  if (!target || repairs.length!==1) return
+  const [repair]=repairs, before=JSON.parse(repair.before_state), desired=JSON.parse(repair.desired)
+  if (repair.kind==='telegram_guest') {
+    if (before.allowed && before.level===desired.level) return
+    const guest=inspectPermissionGuest(target,repair.guest_user)
+    if (guest.after.enabled && guest.after.allowed && guest.after.level===desired.level && guest.scope===repair.guest_scope) return repair
+    return
+  }
+  if (row.authority!=='owner' || row.target_routes || row.target_scope!=='member' || row.code!=='member_off' || row.result!=='fixed' ||
+      !row.target_invocation || repair.kind!=='tool' || repair.pack!==target.id || repair.resource!==row.target_resource ||
+      !desired.enabled || desired.member!==row.target_member || !before.memberDenied ||
+      routeEpoch(target,desired.member,repair.resource)!==JSON.parse(row.target_change??'{}').epoch ||
+      !toolGrant(target,desired.member,repair.resource).enabled) return
+  const source=workshopPack(w,row.source_pack)
+  const task=source?.rows('select * from tasks where id=?',row.source_task)[0]
+  const event=task && source && openingMessage(source,task)
+  const member=target.rows('select id,name from active_agents where id=?',row.target_member)[0]
+  if (!source || !member || !event?.authenticated || event.id!==row.source_event ||
+      ownerNoticeRecipient(w,target,member,repair.resource,event.text)!==row.recipient ||
+      source.rows(`select 1 from events where task=? and author='owner' and kind='text' and id<>?
+        and json_extract(body,'$.request') is not ? limit 1`,row.source_task,row.source_event,row.card??'').length) return
+  return repair
 }
 
 export function permissionNotificationAuthorized(p:Pack,c:Principal,input:ConnectionRequest) {
@@ -856,7 +961,10 @@ export function permissionNotificationAuthorized(p:Pack,c:Principal,input:Connec
       // the approved contact using the case's original recipient alias instead.
       if (!lookupPeopleBindings(join(target.dir,'../..'),target.id,row.recipient).some(x=>x.id===row.contact_id && x.version===row.contact_version) && !contacts.some(x=>x.id===row.contact_id && x.version===row.contact_version)) return false
     }
-    return !!verifiedRepair(p,row)
+    const repair=verifiedRepair(p,row)
+    return !!repair && (repair.kind==='telegram_guest'
+      ? input.target.channel==='telegram' && input.recipient===repair.guest_user
+      : input.target.channel==='slack' && !!input.target.scope.thread && /^D[A-Z0-9]+$/.test(input.target.id) && input.recipient===row.recipient)
   } catch {return false}
 }
 
@@ -869,22 +977,28 @@ async function notifyCase(w:Pack,row:Row,c:Principal,a:Row,targetPack:Pack,broke
   if (saved && !['pending','unavailable'].includes(saved.state)) return caseReceipt(w,row)
   if (a.recipient && String(a.recipient).toLowerCase()!==row.recipient.toLowerCase()) return fail('Choose the affected person in this permission case.')
   if (!broker) return {state:'unavailable',reason:'The connected conversation provider is unavailable.'}
-  const guest=inspectPermissionGuest(targetPack,row.recipient)
-  if (guest.user!==repair.guest_user || !guest.after.allowed || guest.scope!==repair.guest_scope) return fail('The repaired Telegram account no longer matches the case.')
-  const channel='telegram', origin=stableId(['permission-retry-notice',row.id])
-  const selector={origin,scopes:[{pack:targetPack.id,member:guest.member}],channel,recipient:guest.user}
+  const guest=repair.kind==='telegram_guest' ? inspectPermissionGuest(targetPack,row.recipient) : undefined
+  if (guest && (guest.user!==repair.guest_user || !guest.after.allowed || guest.scope!==repair.guest_scope)) return fail('The repaired Telegram account no longer matches the case.')
+  const channel=guest ? 'telegram' : 'slack', origin=stableId(['permission-retry-notice',row.id])
+  const recipient=guest?.user??row.recipient
+  const selector={origin,scopes:[{pack:targetPack.id,...(guest && {member:guest.member})}],channel,recipient}
   const resolved=saved ? {target:connectionTarget.parse(JSON.parse(saved.target))} : connectionResolution.parse(await broker('connectedMessageResolve',selector,signal))
   if (!resolved.target) return {state:'unavailable',reason:resolved.reason??'No active private conversation matches the affected person.'}
   c.guard()
-  if (!validTarget(w,row,resolved.target)) return fail('The verified connected Pack agent is unavailable to send this message.')
-  const text=`You have ${guest.after.level} access to ${guest.agent} in ${targetPack.one('select name from pack').name} now. Please send your request again.`
-  w.run("insert or ignore into workshop_permission_notifications values(?,?,?,?,?,?,?, 'pending',null,null,?,null,null)",row.id,origin,guest.user,guest.contactId??null,guest.contactVersion??null,JSON.stringify(resolved.target),text,Date.now())
+  if (resolved.target.channel!==channel || !validTarget(w,row,resolved.target) ||
+      (guest ? resolved.target.scope.member!==guest.member : !resolved.target.scope.thread || !/^D[A-Z0-9]+$/.test(resolved.target.id)))
+    return fail('The verified connected Pack agent is unavailable to send this message.')
+  const name=targetPack.one('select name from pack').name
+  const text=saved?.body??(guest
+    ? `You have ${guest.after.level} access to ${guest.agent} in ${name} now. Please send your request again. Reply directly here with “worked” or “blocked” to report how it went.`
+    : `The ${repair.resource} grant for ${repair.subject} in ${name} has been restored. Please try the original request again and reply in this thread with “worked” or “blocked”.`)
+  w.run("insert or ignore into workshop_permission_notifications values(?,?,?,?,?,?,?, 'pending',null,null,?,null,null)",row.id,origin,recipient,guest?.contactId??null,guest?.contactVersion??null,JSON.stringify(resolved.target),text,Date.now())
   const pin=w.one('select * from workshop_permission_notifications where case_id=?',row.id)
-  if (pin.recipient!==guest.user || pin.target!==JSON.stringify(resolved.target) || pin.body!==text) return fail('A different retry recipient was already reserved for this case.')
+  if (pin.recipient!==recipient || pin.target!==JSON.stringify(resolved.target) || pin.body!==text) return fail('A different retry recipient was already reserved for this case.')
   const {task}=currentTask(w,c)
   const sent=connectedMessageResult.parse(await broker('connectedMessageSend',{...selector,text,target:resolved.target,authorization:{pack:w.id,task:task.id,thread:c.session,run:c.run,epoch:task.epoch}},signal))
   w.run('update workshop_permission_notifications set state=?,receipt=?,reference=?,sent_at=?,reason=? where case_id=?',sent.state,sent.receipt??null,sent.reference??null,sent.state==='sent'?Date.now():null,sent.reason??null,row.id)
-  sourceUpdate(w,row,'notification/'+sent.state,sent.state==='sent' ? `I messaged ${row.recipient} on Telegram and asked them to try again.` : `I couldn’t confirm my message to ${row.recipient} was sent. ${sent.reason??'Check that conversation before sending another.'}`)
+  sourceUpdate(w,row,'notification/'+sent.state,sent.state==='sent' ? `I messaged ${row.recipient} on ${channel==='slack' ? 'Slack' : 'Telegram'} and asked them to try again.` : `I couldn’t confirm my message to ${row.recipient} was sent. ${sent.reason??'Check that conversation before sending another.'}`)
   return caseReceipt(w,row)
 }
 

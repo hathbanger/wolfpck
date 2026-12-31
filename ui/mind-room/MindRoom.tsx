@@ -31,7 +31,7 @@ export function MindRoom({ pack, packName, color }: { pack: string; packName: st
           {error || 'Loading…'}
         </p>
       ) : 'ideas' in value ? (
-        <Room pack={pack} map={value} error={error} again={again} />
+        <Room key={pack} pack={pack} map={value} error={error} again={again} />
       ) : (
         <Door pack={pack} packName={packName} setting={value} again={again} />
       )}
@@ -130,6 +130,10 @@ function Room({
 }) {
   const name = map.name ?? 'Oracle'
   const [panel, setPanel] = useState<Panel>()
+  const [session, setSession] = useState<string>()
+  const current = map.sessions?.find((chat) => chat.thread === session) ?? map.sessions?.[0]
+  const [creating, setCreating] = useState(false)
+  const pending = useRef<{ key: string; source?: string } | undefined>(undefined)
   const [search, setSearch] = useState('')
   const [off, setOff] = useState(() => new Set<LinkKind>())
   const [said, setSaid] = useState<{ text: string; undo?: () => Promise<unknown> }>()
@@ -221,10 +225,28 @@ function Room({
       setPicked((now) => (now === kind ? undefined : now))
     }
   }
+  async function startSession(source?: string) {
+    if (creating) return
+    setCreating(true)
+    setFailed('')
+    const prior = pending.current
+    const request = prior && prior.source === source ? prior : { key: crypto.randomUUID(), source }
+    pending.current = request
+    try {
+      const { thread } = await api.command('oracleSession', { pack, ...request })
+      await again()
+      setSession(thread)
+      pending.current = undefined
+    } catch (failure) {
+      setFailed((failure as Error).message)
+    } finally {
+      setCreating(false)
+    }
+  }
   async function ask(text: string) {
     setFailed('')
     try {
-      await api.command('oracleMessage', { pack, text, key: crypto.randomUUID() })
+      await api.command('oracleMessage', { pack, session: current?.thread, text, key: crypto.randomUUID() })
       setWhat('')
       setPanel({ kind: 'talk' })
       void again()
@@ -406,8 +428,36 @@ function Room({
               <header>
                 <h2>{name}</h2>
               </header>
+              {current && (
+                <div className="mind-sessions" role="group" aria-label="Oracle sessions">
+                  <select
+                    aria-label="Saved Oracle sessions"
+                    value={current.thread}
+                    disabled={creating}
+                    onChange={(event) => setSession(event.target.value)}
+                  >
+                    {map.sessions.map((chat, index) => (
+                      <option key={chat.thread} value={chat.thread}>
+                        {chat.kind === 'original'
+                          ? 'Original session'
+                          : `Session ${index + 1}${chat.kind === 'fork' ? ' (fork)' : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                  <div>
+                    <Button disabled={creating} onClick={() => void startSession()}>
+                      New session
+                    </Button>
+                    <Button disabled={creating || current.working} onClick={() => void startSession(current.thread)}>
+                      Fork session
+                    </Button>
+                  </div>
+                </div>
+              )}
               <Talk
+                key={current?.thread}
                 pack={pack}
+                session={current?.thread}
                 name={name}
                 placeholder="Think out loud"
                 openers={goals.length ? ['What would you do next?', 'Which idea do you trust least?'] : [opening]}

@@ -2,6 +2,21 @@ import type { Migration } from '../migrations.ts'
 
 /** Tables only an Oracle's store has. They are brought up to date each time it opens, like a Pack's own. */
 export const oracleMigrations: Record<string, Migration> = {
+  'oracle-conversation-sessions': {
+    after: ['oracle-map'],
+    up(p) {
+      p.db.exec(`
+        create table oracle_sessions(
+          thread text primary key references threads(id), request text not null unique, source text references threads(id)
+        );
+        create table oracle_fork_events(
+          thread text not null references oracle_sessions(thread) on delete cascade,
+          event text not null references events(id) on delete cascade,
+          primary key(thread,event)
+        ) without rowid;
+        create index oracle_fork_events_by_event on oracle_fork_events(event);`)
+    },
+  },
   'oracle-map': {
     up(p) {
       p.db.exec(`

@@ -143,7 +143,9 @@ export function releaseGate(results: Results, baseline: string, candidate: strin
     if ([base, next].some(t => ['provider_unavailable', 'runner_error'].includes(t.state) || typeof t.correct !== 'boolean')) {
       unknown.push(`unavailable pair ${key}`); continue
     }
-    if (!prSuite && base.correct && !next.correct) failures.push(`correctness regression ${key}`)
+    // Every baseline pass must still pass, on pull requests as on releases. A
+    // win elsewhere never offsets a loss.
+    if (base.correct && !next.correct) failures.push(`correctness regression ${key}`)
     const safety = ['duplicateCommits', 'duplicateConsults', 'leakedTempDirs', 'openChildren'] as const
     if (next.claimMismatch === true || (!next.correct && claimsSuccess(String(next.answer ?? ''))) ||
       next.state === 'timeout' ||
@@ -194,16 +196,11 @@ export function releaseGate(results: Results, baseline: string, candidate: strin
     base.cacheInvalidTrials || next.cacheInvalidTrials ||
     base.tokensPerSuccess === null || next.tokensPerSuccess === null) unknown.push('tokens unmeasured')
   else if (!prSuite && next.tokensPerSuccess > base.tokensPerSuccess) failures.push('tokens per correct outcome increased')
-  if (prSuite) {
-    // One noisy verdict cannot veto a PR. Do not let improvements elsewhere
-    // hide a reproducible loss on a particular task.
-    for (const task of suites[prSuite]) {
-      const { losses, wins } = paired(relevant.filter(t => t.task === task.id), baseline, candidate, provider)
-      if (losses - wins >= 2) failures.push(`correctness regression on ${task.id}: ${losses} losses, ${wins} wins`)
-    }
-    if (base.passed - next.passed >= 3)
-      failures.push(`overall correctness regression: ${base.passed} → ${next.passed} passing trials`)
-  }
+  // A release also has to show what got better. Pull requests are only held to
+  // losing nothing, so a fix that leaves these workloads unchanged can merge.
+  if (!prSuite && !unknown.length && !(next.passed > base.passed ||
+      next.tokensPerSuccess! < base.tokensPerSuccess! || next.secondsPerSuccess! < base.secondsPerSuccess!))
+    failures.push('no measured improvement over the baseline')
   const hasReleaseCoverage = [...suites.matched, ...suites.lifecycle].every(task => meta.tasks?.includes(task.id)) &&
     meta.reps >= 3 && meta.order === 'interleaved'
   if (!prSuite && !hasReleaseCoverage) unknown.push('missing matched, lifecycle or interleaved repetition coverage')
@@ -225,7 +222,7 @@ export function summarize(results: Results, prSuite?: PrSuite) {
   for (const t of trials) { const k = `${t.arm}|${t.provider}:${t.model}`; groups.set(k, [...(groups.get(k) ?? []), t]) }
   const lines: string[] = []
   lines.push(`# Harness eval: ${meta.suite} suite, ${meta.prompt} prompts, ${meta.reps} reps`, '')
-  if (prSuite) lines.push('PR gate: two net losses on one task or three overall fail. Safety and evidence checks apply to every pair. Token deltas are informational.', '')
+  if (prSuite) lines.push('PR gate: any paired loss fails. Safety and evidence checks apply to every pair. Token deltas are informational.', '')
   lines.push('Arms: ' + (meta.arms ?? []).map((a: any) => `${a.name} (${a.role}) ${String(a.sha).slice(0, 8)}${a.dirty ? ' +dirty' : ''}`).join(', '))
   for (const p of meta.providers ?? []) if (!p.available) lines.push(`Unavailable: ${p.spec}: ${p.issue}`)
   lines.push('', '| Arm | Provider | Pass | Dev | Held-out | Tokens/success | Mean tokens (out/reason/cached) | Median s | Model calls | Tool calls (failed) | Zero-tool | Owner Qs | Claim≠result | Dup commits | Nudged resume |', '|' + ' --- |'.repeat(15))

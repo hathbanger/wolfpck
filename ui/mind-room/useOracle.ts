@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Goal, Idea } from '../../runtime/oracle/map.ts'
 import type { Backdrop } from '../../runtime/oracle/backdrops.ts'
+import type { OracleSession } from '../../runtime/oracle/sessions.ts'
 import { api } from '../cards'
 import type { Link, Need } from './layout'
 
@@ -21,6 +22,7 @@ export type OracleMap = Setting & {
   /** The ideas that are thinking right now. */
   working: string[]
   talking: boolean
+  sessions: OracleSession[]
 }
 
 /** Reads now, then again on a beat while the window is visible. The Oracle's changes are not pushed to clients. */

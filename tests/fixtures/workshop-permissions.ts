@@ -9,6 +9,7 @@ import { setPackAlpha } from '../../runtime/command-center-home.ts'
 import { chiefChat, setupCommandCenter } from '../../runtime/command-center.ts'
 import { connectWorkshop, createWorkshop, developmentCheckout } from '../../runtime/workshop/workspace.ts'
 import { installReviews } from '../../runtime/workshop/reviews.ts'
+import { installPermissionCases } from '../../runtime/workshop/permissions-cases.ts'
 import { installPermissionsResident } from '../../runtime/workshop/permissions-resident.ts'
 import { agentPrincipal, bindDiagnostics, invoke } from '../../runtime/toolkit/host.ts'
 import type { Principal, Row } from '../../runtime/toolkit/contracts.ts'
@@ -45,6 +46,18 @@ export function fixture(t:TestContext) {
     return {data,src}
   }
   return {dir,base,server,packs,pack,outside,unrelated,alpha,worker,other,member,center,chief,w,latch,claim,call,request}
+}
+
+/** A case assigned before immediate access answers were introduced. */
+export function legacyCase(f:ReturnType<typeof fixture>,mode:'inspect'|'repair',named:boolean) {
+  const {pack,alpha,worker,w,latch,claim,member}=f
+  installPermissionCases(w)
+  const src=claim(pack,pack.message(alpha,'Inspect the existing permission case.'))
+  const task=w.message(latch.thread,'Report the existing permission case.')
+  const id=uuid()
+  w.run(`insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,authority,mode,original,request,target_pack,target_resource,target_member,task,created)
+    values(?,?,?,?,?,?,'alpha',?,'','',?,?,?,?,?)`,id,pack.id,src.task.id,alpha,src.task.owner,src.task.root,mode,pack.id,named?'pack.query':null,named?member(pack,worker):null,task,Date.now())
+  return {src,data:{case:id,task}}
 }
 
 export function directMessage(p:Pack,thread:string,text:string) {

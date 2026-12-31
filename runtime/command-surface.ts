@@ -201,6 +201,7 @@ export const commands = {
   oracleIdea: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   oracleMap: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   oracleMessage: { surface: 'runtime', role: 'admin' },
+  oracleSession: { surface: 'runtime', role: 'admin' },
   oracleSetting: { surface: 'runtime', role: 'admin' },
   oracleStop: { surface: 'runtime', role: 'admin' },
   ownerInputState: { surface: 'runtime', role: 'viewer', read: true },
