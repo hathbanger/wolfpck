@@ -10,6 +10,7 @@ import { cleanCommandOutput, previewCommandOutput, type CommandLog } from './com
 import { quietGit } from '../process-hygiene.ts'
 import { hostExecutable } from './host-executable.ts'
 import { fullAccessEnv, keepBrowsers, ownerDirectories } from '../full-access.ts'
+import type { InnerRepositories } from '../sandbox/git-settings.ts'
 import { sandboxGithubNotice } from './sandbox-github.ts'
 
 const commandName = /^[a-zA-Z0-9_][a-zA-Z0-9_+.@-]{0,119}$/
@@ -67,7 +68,7 @@ export async function listCommands(
   }
 }
 
-export type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[]; full?: boolean }
+export type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[]; inner?: InnerRepositories; full?: boolean }
 
 let identity: Promise<Record<string, string>> | undefined
 function gitIdentity() {

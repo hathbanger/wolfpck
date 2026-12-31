@@ -1,6 +1,6 @@
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
-import { gitSettings } from './git-settings.ts'
+import { gitSettings, type InnerRepositories } from './git-settings.ts'
 
 type Command<T> = {
   argv: string[]
@@ -39,7 +39,7 @@ export const systemServices =
   '(global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.FSEvents") ' +
   '(global-name-regex #"^org[.]chromium[.][^.]+[.]MachPortRendezvousServer[.]"))'
 
-type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
+type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[]; inner?: InnerRepositories }
 
 export const browserCache = join(userInfo().homedir, 'Library', 'Caches', 'ms-playwright')
 
@@ -116,7 +116,7 @@ export function commandPolicy(
     '(deny process-exec (regex #"/Electron[.]app/Contents/MacOS/Electron$"))',
     // Agents may create repositories anywhere they can write. Only the workspace's own repository keeps its settings
     // and hooks, because the owner's Git runs those outside the sandbox.
-    ...(workspace && !workspace.readOnly ? gitSettings(root, workspace.gitDirs ?? []) : []),
+    ...(workspace && !workspace.readOnly ? gitSettings(root, workspace.gitDirs ?? [], workspace.inner) : []),
     '(deny file-read* file-write* network-outbound network-bind network-inbound (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
     // The rule above hides every .pem file. This one is the Mac's public certificate list, which curl and git need for
     // HTTPS. The kernel compares the resolved path, so a link or a copy elsewhere stays hidden.

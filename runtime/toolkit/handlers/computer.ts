@@ -7,6 +7,7 @@ import { recordConversationDelivery } from '../../conversation-work.ts'
 import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope, inspectRepository } from '../github-repository.ts'
+import { watchInnerRepositories } from '../inner-repositories.ts'
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
 import { isCheck,projectFiles,recordCheck } from '../check-receipts.ts'
@@ -536,11 +537,15 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       const elsewhere = check && !inv.a.stdin && !workspace?.full
         ? await remoteCheck(inv.p,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],excluded:check.excluded.length>0},inv.signal)
         : undefined
-      const data = elsewhere ? finishedElsewhere(inv.a.command,elsewhere) : miss
+      const inner = workspace && !workspace.readOnly && !workspace.full && !elsewhere && !miss
+        ? await watchInnerRepositories(workspace.root,workspace.gitDirs) : undefined
+      if (inner) workspace!.inner = inner.found
+      let innerNote = ''
+      const data = await (async () => elsewhere ? finishedElsewhere(inv.a.command,elsewhere) : miss
         ? {command:'git',stdout:'',stderr:scrub(miss.hint!),exitCode:1,truncated:false,log:undefined}
         : patch
         ? await runCommand('git',['apply','--recount','--whitespace=nowarn','-'],diff,inv.signal,[],workspace)
-        : await runCommand(inv.a.command,inv.a.args ?? [],inv.a.stdin ?? '',inv.signal,files,workspace,buildOutput(inv.p,inv.c.run))
+        : await runCommand(inv.a.command,inv.a.args ?? [],inv.a.stdin ?? '',inv.signal,files,workspace,buildOutput(inv.p,inv.c.run)))().finally(async () => { innerNote = await inner?.finish() ?? '' })
       if (source) {
         access(inv.p,inv.c,'source.read')
         getSource(inv.p,inv.c,source.id,true)
@@ -568,6 +573,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         +(workspace?' in '+basename(workspace.root):'')+(workspace?.full?' with full access':'')+(elsewhere?' on '+elsewhere.where:'')+(data.truncated?' · output truncated':''))
         +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output) : '')
         +(!patch && !webkit && !elsewhere && !workspace?.full && data.exitCode!==0 && !noMatches ? commandPermissionHint(data.log?.stderr ?? data.stderr) : '')
+      inv.result.summary += innerNote
       if (reading) inv.result.summary += `. ${reading} is using the homebase checkout, so this could not write there. To write, wait for {"on":"turn","what":"homebase"} with work.side.`
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??
         [process.platform === 'linux' ? 'Linux system PATH' : 'Desktop PATH']
