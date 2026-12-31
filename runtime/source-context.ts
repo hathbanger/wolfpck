@@ -94,6 +94,25 @@ export function reconcileSources(p: Pack) {
 export function contextExpired(p: Pack, context: string) {
   return p.one('select context_expired(?) expired', context).expired === 1
 }
+// Report a record identifier, not a document path, note body, or member identity.
+export function expiredSourceRecord(p: Pack, context: string) {
+  const row = p.rows(
+    `select 'source access record' kind,x.resource id ${staleExposure}
+     where x.context=? and x.epoch<e.epoch
+     union all select 'shared note record',s.doc from source_context s
+     where s.context=? and (${staleDocument})
+     union all select 'shared memory record',substr(s.doc,8) from source_context s
+     where s.context=? and (${staleMemory}) limit 1`,
+    context,
+    context,
+    context,
+  )[0]
+  if (!row) return 'a source record'
+  // Resource keys can contain paths or private names. Include only opaque UUIDs.
+  return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(row.id)
+    ? `${row.kind} ${row.id}`
+    : row.kind
+}
 // An already dispatched turn may finish with the snapshot it received. Only
 // memory freshness is deferred; document and access-lineage invalidation still apply.
 export function activeContextExpired(p: Pack, context: string) {

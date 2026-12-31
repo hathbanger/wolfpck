@@ -2,7 +2,13 @@ import { carriedOwnerWords, chainBriefs, newWording, readOnlyText, wordingDigest
 import { isWorkshopEngineer } from './conversation-profile.ts'
 import { createHash } from 'node:crypto'
 import { inheritAccess } from './toolkit/access.ts'
-import { rememberSources, sourcesFor } from './source-context.ts'
+import {
+  contextExpired,
+  expiredSourceRecord,
+  reconcileSources,
+  rememberSources,
+  sourcesFor,
+} from './source-context.ts'
 import { handoffKey } from './workshop/operational-feed.ts'
 import { routineHandoffOrigin } from './chat-routines.ts'
 import { registeredModelEvaluator } from './workshop/model-evaluations.ts'
@@ -20,7 +26,6 @@ import { explicitSharingLimit, consultationReplies, implementationIssue, recomme
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
 import { withoutHowlBackground } from './howl-background.ts'
-import { reconcileSources } from './source-context.ts'
 import { buildQuestions, dependencyQuestions } from './toolkit/assignment-options.ts'
 import { githubItemLink, githubIssueLinks } from './toolkit/evidence-url.ts'
 import { chiefAssignmentOrigin, chiefRequestsOwnerReport, chiefRequestsHostedReport } from './command-center.ts'
@@ -1289,7 +1294,7 @@ export function consultTeammate(
 ) {
   if (
     [args, ...(args.additional ?? [])].some(
-      (a) => a.replyId || a.contextReplyId || a.issueTarget,
+      (a) => a.replyId || a.contextReplyId || a.issueTarget || a.mode === 'assign' || a.background,
     )
   )
     reconcileSources(p)
@@ -1400,6 +1405,15 @@ export function consultTeammate(
           childLimit,
           task.scheduledModelEvaluation ? {modelEvaluationBinding:task.modelEvaluationBindings[member]} : undefined,
         )
+        // Check the exact context staged for the recipient, not the sender’s visible citations.
+        // Throw inside the transaction so no child, outbox entry, or queue receipt survives.
+        if (independent && contextExpired(p, child)) {
+          const record = expiredSourceRecord(p, child)
+          throw new KitError(
+            'stale',
+            `Assignment not queued: ${record} is stale. Check the original recipient receipt and use Clear the deck for recovery; do not resend from this job.`,
+          )
+        }
         const fingerprint = !task.scheduledOrigin && observationKey
         if (fingerprint)
           p.run(
