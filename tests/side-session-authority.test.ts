@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { wroteSince } from '../runtime/authority/card-answer.ts'
+import { jobWords } from '../runtime/handoff-words.ts'
 import { grantAuthority } from '../runtime/authority/grant.ts'
 import { landAuthority, mergeAuthority, recordedMergeAuthority } from '../runtime/authority/merge.ts'
 import { ownerRequest } from '../runtime/authority/owner-request.ts'
 import { checkedVerdict, readerPrompt } from '../runtime/authority/reader.ts'
 import { endSide, ownerToSide, steerSide, wakeSides } from '../runtime/side-work.ts'
 import type { Principal, Row } from '../runtime/toolkit/contracts.ts'
+import { liveMessagesCommand, runLiveMessageAction } from '../runtime/live-messages.ts'
 import { limitsRoot, ownerSinceFork } from '../runtime/side-origin.ts'
+import { createOwnerRoutine, rewriteOwnerRoutine } from '../runtime/owner-routines.ts'
+import { runRoutineNow } from '../runtime/routine-day.ts'
 import { giveNews, readBefore } from '../runtime/side-news.ts'
 import { ownerStartsSide } from '../runtime/side-owner.ts'
 import { stopSide } from '../runtime/side-sessions.ts'
@@ -342,6 +347,122 @@ test('a read-only /side request limits its own job and never steers an older sib
     f.say('Do not change anything')
     assert.match(JSON.stringify(giveNews(f.p, first, c.run)), /Do not change anything/)
   })
+})
+
+/** Saves a routine in the main chat and runs it by hand. Both write its text there as the owner. */
+function routine(f: ReturnType<typeof authority>, instruction: string) {
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  const saved = createOwnerRoutine(f.p, { member, instruction, everyMinutes: 1440, firstAt: Date.now() + day })
+  return runRoutineNow(f.p, String(saved.id)).task
+}
+
+test('the text of a routine limits its own runs and not a side session that is open meanwhile', async (t) => {
+  const f = authority(t)
+  const instruction = 'Report the open issues. No writes, sharing, handoffs or follow-up jobs.'
+  await f.fork('Triage my inbox and delegate the work', (_, c, id) => {
+    const side = f.side(id)
+    const limited = () => ownerSinceFork(f.p, side, 'instructions')
+    const run = routine(f, instruction)
+    assert.deepEqual(limited(), [])
+    assert.equal(giveNews(f.p, side, c.run), undefined)
+    c.guard()
+    // What the owner writes themselves still counts, also in the chat of that run and in the same words.
+    f.p.event(f.thread, run, 'owner', 'text', { text: 'No handoffs for the triage either' })
+    f.say(instruction)
+    assert.deepEqual(limited(), ['No handoffs for the triage either', instruction])
+    assert.match(JSON.stringify(giveNews(f.p, side, c.run)), /No handoffs for the triage either/)
+    f.p.cancel(f.p.one('select root from tasks where id=?', run).root)
+  })
+})
+
+test('a routine that says not to merge does not take back a merge the owner asked for', async (t) => {
+  const f = authority(t)
+  await f.fork('Merge #42', async (task) => {
+    assert.equal(await merge(f, task), 'approved')
+    const run = routine(f, 'Report the open issues. Do not merge anything.')
+    assert.equal(await merge(f, task), 'approved')
+    f.say('Do not merge anything')
+    assert.notEqual(await merge(f, task), 'approved', 'the same words from the owner do')
+    f.p.cancel(f.p.one('select root from tasks where id=?', run).root)
+  })
+})
+
+test('work a routine started still stops when the owner rewrites that routine to forbid it', async (t) => {
+  const f = authority(t)
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  const first = { member, instruction: 'Merge #42', everyMinutes: 1440, firstAt: Date.now() + day }
+  const saved = createOwnerRoutine(f.p, first, Date.now(), false, true)
+  const { task: run } = runRoutineNow(f.p, String(saved.id))
+  let id = ''
+  await f.run(async (call) => {
+    const started = await call('work.side', { action: 'start', goal: 'PR 42 is merged' })
+    assert.equal(started.outcome, 'ok', started.summary)
+    id = started.data.id
+    return 'Started.'
+  })
+  assert.equal(f.side(id).origin, run)
+  assert.deepEqual(ownerSinceFork(f.p, f.side(id), 'instructions'), [])
+  const work = f.p.one('select * from tasks where root=?', f.side(id).root)
+  assert.equal(await merge(f, work), 'approved')
+  rewriteOwnerRoutine(f.p, String(saved.id), 'Do not merge #42. Report on it.', Date.now(), true)
+  assert.match(ownerSinceFork(f.p, f.side(id), 'instructions').join(), /Do not merge #42/)
+  assert.equal(await merge(f, work), 'held')
+})
+
+test('a routine still limits a job Wolfpack opened itself, which may continue what a routine started', async (t) => {
+  const f = authority(t)
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  const saved = createOwnerRoutine(f.p, {
+    member,
+    instruction: 'Merge #42',
+    everyMinutes: 1440,
+    firstAt: Date.now() + day,
+  })
+  const root = crypto.randomUUID()
+  f.p.run('insert into roots(id,objective) values(?,?)', root, 'New commits on #42')
+  // As new-commit.ts does it: a job with a card and no opening message.
+  const job = f.p.task(root, member, f.thread, 'New commits on #42')
+  f.p.run("update tasks set state='running' where id=?", job)
+  const card = f.p.tx(() => {
+    const asked = f.p.askOwner(
+      f.p.one('select * from tasks where id=?', job),
+      'Merge #42 now?',
+      ['Merge', 'Not now'],
+      '',
+    )
+    f.p.finish(f.p.one('select * from tasks where id=?', job), 'waiting_for_input')
+    return asked
+  })
+  const open = f.p.one('select c.*,t.thread from cards c join tasks t on t.id=c.task where c.id=?', card)
+  f.p.tx(() => f.p.answerAssignmentQuestion(open, 'Merge'))
+  assert.equal(wroteSince(f.p, card), false)
+  rewriteOwnerRoutine(f.p, String(saved.id), 'Do not merge #42. Report on it.', Date.now(), true)
+  assert.equal(wroteSince(f.p, card), true)
+  assert.match(JSON.stringify(jobWords(f.p, root)), /Do not merge #42/)
+  const said = ownerRequest(f.p, f.p.one('select * from tasks where id=?', job))?.said
+  assert.match(JSON.stringify(said), /Do not merge #42/)
+})
+
+test('a routine still limits a job opened by a button whose text an agent wrote', async (t) => {
+  const f = authority(t)
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  const typed = f.p.message(f.thread, 'Finish PR #42', true)
+  const instructed = 'Finish PR #42 and ask before merging'
+  const actions = [{ kind: 'ask_agent', id: 'finish', label: 'Finish it', thread: f.thread, instruction: instructed }]
+  const post = {
+    action: 'create',
+    requestId: crypto.randomUUID(),
+    app: 'Status',
+    thread: f.thread,
+    body: { title: 'PR #42', status: 'succeeded', summary: 'Ready to finish.', actions },
+  }
+  const status = liveMessagesCommand(f.p, post) as Row
+  const pressed = String((f.p.tx(() => runLiveMessageAction(f.p, status.id, 1, 'finish')) as Row).task)
+  const instruction = 'Do not merge #42. Report on it.'
+  createOwnerRoutine(f.p, { member, instruction, everyMinutes: 1440, firstAt: Date.now() + day })
+  const read = (task: string) => JSON.stringify(jobWords(f.p, f.p.one('select root from tasks where id=?', task).root))
+  assert.match(read(pressed), /Do not merge #42/)
+  assert.doesNotMatch(read(typed), /Do not merge #42/)
 })
 
 test('a /side prefix alone cannot discard an owner limit', async (t) => {

@@ -263,6 +263,20 @@ export const migrations: Record<string, Migration> = {
         task text, primary key(watch,review))`)
     },
   },
+  // Routines saved or run by hand before their text was marked. A message that is not exactly that text stays the owner's.
+  'routine-text-messages': {
+    up(p) {
+      p.db.exec(`update events set body=json_set(body,'$.routineText',1) where author='owner' and kind='text'
+        and json_extract(body,'$.requestKey') is null and json_extract(body,'$.peopleOwner') is null
+        and exists(select 1 from chat_routines r where r.request_task=events.task and json_extract(body,'$.text') like 'Routine · %'
+          and substr(json_extract(body,'$.text'),-length(r.instruction)-2)=char(10,10)||r.instruction)`)
+      if (!p.rows("select 1 from sqlite_master where name='routine_manual_runs'").length) return
+      p.db.exec(`update events set body=json_set(body,'$.routineText',1) where rowid in (
+        select min(e.rowid) from routine_manual_runs m join chat_routines r on r.id=m.routine join tasks t on t.id=m.task
+          join tasks o on o.root=t.root join events e on e.task=o.id and e.thread=r.thread
+          where e.author='owner' and e.kind='text' and json_extract(e.body,'$.text')=r.instruction group by m.task)`)
+    },
+  },
   'routine-titles': {
     up(p) {
       p.db.exec(routineTitleSchema)
@@ -329,6 +343,13 @@ export const migrations: Record<string, Migration> = {
   'source-birth-identity': {
     up(p) {
       p.db.exec('alter table kit_sources add column birth text')
+    },
+  },
+  // A document whose name was in the teammate list goes out of date with a new name, not with new text.
+  'teammate-list-documents': {
+    after: ['memory-source-context'],
+    up(p) {
+      p.db.exec(memorySourceContextMigration)
     },
   },
   // The teammate list shows only the title of a shared note, so only a new title or a withdrawn note changes it.

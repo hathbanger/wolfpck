@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { Pack } from './store.ts'
 import { scrub, type Principal } from './toolkit/contracts.ts'
 import { recordAccess } from './toolkit/access.ts'
-import { rememberSources } from './source-context.ts'
+import { listedSource, rememberSources } from './source-context.ts'
 
 const profileText = z
   .string()
@@ -210,6 +210,7 @@ export function recordDirectorySources(
       "select id from kit_sources where kind='memory'",
     ))
       resources.add(source.id)
+  // Only titles are shown, so editing the text of a note or a document does not make this list out of date.
   for (const example of examples) {
     if (example.kind === 'memory') {
       resources.add('memory.search')
@@ -218,9 +219,7 @@ export function recordDirectorySources(
     } else {
       resources.add('knowledge.search')
       resources.add('vault')
-      rememberSources(p, principal.run, [
-        { id: example.id, version: example.version, name: example.title },
-      ])
+      rememberSources(p, principal.run, [listedSource(example.id, example.title)])
     }
   }
   recordAccess(p, principal, resources)

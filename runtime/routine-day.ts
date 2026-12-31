@@ -69,8 +69,15 @@ export function runRoutineNow(p: Pack, id: string, now = Date.now()) {
     if (p.one('select paused from pack').paused) throw Error('This Pack is paused. Resume it in Tasks first.')
     if (p.rows("select 1 from tasks where thread=? and state in ('queued','running') limit 1", routine.thread).length)
       throw Error(`${routine.name} is busy in that chat. Try again when the current job finishes.`)
+    const { last } = p.one('select coalesce(max(rowid),0) last from events')
     const task = p.message(routine.thread, routine.instruction)
     p.run('insert into routine_manual_runs(task,routine,at) values(?,?,?)', task, id, now)
+    // The message may join a waiting job or go to a teammate, so it is found by when it was written and not by its job.
+    p.run(
+      `update events set body=json_set(body,'$.routineText',?) where rowid>? and author='owner' and kind='text'`,
+      id,
+      last,
+    )
     return { task, thread: routine.thread as string }
   })
 }

@@ -84,7 +84,7 @@ function insertRoutine(p: Pack, a: z.infer<typeof input>, now: number, modelEval
   const root = randomUUID()
   p.run('insert into roots(id,objective) values(?,?)', root, text)
   const request = p.task(root, a.member, thread.id, text, 'completed')
-  p.event(thread.id, request, 'owner', 'text', { text, ...((signedOwner || forDen) && {ownerRoutineEditor:true}), ...(modelEvaluation && { modelEvaluationRoutine:true }), ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
+  p.event(thread.id, request, 'owner', 'text', { text, routineText: 1, ...((signedOwner || forDen) && {ownerRoutineEditor:true}), ...(modelEvaluation && { modelEvaluationRoutine:true }), ...(connectedRoutineIntent(a.instruction)?.channel && {connectedRoutineEditor:true}) })
   const id = randomUUID()
   p.run(
     `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,next_at)

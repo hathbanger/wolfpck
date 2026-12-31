@@ -172,7 +172,7 @@ export function resumeNow(p: Pack, t: Row, cause: 'sources-changed' | 'unassigne
 export function changedSource(p: Pack, task: string) {
   const name = p.rows(
     `select s.name from source_context s left join knowledge_docs d on d.id=s.doc and d.active=1
-      where s.context=? and s.doc not like 'memory/%' and d.head is not s.version limit 1`,
+      where s.context=? and s.doc not like 'memory/%' and s.doc not like 'listed/%' and d.head is not s.version limit 1`,
     task,
   )[0]?.name
   return name && `This request was written from an earlier version of “${name}”. Ask again to use the current one.`

@@ -1,5 +1,5 @@
 import { sideOfThread, type SideSession } from './side-sessions.ts'
-import { openedSide, ownerUpdate } from './side-origin.ts'
+import { openedSide, otherRoutineText, ownerUpdate } from './side-origin.ts'
 import { messageToSide } from './side-waits.ts'
 import type { Pack } from './store.ts'
 import type { Principal, Row } from './toolkit/contracts.ts'
@@ -17,7 +17,7 @@ const visible = `id not in (select event from hidden_messages)`
 const fromOwner = (p: Pack, side: SideSession, after: number) =>
   p
     .rows(
-      `select ${fields}, ${openedSide} from events where thread=? and rowid>? and author='owner' and kind='text' and ${visible} order by rowid`,
+      `select ${fields}, ${openedSide}, ${otherRoutineText(p, side.root, 'events')} as otherRoutine from events where thread=? and rowid>? and author='owner' and kind='text' and ${visible} order by rowid`,
       side.parent,
       after,
     )

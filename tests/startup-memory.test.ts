@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { existsSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { contextExpired } from '../runtime/source-context.ts'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
@@ -359,6 +361,59 @@ for (const revoked of [false, true]) {
     assert.equal(next.state === 'completed', !revoked)
   })
 }
+
+test('a Codex chat that saw a teammate’s document in the list goes on until the document gets another name', async (t) => {
+  const f = await fixture(t)
+  f.p.applySwitch(
+    f.p.one('select * from threads where id=?', f.threads.Ada),
+    JSON.stringify({ provider: 'codex-account', model: 'fixture' }),
+  )
+  const made = f.start(f.threads.Bea, 'Write the plan.')
+  const operation = randomUUID()
+  const file = (name: string) => join(f.p.knowledgeDir(), name)
+  writeFileSync(file('Plan.md'), 'First text')
+  f.p.run("insert into operations values(?,?,'create','{}','completed')", operation, made.id)
+  f.p.knowledge.recordCreation('Plan.md', 'First text', operation, file('Plan.md'))
+  f.p.finish(made, 'completed')
+  let midTurn: (() => void) | undefined
+  const engine = new Engine(
+    new Set([f.p]),
+    async () => {
+      throw Error('Unexpected broker call')
+    },
+    undefined,
+    {
+      available: () => true,
+      turn: async (input) => {
+        const id = input.prior ?? randomUUID()
+        midTurn?.()
+        input.reserve()
+        input.opened(id)
+        return { id, text: 'Done.', draft: undefined, usage: undefined, context: undefined, rateLimits: undefined }
+      },
+    },
+  )
+  const run = async (input: string) => {
+    const task = f.start(f.threads.Ada, input)
+    await engine.run(f.p, task, new AbortController())
+    return f.p.one('select state from tasks where id=?', task.id).state
+  }
+  assert.equal(await run('First question'), 'completed')
+  assert.ok(f.p.rows("select 1 from source_context where doc like 'listed/%'").length, 'the list showed the document')
+  assert.equal(await run('Second question'), 'completed')
+  midTurn = () => writeFileSync(file('Plan.md'), 'Edited text')
+  assert.equal(await run('Third question'), 'completed', 'its text was never shown')
+  midTurn = () => {
+    if (existsSync(file('Plan.md'))) renameSync(file('Plan.md'), file('Outline.md'))
+  }
+  assert.equal(await run('Fourth question'), 'queued', 'its name was shown')
+  midTurn = undefined
+  const again = f.p.claim()!
+  assert.equal(again.input, 'Fourth question')
+  await engine.run(f.p, again, new AbortController())
+  assert.equal(f.p.one('select state from tasks where id=?', again.id).state, 'completed', 'and it goes on by itself')
+  assert.equal(await run('Fifth question'), 'completed')
+})
 
 for (const change of ['self edit', 'teammate edit', 'operator note', 'permission revoked'] as const) {
   test(`in-flight recall after ${change}: permissions still apply and stale history is not reused`, async (t) => {

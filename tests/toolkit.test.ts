@@ -3,7 +3,8 @@ import { backgroundRound, resumeAfterConsultations, roundProgress } from '../run
 import { execFileSync } from 'node:child_process'
 import { toolsFor } from '../runtime/interactions.ts'
 import { publicCard, recordDirectorySources, saveTeammateProfile, teammateDirectory, workExamples } from '../runtime/teammate-profile.ts'
-import { activeContextExpired, contextExpired } from '../runtime/source-context.ts'
+import { expiredOutsideDocument } from '../runtime/document-proposals.ts'
+import { activeContextExpired, contextExpired, reconcileSources, rememberSources } from '../runtime/source-context.ts'
 import { consultationReplies, handoffPrompt, workBrief } from '../runtime/work-handoffs.ts'
 import { consultationBrief } from '../runtime/goal-consultation.ts'
 import { rememberReviewTarget, requestsPublishedReview } from '../runtime/pr-review-handoff.ts'
@@ -2518,7 +2519,7 @@ test('teammates see Pack-local expertise and only attributable, current, permitt
     assert.equal(contextExpired(p, reader.c.run), false)
     p.finish(reader.task, 'completed')
     const key = (shared.data as Row).id
-    const listed = directory()
+    const noted = directory()
     const revise = async (version: number, change: Row) => {
       const revised = await f.call(a, 'memory.update', { id: key, version, action: 'correct', ...change })
       assert.equal(revised.outcome, 'ok', revised.summary)
@@ -2529,7 +2530,7 @@ test('teammates see Pack-local expertise and only attributable, current, permitt
     await revise(2, { title: 'Shipping steps' })
     assert.equal(activeContextExpired(p, reader.c.run), true, 'the list showed the old title')
     const later = turn(b)
-    recordDirectorySources(p, later.c, listed)
+    recordDirectorySources(p, later.c, noted)
     assert.equal(contextExpired(p, later.c.run), false)
     p.finish(later.task, 'completed')
     const update = await f.call(a, 'memory.update', {
@@ -2545,6 +2546,36 @@ test('teammates see Pack-local expertise and only attributable, current, permitt
       expert().examples.map((e) => e.kind),
       ['note'],
     )
+    const [document] = expert().examples
+    const listed = directory()
+    const listReader = () => {
+      const read = turn(b)
+      p.finish(read.task, 'completed')
+      recordDirectorySources(p, read.c, listed)
+      return read.c.run
+    }
+    const outdated = (run: string) => {
+      reconcileSources(p)
+      return activeContextExpired(p, run)
+    }
+    // Nothing else here has recorded a source, so the list alone has to make a turn look at the files again.
+    p.run('delete from source_context')
+    const first = listReader()
+    const alsoRead = listReader()
+    rememberSources(p, alsoRead, [{ id: document.id, version: document.version, name: document.title }])
+    writeFileSync(path, 'Edited text')
+    assert.equal(outdated(first), false, 'the list never showed the text')
+    assert.equal(contextExpired(p, first), false)
+    assert.equal(outdated(alsoRead), true, 'this run read the text too')
+    const renamed = join(p.knowledgeDir(), 'Release steps.md')
+    renameSync(path, renamed)
+    assert.equal(outdated(first), true, 'the list showed the old name')
+    assert.equal(expiredOutsideDocument(p, first, document.id), false, 'a job editing this document may go on')
+    assert.equal(outdated(listReader()), true, 'renamed after the list was made and before it was recorded')
+    renameSync(renamed, path)
+    assert.equal(outdated(first), false)
+    rmSync(path)
+    assert.equal(outdated(first), true, 'the document is gone')
     await permit(b, 'team.consult', false)
     assert.deepEqual(directory(), [])
     await permit(b, 'team.consult', true)

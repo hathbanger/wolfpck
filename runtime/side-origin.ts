@@ -106,6 +106,43 @@ export const ownerInSide = (p: Pack, side: Row): string[] =>
     )
     .map(({ text }) => String(text ?? ''))
 
+const routineText = (event: string) =>
+  `(json_extract(${event}.body,'$.routineText') is not null or json_extract(${event}.body,'$.ownerRoutineEditor') is 1)`
+
+/**
+ * Whether the owner's own message opened a job, or the one that led to it through side sessions. A run of a routine does
+ * not count, and neither does a job Wolfpack opened itself, because that may continue what a routine started.
+ */
+function openedByOwner(p: Pack, root: string) {
+  const roots = new Set<string>()
+  for (let next = root; !roots.has(next); next = limitsRoot(p, next)) roots.add(next)
+  // Its text is the job's own request. An answer on a card opens nothing, and neither does a button with an agent's text.
+  const opening = p.rows(
+    `select 1 from tasks t join events e on e.task=t.id
+      where t.id=(select id from tasks where root=? order by rowid limit 1) and e.author='owner' and e.kind='text'
+        and json_extract(e.body,'$.request') is null and json_extract(e.body,'$.text')=t.input
+        and json_extract(e.body,'$.composed') is null and json_extract(e.body,'$.firstAssignment') is null
+        and json_extract(e.body,'$.ownerHandoff') is null
+        and not exists(select 1 from live_message_actions where task=t.id) limit 1`,
+    [...roots].at(-1)!,
+  )
+  if (!opening.length) return false
+  return !p.rows(
+    `select 1 from tasks t where t.root in (select value from json_each(?)) and (
+      exists(select 1 from chat_routine_ticks where task=t.id)
+      or exists(select 1 from events e where e.task=t.id and e.author='owner' and ${routineText('e')})) limit 1`,
+    JSON.stringify([...roots]),
+  ).length
+}
+
+/**
+ * SQL for a routine's text that says nothing about this job. Saving a routine and running it by hand both write its text
+ * into the chat as the owner, and "no handoffs" in a report must not hold back what the owner asked for themselves. All
+ * other work follows such texts, because the owner may take back there what an earlier version of the routine allowed.
+ */
+export const otherRoutineText = (p: Pack, root: string, event = 'e') =>
+  openedByOwner(p, root) ? routineText(event) : '0'
+
 // A typed /side start appears in the parent chat but addresses its own job.
 // Match the exact opening event and accepted command, even after it closes.
 // A message that merely looks like a command must still limit this session.
@@ -114,13 +151,13 @@ export const openedSide = `exists(
   where c.id=json_extract(events.body,'$.requestKey') and c.result=events.task
     and s.parent=events.thread and s.forked_at=events.rowid
 ) as openedSide`
-export const ownerUpdate = (row: Row) => !row.openedSide || !typedSide.test(row.text)
+export const ownerUpdate = (row: Row) => !row.otherRoutine && (!row.openedSide || !typedSide.test(row.text))
 
 /** What the owner wrote in the main chat after the fork, and in the session itself. Hiding a message does not take back a limit. */
 export const ownerSinceFork = (p: Pack, side: Row, scope: 'all' | 'instructions' = 'all'): string[] =>
   p
     .rows(
-      `select json_extract(body,'$.text') text, ${openedSide} from events
+      `select json_extract(body,'$.text') text, ${openedSide}, ${otherRoutineText(p, side.root, 'events')} as otherRoutine from events
         where author='owner' and kind='text' and ((thread=? and rowid>?) or thread=?) order by rowid`,
       side.parent,
       side.forked_at,

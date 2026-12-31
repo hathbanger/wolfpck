@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { createOwnerRoutine } from '../runtime/owner-routines.ts'
+import { runRoutineNow } from '../runtime/routine-day.ts'
 import { useSharingReader } from '../runtime/authority/sharing.ts'
 import { ownerStartsSide, showSide } from '../runtime/side-owner.ts'
 import { stopSide } from '../runtime/side-sessions.ts'
@@ -193,6 +195,24 @@ test('a limit the owner set before or after the fork holds back a handoff', asyn
     })
     assert.equal(f.p.rows('select 1 from consultations').length, 0)
   }
+})
+
+test('a routine saved and run by hand meanwhile does not hold back a handoff', async (t) => {
+  const f = team(t)
+  await f.open()
+  const limit = 'Keep this between us'
+  ownerLimit(f.p, limit)
+  const member = f.p.one('select owner from threads where id=?', f.thread).owner
+  await f.run(async (call) => {
+    const firstAt = Date.now() + 86_400_000
+    const saved = createOwnerRoutine(f.p, { member, instruction: 'Report. ' + limit, everyMinutes: 1440, firstAt })
+    const run = runRoutineNow(f.p, String(saved.id)).task
+    const sent = await f.consult(call, { mode: 'assign', note: 'Look at it' })
+    assert.equal(sent.outcome, 'ok', sent.summary)
+    f.p.cancel(f.task(run).root)
+    await f.sleep(call)
+    return 'Proof has it.'
+  })
 })
 
 test('a job the owner did not open gives its side session no words to hand on', async (t) => {

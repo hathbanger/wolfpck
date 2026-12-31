@@ -4,8 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { wroteSince } from '../runtime/authority/card-answer.ts'
 import { chatRoutineList, dispatchChatRoutine } from '../runtime/chat-routines.ts'
 import { controlOwnerRoutine, createOwnerRoutine, rewriteOwnerRoutine } from '../runtime/owner-routines.ts'
+import { applyMigrations } from '../runtime/migrations.ts'
 import { routineDay, runRoutineNow } from '../runtime/routine-day.ts'
 import { checkedIdeas, routineIdeas, setRoutineIdeaReader } from '../runtime/routine-ideas.ts'
 import { Pack } from '../runtime/store.ts'
@@ -124,4 +126,62 @@ test('suggestions come from the agent’s role, keep three valid ones and are wr
   assert.equal(seen.length, 2)
   assert.match(seen[1], /Write the release notes\./)
   assert.deepEqual(checkedIdeas('not json'), [])
+})
+
+test('only the message a routine wrote is marked as its text', (t) => {
+  const f = fixture(t)
+  const routine = f.create('Report the open issues. No handoffs.')
+  const texts = () =>
+    f.pack
+      .rows("select body from events where thread=? and author='owner' and kind='text' order by rowid", f.thread)
+      .map(({ body }) => JSON.parse(body))
+      .map(({ text, routineText }) => [text.split('\n').at(-1), routineText !== undefined])
+  // A note that still needs its words keeps its job open, and the next message joins that job.
+  f.pack.agent('Proof', 'Reviewer.', 'P', { provider: 'ollama', model: 'fixture' })
+  const words = 'Give Proof a note to keep for me. And no handoffs from the importer work'
+  const waiting = f.pack.message(f.thread, words)
+  assert.equal(f.pack.one('select state from tasks where id=?', waiting).state, 'waiting_for_input')
+  assert.equal(runRoutineNow(f.pack, String(routine.id)).task, waiting)
+  // The owner pasted a routine's text back into the chat, and the agent made a routine from it.
+  const pasted = 'Routine · every day, and no handoffs from the importer work'
+  const typed = f.pack.message(f.thread, pasted)
+  f.pack.run(
+    `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,first_at,next_at)
+      select ?,member,thread,?,'Count the open issues.',every_minutes,first_at+1,next_at from chat_routines where id=?`,
+    randomUUID(),
+    typed,
+    routine.id,
+  )
+  const expected = [
+    ['Report the open issues. No handoffs.', true],
+    [words, false],
+    ['Report the open issues. No handoffs.', true],
+    [pasted, false],
+  ]
+  assert.deepEqual(texts(), expected)
+
+  // The same for runs from before the mark.
+  f.pack.run("update events set body=json_remove(body,'$.routineText')")
+  f.pack.run("delete from schema_migrations where name='routine-text-messages'")
+  applyMigrations(f.pack)
+  assert.deepEqual(texts(), expected)
+})
+
+test('running a routine by hand is not the owner writing again after they answered a card', (t) => {
+  const f = fixture(t)
+  const routine = f.create('Report the open issues. Do not merge anything.')
+  const asked = f.pack.message(f.thread, 'Look at the release')
+  f.pack.run("update tasks set state='completed' where id=?", asked)
+  const card = randomUUID()
+  f.pack.run(
+    "insert into cards(id,task,kind,scope,state) values(?,?,'input',?,'submitted')",
+    card,
+    asked,
+    JSON.stringify({ question: 'Merge it?', answers: ['Yes', 'No'] }),
+  )
+  f.pack.event(f.thread, asked, 'owner', 'text', { text: 'yes, merge it', request: card })
+  runRoutineNow(f.pack, String(routine.id))
+  assert.equal(wroteSince(f.pack, card), false)
+  f.pack.event(f.thread, null, 'owner', 'text', { text: 'Do not merge anything' })
+  assert.equal(wroteSince(f.pack, card), true)
 })

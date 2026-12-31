@@ -9,7 +9,7 @@ import { recordThreadContext, recordThreadSurface, threadOutgrown, type TurnChec
 import { toolSurface } from '../toolkit/native-wire.ts'
 import { isCouncil, whisper } from '../council.ts'
 import { recordPublicTaskUpdate, recordThought } from '../task-trace.ts'
-import { reconcileSources, SourcesChanged } from '../source-context.ts'
+import { documentCurrent, listedSource, reconcileSources, SourcesChanged, type Source } from '../source-context.ts'
 import type { Turn } from './plan.ts'
 
 import type { TurnReady } from './plan.ts'
@@ -180,16 +180,8 @@ export async function runCodex(turn: Turn, plan: TurnReady) {
       if (accountMode) {
         reconcileSources(p)
         for (const ref of [...inherited, ...(prior ? priorSources : []), ...refreshed]) {
-          if (editing && ref.id === document?.id) continue
-          if (ref.id.startsWith('memory/')) continue
-          if (
-            !p.rows(
-              'select 1 from knowledge_docs where active=1 and id=? and head=? and name=?',
-              ref.id,
-              ref.version,
-              ref.name,
-            ).length
-          )
+          if (editing && document && [document.id, listedSource(document.id, '').id].includes(ref.id)) continue
+          if (!documentCurrent(p, ref as Source))
             throw new SourcesChanged('Shared knowledge changed before this turn. Retry using the current sources.')
         }
       }

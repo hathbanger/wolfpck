@@ -1,5 +1,6 @@
 import type { OwnerWords } from './authority/sharing.ts'
 import { withoutHowlBackground } from './howl-background.ts'
+import { otherRoutineText } from './side-origin.ts'
 import type { Pack } from './store.ts'
 import { type Row, scrub } from './toolkit/contracts.ts'
 
@@ -43,7 +44,7 @@ export function jobWords(p: Pack, root: string, origins: Origin[] = [], thread?:
   const later = p
     .rows(
       `select e.rowid position,e.id,e.task,e.thread,e.body from events e where e.thread=? and e.rowid>? and e.author='owner'
-        and e.kind='text' and json_extract(e.body,'$.workingRequest') is null
+        and e.kind='text' and json_extract(e.body,'$.workingRequest') is null and not ${otherRoutineText(p, root)}
         and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid desc limit ?`,
       chat ?? '',
       start ?? 0,

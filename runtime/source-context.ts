@@ -3,8 +3,9 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import type { Pack } from './store.ts'
 
 // Saved memory references are namespaced so they cannot be mistaken for vault documents.
+// A 'listed/' reference is a document whose name was shown and nothing else, so editing its text leaves it current.
 const staleDocument = `s.doc not like 'memory/%' and not exists(select 1 from knowledge_docs d
-  where d.id=s.doc and d.active=1 and d.head=s.version and d.name=s.name)`
+  where d.active=1 and d.name=s.name and (d.id=s.doc and d.head=s.version or 'listed/'||d.id=s.doc))`
 const staleMemory = `s.doc like 'memory/%' and (
   not exists(select 1 from kit_memory m join kit_versions v on v.memory=m.id and v.version=m.head
     where m.id=substr(s.doc,8) and m.visibility='shared' and m.head=cast(s.version as integer) and v.state='active')
@@ -75,6 +76,10 @@ export function rememberSources(p: Pack, context: string, sources: Source[]) {
       s.name,
     )
 }
+/** Whether a Library reference still names what was read or shown. Memory references are checked where they are used. */
+export const documentCurrent = (p: Pack, { id, version, name }: Source) =>
+  !p.rows(`select 1 from (select ? doc,? version,? name) s where ${staleDocument}`, id, version, name).length
+export const listedSource = (id: string, name: string): Source => ({ id: 'listed/' + id, version: '', name })
 export function sourcesFor(
   p: Pack,
   { tasks = [], contexts = [] }: Inputs,

@@ -1,6 +1,6 @@
 import { withoutHowlBackground } from '../howl-background.ts'
 import { chainBriefs, readingLimitedBy } from '../lead-brief.ts'
-import { sideOfJob } from '../side-origin.ts'
+import { otherRoutineText, sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import type { Row } from '../toolkit/contracts.ts'
@@ -115,7 +115,8 @@ export function ownerRequest(
   const sides: string[] = []
   const chain = [String(task.id)]
   // Callers may hold only part of the task.
-  let current = p.one('select * from tasks where id=?', task.id)
+  const job = p.one('select * from tasks where id=?', task.id)
+  let current = job
   for (let hops = 0; hops < 12; hops++) {
     const link = handoffAbove(p, current)
     if (!link) break
@@ -170,7 +171,7 @@ export function ownerRequest(
     .rows(
       `select e.id,e.rowid position,e.at,e.body,e.thread,c.id card,c.version,c.scope from events e join threads h on h.id=e.thread and h.peer is null
       left join cards c on c.id=json_extract(e.body,'$.request')
-      where e.rowid>? and e.author='owner' and e.kind='text' and ${typed}
+      where e.rowid>? and e.author='owner' and e.kind='text' and ${typed} and not ${otherRoutineText(p, job.root)}
         and (e.thread=? or ((json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations where thread=h.id))
           and not exists(select 1 from groups where id=h.id) and not exists(select 1 from telegram_owner_chats where thread=h.id)))
       order by e.rowid`,

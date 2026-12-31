@@ -202,7 +202,7 @@ export function expiredOutsideDocument(
 ) {
   return (
     p.rows(
-      'select 1 from expired_context where (context=? or (? and context in (select id from segments where task=?))) and (doc<>? or not exists(select 1 from knowledge_docs d where d.id=? and active=1)) limit 1',
+      `select 1 from expired_context where (context=? or (? and context in (select id from segments where task=?))) and (replace(doc,'listed/','')<>? or not exists(select 1 from knowledge_docs d where d.id=? and active=1)) limit 1`,
       context,
       Number(includeSegments),
       context,

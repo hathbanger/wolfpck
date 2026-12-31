@@ -1,4 +1,5 @@
 import { hasOpenQuestion } from '../open-questions.ts'
+import { otherRoutineText } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
 import { scrub, type Row } from '../toolkit/contracts.ts'
 import { decide, saidDigest } from './decide.ts'
@@ -10,12 +11,12 @@ import type { OwnerSaid, ProposedAction } from './reader.ts'
 
 /** What the owner typed on this card, then anything they wrote in the same chats afterwards, which can only hold it back. */
 function typedOn(p: Pack, card: string): OwnerSaid[] {
-  const row = p.rows('select c.*,t.thread from cards c join tasks t on t.id=c.task where c.id=?', card)[0]
+  const row = p.rows('select c.*,t.thread,t.root from cards c join tasks t on t.id=c.task where c.id=?', card)[0]
   if (!row) return []
   const events = p.rows(
     `select e.id,e.at,e.body,json_extract(e.body,'$.request')=? answer,
         exists(select 1 from hidden_messages where event=e.id) hidden from events e
-      where e.author='owner' and e.kind='text' and e.thread in (?,?)
+      where e.author='owner' and e.kind='text' and e.thread in (?,?) and not ${otherRoutineText(p, row.root)}
         and e.rowid>=(select min(rowid) from events where task=? and author='owner' and json_extract(body,'$.request')=?)
       order by e.rowid`,
     card,
