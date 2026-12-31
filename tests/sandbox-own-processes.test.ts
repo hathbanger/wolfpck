@@ -88,11 +88,13 @@ test('sandboxed code cannot read the arguments or environment of a process outsi
     for (const [name, rules] of Object.entries(policies)) {
       const { stdout, stderr } = f.run(perl, ['-e', ask, pid, mark], rules)
       assert.equal(stdout, 'refused', name + stderr)
+      const listed = f.run('/usr/bin/pgrep', ['-fl', mark], rules.replaceAll(JSON.stringify(perl), '"/usr/bin/pgrep"'))
+      assert.ok(!listed.stdout.includes(mark), name + ' listed the arguments with pgrep')
     }
   }
 })
 
-test('a command still sees its own processes, and finds processes by name', options, (t) => {
+test('a command still sees and stops its own processes', options, (t) => {
   const f = place(t)
   const mark = 'made-up-' + randomUUID()
   const own = `my $m="${mark}";` + ask.replace('@ARGV', () => '($$,$m)')
@@ -101,11 +103,8 @@ test('a command still sees its own processes, and finds processes by name', opti
     `const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},9000)','${mark}']);` +
     `setTimeout(()=>{console.log(require('child_process').execFileSync('${perl}',['-e',${JSON.stringify(ask)},String(c.pid),'${mark}'])+'');c.kill()},500)`
   assert.equal(f.run(node, ['-e', child]).stdout.trim(), 'read:' + mark)
-  // The child carries bash's name until it becomes sleep, so look again for up to 5 seconds.
-  const look =
-    'for i in {1..20}; do pgrep -x sleep | grep -qx $! && echo found && break; perl -e "select undef,undef,undef,.25"; done'
-  const named = f.run('/bin/bash', ['-c', `sleep 30 & ${look}; kill $!`])
-  assert.equal(named.stdout.trim(), 'found', named.stderr)
+  const stopped = f.run('/bin/bash', ['-c', 'sleep 30 & kill $!; wait $!; echo $?'])
+  assert.equal(stopped.stdout.trim(), '143', stopped.stderr)
 })
 
 test('node, npm, git and gh work as before', options, (t) => {

@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
+import { gitSettings } from './git-settings.ts'
 
 type Command<T> = {
   argv: string[]
@@ -19,8 +19,7 @@ export function run<T>(policy: string, { argv, launch, guard }: Command<T>): T {
   return launch('/usr/bin/sandbox-exec', ['-p', policy, ...argv])
 }
 
-// Agent and pull request code sees the arguments and environment of its own processes only. Listing processes by name
-// still works. Keep this after every allow rule. macOS answers when either kind of rule lets it, so both are needed.
+// Agent and pull request code sees the arguments and environment of its own processes only. Keep this after every allow rule. macOS answers when either kind of rule lets it, so both are needed.
 export const ownProcessesOnly =
   '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))(deny process-info*)(allow process-info* (target self) (target same-sandbox))'
 
@@ -31,6 +30,14 @@ const tree = (path: string) => '(subpath ' + JSON.stringify(path) + ')'
 // link to another socket stays shut.
 export const socketFiles = (...folders: string[]) =>
   '(allow network-outbound (literal "/private/var/run/mDNSResponder") ' + folders.map(tree).join(' ') + ')'
+
+// Other macOS services also work with their own rights. system.sb already allows the ones every program needs. These add
+// name lookup, checking certificates, watching files, and Chromium's own helper processes finding their browser.
+// Leave out com.apple.sysmond, which pgrep needs: it gives out the arguments of every process.
+export const systemServices =
+  '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") ' +
+  '(global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.FSEvents") ' +
+  '(global-name-regex #"^org[.]chromium[.][^.]+[.]MachPortRendezvousServer[.]"))'
 
 type CommandWorkspace = { root: string; excluded: string[]; readOnly?: boolean; gitDirs?: string[] }
 
@@ -95,30 +102,28 @@ export function commandPolicy(
     ...(online
       ? [
           '(allow system-socket)(allow network-outbound (remote ip))' + socketFiles(root, ...(workspace.gitDirs ?? []), scratch, browserCache),
-          '(allow network-bind network-inbound (local ip "localhost:*"))',
+          '(allow network-bind network-inbound (local ip "localhost:*") ' + tree(root) + ' ' + tree(scratch) + ')',
+          // Git outside the sandbox believes the file monitor that listens in its folder.
+          ...['(regex #"/[.]git(/|$)")', ...(workspace.gitDirs ?? []).map(tree)].map(
+            (git) => '(deny network-bind network-inbound ' + git + ')(deny file-write* (require-all (vnode-type SOCKET) ' + git + '))',
+          ),
           '(allow file-read* (subpath "/private/etc/ssl"))',
           '(allow file-read* file-write* process-exec file-map-executable ' + tree(browserCache) + ')',
-          '(allow mach-lookup)(allow mach-register (global-name-regex #"^org[.]chromium[.]"))(allow signal (target same-sandbox))',
+          systemServices + '(allow mach-register (global-name-regex #"^org[.]chromium[.]"))(allow signal (target same-sandbox))',
         ]
       : []),
     // AppKit aborts on registration in this headless sandbox. This also covers Playwright child launches.
     '(deny process-exec (regex #"/Electron[.]app/Contents/MacOS/Electron$"))',
     // Agents may create repositories anywhere they can write. Only the workspace's own repository keeps its settings
     // and hooks, because the owner's Git runs those outside the sandbox.
-    ...[join(root, '.git'), ...(workspace?.gitDirs ?? [])]
-      .filter((path) => workspace && existsSync(path))
-      .map((path) => {
-        const own = (pattern: string) => '(require-all ' + tree(path) + ' (regex #"' + pattern + '"))'
-        return '(deny file-write* (literal ' + JSON.stringify(path) + ') ' +
-          own('/(config|config[.]worktree|commondir|gitdir)$') + ' ' + own('/hooks(/|$)') + ' ' + own('/info/attributes$') + ')'
-      }),
-    '(deny file-read* file-write* network-outbound (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
+    ...(workspace && !workspace.readOnly ? gitSettings(root, workspace.gitDirs ?? []) : []),
+    '(deny file-read* file-write* network-outbound network-bind network-inbound (regex #"/([.]env([.][^/]*)?|[.]npmrc|[.]netrc|[.]pypirc|[.]git-credentials|[.]ssh|[.]gnupg|[.]aws|credentials[.]json|[^/]*[.](pem|p12|key))(/|$)"))',
     // The rule above hides every .pem file. This one is the Mac's public certificate list, which curl and git need for
     // HTTPS. The kernel compares the resolved path, so a link or a copy elsewhere stays hidden.
     ...(online ? ['(allow file-read* (literal "/private/etc/ssl/cert.pem"))'] : []),
     ...(workspace?.excluded ?? []).map(
       (path) =>
-        '(deny file-read* file-write* file-map-executable process-exec network-outbound ' +
+        '(deny file-read* file-write* file-map-executable process-exec network-outbound network-bind network-inbound ' +
         tree(path) +
         ')',
     ),
@@ -127,10 +132,10 @@ export function commandPolicy(
 }
 
 // Refuse network at the OS boundary, including descendants of the OSS scanner.
-export const offlinePolicy = '(version 1)(allow default)(deny network*)'
+export const offlinePolicy = '(version 1)(allow default)(deny mach-lookup)(import "system.sb")(deny network*)'
 
 export function serenaPolicy(dir: string, allow: string[]) {
-  return '(version 1)(allow default)(deny network*)(deny file-read-data)(import "dyld-support.sb")(allow file-read-data (literal "/") ' +
+  return '(version 1)(allow default)(deny mach-lookup)(import "system.sb")(allow mach-lookup (global-name "com.apple.FSEvents"))(deny network*)(deny file-read-data)(import "dyld-support.sb")(allow file-read-data (literal "/") ' +
       allow.map((path) => '(subpath ' + JSON.stringify(path) + ')').join(' ') +
       ')(deny file-write*)(allow file-write* (subpath ' +
       JSON.stringify(dir) +

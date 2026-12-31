@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { commandPolicy, run } from './sandbox.ts'
+import { plainGit } from './process-hygiene.ts'
 
 // Wolfpack creates Build worktrees itself because the command sandbox denies the
 // pointer files `git worktree add` writes. Those rules stay as they are.
@@ -18,11 +19,10 @@ const env = () => ({
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_TERMINAL_PROMPT: '0',
 })
-const safe = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
 // Outside the sandbox: never run repository hooks or a filesystem monitor.
 function hostGit(cwd: string, args: string[]) {
-  return execFileSync(gitBinary(), [...safe, ...args], {
+  return execFileSync(gitBinary(), [...plainGit, ...args], {
     cwd,
     env: env(),
     encoding: 'utf8',
@@ -39,7 +39,7 @@ export const sandbox = {
       const file = gitBinary()
       const policy = commandPolicy(file, scratch, { root, excluded: [], gitDirs: [common] })
       return run(policy, {
-        argv: [file, ...safe, ...args],
+        argv: [file, ...plainGit, ...args],
         launch: (command, argv) =>
           execFileSync(command, argv, {
             cwd,

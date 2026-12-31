@@ -186,6 +186,39 @@ test('Agent commands with network reach socket files in their own folders only, 
   }
 })
 
+test('Agent commands with network can listen on socket files in their own folders, but not in a Git folder', { skip: process.platform !== 'darwin' }, async (t) => {
+  const base = realpathSync(mkdtempSync('/tmp/wp-listen-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const at = (path: string) => join(base, path)
+  for (const dir of ['work/excluded', 'work/.ssh', 'work/.git', 'work/nested/.git', 'work/separate', 'git', 'scratch', 'outside']) mkdirSync(at(dir), { recursive: true })
+  symlinkSync(at('outside'), at('work/folder'))
+  symlinkSync(at('work/.git'), at('work/repository'))
+  const node = realpathSync(process.execPath)
+  const policy = (network: boolean, readOnly = false) => commandPolicy(node, at('scratch'), { root: at('work'), excluded: [at('work/excluded')], gitDirs: [at('git'), at('work/separate')], readOnly }, network)
+  // Listens at the first path, takes the step, then connects to the last path.
+  const listen = (path: string, step = '', reach = path, rules = policy(true)) => {
+    const r = spawnSync('/usr/bin/sandbox-exec', ['-p', rules, node, '-e', `
+      const net=require('node:net'),[from,to]=process.argv.slice(1),end=said=>{console.log(said);process.exit()}
+      net.createServer(c=>c.end('hello')).on('error',e=>end(e.code)).listen(from,()=>{
+        try{${step}}catch(e){end(e.code)}
+        net.connect(to).on('error',e=>end(e.code)).on('data',d=>end(String(d)))
+      })`, path, reach], { cwd: at('work'), encoding: 'utf8', timeout: 20000 })
+    return r.stdout.trim() || r.stderr
+  }
+  // Git trusts the file monitor that listens in its folder, so a command may not take that place.
+  const monitor = at('work/.git/fsmonitor--daemon.ipc')
+  assert.equal(listen(at('work/a.sock')), 'hello')
+  assert.equal(listen(at('scratch/a.sock')), 'hello')
+  for (const path of ['outside/a.sock', 'work/folder/a.sock', 'work/excluded/a.sock', 'work/.ssh/a.sock', 'git/a.sock', 'work/separate/a.sock', 'work/nested/.git/a.sock', 'work/repository/a.sock'].map(at).concat(monitor))
+    assert.equal(listen(path), 'EPERM', path)
+  let n = 0
+  for (const change of ['linkSync', 'renameSync'])
+    for (const path of [monitor, at('git/a.sock'), at('work/separate/a.sock'), at('outside/b.sock')])
+      assert.equal(listen(at(`work/${n++}.sock`), `require('node:fs').${change}(from,to)`, path), 'EPERM', change + path)
+  for (const rules of [policy(false), policy(true, true)])
+    assert.equal(listen(at('scratch/b.sock'), '', undefined, rules), 'EPERM')
+})
+
 test('Agent commands with network still look names up and reach localhost over TCP and UDP', { skip: process.platform !== 'darwin' }, async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'names-root-')))
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'names-scratch-')))

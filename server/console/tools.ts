@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { LogEntry } from '../http.ts'
 import type { PackStats } from '../pack-stats.ts'
 import type { Telemetry } from '../telemetry.ts'
+import { plainGit } from '../../runtime/process-hygiene.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..'))
 let code = repo
@@ -151,14 +152,14 @@ export const tools: { name: string; description: string; schema: z.ZodTypeAny; h
   }),
   def('search_code', 'Search tracked files with git grep (extended regex). Returns file:line:text matches.', z.object({ pattern: z.string().min(2).max(300), path: z.string().max(400).optional(), ignore_case: z.boolean().optional() }), async (i) => {
     const where = i.path ? [inside(i.path).rel] : []
-    const r = await run('git', ['grep', '-n', '-I', '-E', ...(i.ignore_case ? ['-i'] : []), '--max-count=40', '-e', i.pattern, '--', ...where, ':!*.lock', ':!package-lock.json'], 20_000, 40_000)
+    const r = await run('git', [...plainGit, 'grep', '-n', '-I', '-E', ...(i.ignore_case ? ['-i'] : []), '--max-count=40', '-e', i.pattern, '--', ...where, ':!*.lock', ':!package-lock.json'], 20_000, 40_000)
     return r.code === 1 ? 'No matches' : r.output.split('\n').filter((l) => !secret.test(l.split(':')[0])).join('\n')
   }),
   def(
     'git',
     'Read-only git: log [n], status, diff [rev] (stat), diff_file <path> [rev], show <commit> (stat and message), branches, blame <path> [start,end].',
     z.object({ command: z.enum(Object.keys(gitCommands) as [keyof typeof gitCommands]), args: z.array(z.string().max(400)).max(3).optional() }),
-    async (i) => (await run('git', gitCommands[i.command](i.args ?? []), 30_000)).output,
+    async (i) => (await run('git', [...plainGit, ...gitCommands[i.command](i.args ?? [])], 30_000)).output,
   ),
   def(
     'run_check',

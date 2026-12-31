@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { plainGit } from './process-hygiene.ts'
 
 export type BuildIdentity = { version: string; commit: string | null; dirty: boolean }
 export type SourceIdentity = BuildIdentity & { sourceFingerprint: string }
@@ -11,7 +12,7 @@ let cached: BuildInfo | undefined
 
 function git(directory: string, ...args: string[]) {
   try {
-    return execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim()
+    return execFileSync('git', [...plainGit, '-C', directory, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim()
   } catch {
     return null
   }

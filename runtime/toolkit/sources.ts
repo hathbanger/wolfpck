@@ -27,6 +27,7 @@ import {
   type Principal,
 } from './contracts.ts'
 import { birthOf } from './mount-identity.ts'
+import { plainGit } from '../process-hygiene.ts'
 
 export const formats = new Set(
   '.md .mdx .txt .json .yaml .yml .toml .ts .tsx .js .jsx .mjs .cjs .css .html .rs .go .py .swift .java .sql .c .cpp .h .sh'.split(
@@ -352,7 +353,7 @@ export type Freshness = {
 }
 const freshnessCache = new Map<string, { at: number; value: Freshness | null }>()
 const gitData = (root: string, args: string[]) =>
-  promisify(execFile)('git', ['-C', root, '-c', 'core.fsmonitor=false', ...args], {
+  promisify(execFile)('git', [...plainGit, '-C', root, ...args], {
     timeout: 4000,
     maxBuffer: 64 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },

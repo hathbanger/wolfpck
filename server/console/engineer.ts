@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { commandPolicy, socketFiles } from '../../runtime/sandbox/seatbelt.ts'
 import { codeRoot, def, inside, repo, run, tools, useCodeRoot } from './tools.ts'
+import { plainGit } from '../../runtime/process-hygiene.ts'
 
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const protectedBranch = /^(main|master|dev)$/
@@ -15,7 +16,7 @@ const prFooter = '🤖 Generated with [Claude Code](https://claude.com/claude-co
 export type Deploy = { from: string; to: string; at: number }
 
 const git = async (cwd: string, args: string[], timeout = 60_000) => {
-  const r = await run('git', args, timeout, 60_000, cwd)
+  const r = await run('git', [...plainGit, ...args], timeout, 60_000, cwd)
   if (r.code !== 0) throw Error(`git ${args[0]} failed: ${r.output.trim().slice(-2000)}`)
   return r.output.trim()
 }
@@ -186,7 +187,7 @@ export function engineer(o: { root: string; live?: string; packs: string; superv
           const to = await git(workspace, ['rev-parse', 'HEAD'])
           const from = await git(live, ['rev-parse', 'HEAD'])
           if (to === from) throw Error('The live server already runs this commit')
-          const ancestor = await run('git', ['merge-base', '--is-ancestor', from, to], 30_000, 2_000, workspace)
+          const ancestor = await run('git', [...plainGit, 'merge-base', '--is-ancestor', from, to], 30_000, 2_000, workspace)
           if (ancestor.code !== 0) throw Error(`Your HEAD does not contain the live commit ${from.slice(0, 7)}. Rebase or merge it first so the deploy is a fast-forward.`)
           const verified = await checks()
           if (!verified.ok) return { deployed: false, failed: verified.step, output: verified.output }
@@ -246,10 +247,10 @@ export function rollback(root: string, live = repo) {
   const last = existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as Deploy).at(-1) : undefined
   if (!last) throw Error('No engineer deploys are recorded for this profile')
   const sh = (cmd: string, args: string[]) => execFileSync(cmd, args, { cwd: live, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  const head = sh('git', ['rev-parse', 'HEAD'])
+  const head = sh('git', [...plainGit, 'rev-parse', 'HEAD'])
   if (head !== last.to) throw Error(`The live checkout is on ${head.slice(0, 7)}, not the last deploy ${last.to.slice(0, 7)}; roll back by hand`)
-  if (sh('git', ['status', '--porcelain', '--untracked-files=no'])) throw Error('The live checkout has uncommitted changes; roll back by hand')
-  sh('git', ['reset', '--hard', last.from])
+  if (sh('git', [...plainGit, 'status', '--porcelain', '--untracked-files=no'])) throw Error('The live checkout has uncommitted changes; roll back by hand')
+  sh('git', [...plainGit, 'reset', '--hard', last.from])
   sh('npm', ['run', 'build'])
   appendFileSync(file, JSON.stringify({ from: last.to, to: last.from, at: Date.now() } satisfies Deploy) + '\n')
   return { from: last.to.slice(0, 7), to: last.from.slice(0, 7) }

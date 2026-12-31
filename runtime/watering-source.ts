@@ -4,6 +4,7 @@ import { scrub } from './credential-redaction.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { editablePath } from './toolkit/github-repository.ts'
+import { plainGit } from './process-hygiene.ts'
 
 const run = promisify(execFile)
 const branch = 'refs/remotes/origin/HEAD'
@@ -85,7 +86,7 @@ export async function wateringSource(p: Pack, question: string, lookup = false) 
   if (!homebase || !(names.length || terms.length)) return
   const git = async (...args: string[]) =>
     (
-      await run('git', ['-C', homebase, ...args], {
+      await run('git', [...plainGit, '-C', homebase, ...args], {
         timeout: 5000,
         maxBuffer: 16 * 1024 * 1024,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },

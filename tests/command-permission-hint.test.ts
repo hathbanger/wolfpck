@@ -13,6 +13,10 @@ test('failed local operations give bounded guidance without exposing the diagnos
     ['connection to server on socket "/example/.s.PGSQL.5432" failed: Operation not permitted', /localhost port/],
     ['dial unix /example/run: connect: operation not permitted', /localhost port/],
     ['Error: connect EPERM 192.0.2.1:443', /which operation failed/],
+    [
+      'sysmon request failed with error: sysmond service not found\npgrep: Cannot get process list',
+      /Start and stop it in one command/,
+    ],
     ['EACCES /example/output', /which operation failed/],
   ] as const) {
     assert.match(commandPermissionHint(error), hint)
@@ -35,7 +39,7 @@ test(
     if (child?.exitCode === 71 && child.stderr?.trim() === 'sandbox-exec: sandbox_apply: Operation not permitted')
       return t.skip('This host cannot nest a sandbox.')
     assert.equal(result.outcome, 'failed', result.summary)
-    assert.match(result.summary, /authorized test runner that supports local sockets/)
+    assert.match(result.summary, /socket file there or in \$TMPDIR/)
     assert.ok(!result.summary.includes(socket))
   },
 )

@@ -1,6 +1,8 @@
 // Describe what the child reported, not which filesystem or sandbox rule enforced it.
 // This also reaches the saved summary; never copy paths or command output into it.
 export function commandPermissionHint(stderr: string) {
+  if (/\bsysmond service not found\b/.test(stderr))
+    return '. Commands in the sandbox cannot search the processes on this Mac, so pgrep and pkill do not work. Start and stop it in one command: `your-server & pid=$!`, then your checks, then `kill $pid`. Anything still running stops when the command ends.'
   const denied = stderr
     .split('\n')
     .filter((line) => /\b(?:EPERM|EACCES|operation not permitted|permission denied)\b/i.test(line))
@@ -9,7 +11,8 @@ export function commandPermissionHint(stderr: string) {
   if (denied.some((line) => /\blisten\b/i.test(line) && /\.sock\b/.test(line)))
     return (
       prefix +
-      'Use an already authorized test runner that supports local sockets, or report the socket test as unverified.'
+      'A command that may write the workspace can listen on a socket file there or in $TMPDIR, but not in a Git folder or anywhere else. ' +
+      'Move the socket there, or report the socket test as unverified.'
     )
   if (
     denied.some(

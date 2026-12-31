@@ -5,6 +5,7 @@ import { uptime } from 'node:os'
 import { dirname } from 'node:path'
 import type { Pack } from '../store.ts'
 import type { Row } from './contracts.ts'
+import { plainGit } from '../process-hygiene.ts'
 
 type FolderStat = { ino: bigint; birthtimeNs: bigint; birthtimeMs: bigint }
 
@@ -34,21 +35,17 @@ function sameProject(p: Pack, source: Row) {
   )
   if (!homebase.length) return false
   try {
-    execFileSync(
-      'git',
-      ['-C', source.location, '-c', 'core.fsmonitor=false', 'merge-base', '--is-ancestor', commit, 'HEAD'],
-      {
-        timeout: 4000,
-        stdio: 'ignore',
-        env: {
-          ...process.env,
-          GIT_CEILING_DIRECTORIES: dirname(source.location),
-          GIT_NO_LAZY_FETCH: '1',
-          GIT_OPTIONAL_LOCKS: '0',
-          GIT_TERMINAL_PROMPT: '0',
-        },
+    execFileSync('git', [...plainGit, '-C', source.location, 'merge-base', '--is-ancestor', commit, 'HEAD'], {
+      timeout: 4000,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        GIT_CEILING_DIRECTORIES: dirname(source.location),
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_OPTIONAL_LOCKS: '0',
+        GIT_TERMINAL_PROMPT: '0',
       },
-    )
+    })
     return true
   } catch {
     return false

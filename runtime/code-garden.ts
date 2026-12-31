@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { posix, relative, sep } from 'node:path'
 import { visitSourceFiles } from './toolkit/sources.ts'
+import { plainGit } from './process-hygiene.ts'
 
 export type Touch = { sha: string; date: string; subject: string }
 export type Weed = { path: string; lines: number; proof: string; revert: string; touched?: Touch }
@@ -37,7 +38,7 @@ export async function gardenFiles(start: string) {
 export function gitTouch(root: string) {
   return (path: string): Touch | undefined => {
     try {
-      const [sha, date, ...subject] = execFileSync('git', ['log', '-1', '--format=%h%x09%cs%x09%s', '--', path], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\t')
+      const [sha, date, ...subject] = execFileSync('git', [...plainGit, 'log', '-1', '--format=%h%x09%cs%x09%s', '--', path], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\t')
       return sha ? { sha, date, subject: subject.join('\t') } : undefined
     } catch {
       return undefined

@@ -14,6 +14,7 @@ import { parseDependencyLock, type LockedDependency } from './dependency-invento
 import { inspectDependencySources, inspectPublicGitSource, inspectPublicModel, inspectPublicModelPublisher } from './dependency-sources.ts'
 import { developmentCheckout } from './workspace.ts'
 import { queueModelReview } from './model-finding.ts'
+import { plainGit } from '../process-hygiene.ts'
 
 const execute = promisify(execFile)
 const period = 6 * 60 * 60 * 1000
@@ -73,7 +74,7 @@ function install(w: Pack) {
 
 async function trackedLocks(home: string) {
   try {
-    const { stdout } = await execute('git', ['-C', home, 'ls-files', '-z', '--'], {
+    const { stdout } = await execute('git', [...plainGit, '-C', home, 'ls-files', '-z', '--'], {
       encoding: 'utf8', timeout: 10_000, maxBuffer: 8 * 1024 * 1024,
     })
     return stdout.split('\0').filter(file => lockNames.has(basename(file)) &&

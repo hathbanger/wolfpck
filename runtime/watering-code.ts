@@ -4,13 +4,14 @@ import { scrub, scrubSource } from './credential-redaction.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { mergeHistory } from './watering-wall.ts'
+import { plainGit } from './process-hygiene.ts'
 
 const run = promisify(execFile)
 const commit = /^[a-f0-9]{40}$/
 const patchLimit = 200_000
 
 async function git(homebase: string, ...args: string[]) {
-  const { stdout } = await run('git', ['-C', homebase, ...args], {
+  const { stdout } = await run('git', [...plainGit, '-C', homebase, ...args], {
     timeout: 5000,
     maxBuffer: 16 * 1024 * 1024,
     env: { PATH: process.env.PATH, HOME: process.env.HOME, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },

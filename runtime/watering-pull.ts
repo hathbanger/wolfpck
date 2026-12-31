@@ -4,6 +4,7 @@ import { scrub } from './credential-redaction.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { editablePath } from './toolkit/github-repository.ts'
+import { plainGit } from './process-hygiene.ts'
 
 const run = promisify(execFile)
 const totalLimit = 60_000
@@ -51,7 +52,7 @@ export async function wateringPull(p: Pack, question: string, read: ReadGithub =
   if (!homebase) return
   try {
     const remote = (
-      await run('git', ['-C', homebase, 'remote', 'get-url', 'origin'], { timeout: 5000, env: env() })
+      await run('git', [...plainGit, '-C', homebase, 'remote', 'get-url', 'origin'], { timeout: 5000, env: env() })
     ).stdout.trim()
     const repository = /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(remote)?.[1]
     const number = repository && askedPull(question, repository)

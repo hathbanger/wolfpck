@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { run } from './console/tools.ts'
+import { plainGit } from '../runtime/process-hygiene.ts'
 
 export type UpdateCommit = { sha: string; subject: string }
 export type UpdateRun = { from: string; to: string; started: number; step: string }
@@ -99,11 +100,11 @@ export function serverUpdates(o: Options) {
   let cold = false
 
   const git = async (args: string[], timeout = 60_000, cap = 200_000) => {
-    const r = await run('git', args, timeout, cap, o.repo, env)
+    const r = await run('git', [...plainGit, ...args], timeout, cap, o.repo, env)
     if (r.code !== 0) throw Error(`git ${args[0]} failed: ${r.output.trim().slice(-500)}`)
     return r.output.trim()
   }
-  const ancestor = async (a: string, b: string) => (await run('git', ['merge-base', '--is-ancestor', a, b], 30_000, 2_000, o.repo, env)).code === 0
+  const ancestor = async (a: string, b: string) => (await run('git', [...plainGit, 'merge-base', '--is-ancestor', a, b], 30_000, 2_000, o.repo, env)).code === 0
 
   async function packageDependenciesChanged(from: string, to: string) {
     try {

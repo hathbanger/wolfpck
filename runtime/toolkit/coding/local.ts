@@ -58,7 +58,8 @@ export async function run(
     (resolve, reject) => {
       const launch = (command: string, argv: string[]) => spawn(command, argv, {
         cwd: dir,
-        env,
+        // The scanner stops at launch without certificates. This public list spares it the keychain service.
+        env: offline ? { ...env, SSL_CERT_FILE: '/private/etc/ssl/cert.pem' } : env,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
       })

@@ -5,6 +5,10 @@ import { promisify } from 'node:util'
 
 export const quietGit = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false' }
 
+// Git that Wolfpack runs itself, outside the sandbox: no hooks, no file monitor, and no look inside other repositories in
+// the project, whose settings a command can write.
+export const plainGit = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'diff.ignoreSubmodules=all'].flatMap((value) => ['-c', value])
+
 export type Tag = { pack: string; root: string }
 export type Group = Tag & { pgid: number; started: number }
 export type Proc = { pid: number; pgid: number; age: number; command: string }

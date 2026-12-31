@@ -3,10 +3,11 @@ import { execFile } from 'node:child_process'
 import { lstat, realpath, statfs } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { plainGit } from '../process-hygiene.ts'
 
 const run = promisify(execFile)
 async function git(cwd: string, ...args: string[]) {
-  const { stdout } = await run('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', cwd, ...args], { timeout: 2000, maxBuffer: 512 * 1024 })
+  const { stdout } = await run('git', ['--no-optional-locks', ...plainGit, '-C', cwd, ...args], { timeout: 2000, maxBuffer: 32 * 1024 * 1024 })
   return stdout
 }
 
@@ -38,8 +39,9 @@ export async function worktreePreview(home: string, active: ReadonlySet<string> 
     else if (!labels.length && head && /^[0-9a-f]{40,64}$/.test(head)) {
       try {
         if (await realpath(path) !== path || (await git(path, 'rev-parse', '--show-toplevel')).trimEnd() !== path || (await git(path, 'rev-parse', 'HEAD')).trim() !== head) throw Error('changed')
-        const status = await git(path, 'status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal', '--ignore-submodules=none')
-        labels.push(status ? 'dirty or contains ignored files' : 'clean')
+        const status = await git(path, 'status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=normal')
+        const inner = /^160000 /m.test(await git(path, 'ls-files', '--stage'))
+        labels.push(status ? 'dirty or contains ignored files' : inner ? 'contains another repository that was not checked' : 'clean')
         candidates.set(path, rows.length)
         if (base) {
           try { await git(home, 'merge-base', '--is-ancestor', head, base); labels.push('merged into local origin/main') }

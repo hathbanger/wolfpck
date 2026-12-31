@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { dirname, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
+import { plainGit } from './process-hygiene.ts'
 
 const run = promisify(execFile)
 const historyLimit = 4000
@@ -9,7 +10,7 @@ const cache = new Map<string, { head: string; files: Map<string, number[]> }>()
 export const archived = (path: string) => /(^|\/)archive\//i.test(path)
 
 async function git(home: string, args: string[], signal?: AbortSignal) {
-  const { stdout } = await run('git', ['-C', home, ...args], { maxBuffer: 64 * 1024 * 1024, signal })
+  const { stdout } = await run('git', [...plainGit, '-C', home, ...args], { maxBuffer: 64 * 1024 * 1024, signal })
   return stdout
 }
 

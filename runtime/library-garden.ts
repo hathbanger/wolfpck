@@ -19,6 +19,7 @@ import type { RunbookCard } from './runbooks.ts'
 import { storedWorkspace } from './pack-config.ts'
 import type { Pack } from './store.ts'
 import { queue } from './toolkit/sources.ts'
+import { plainGit } from './process-hygiene.ts'
 
 function setup(p: Pack) {
   setupLibrarian(p)
@@ -275,7 +276,7 @@ const sweepEvery = 7 * 86400000
 const sweeping = new Set<string>()
 
 async function trackedDocs(home: string) {
-  const { stdout } = await exec('git', ['-C', home, 'ls-files', '-z', '--', '*.md', '*.mdx'], { maxBuffer: 16 * 1024 * 1024 })
+  const { stdout } = await exec('git', [...plainGit, '-C', home, 'ls-files', '-z', '--', '*.md', '*.mdx'], { maxBuffer: 16 * 1024 * 1024 })
   const docs = new Map<string, string>()
   for (const path of stdout.split('\0')) {
     if (!path || archived(path) || path.split('/').some((part) => part === 'node_modules' || part.startsWith('.'))) continue
