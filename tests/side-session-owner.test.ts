@@ -106,7 +106,9 @@ test('the list and the record show what happened and wake nobody', async (t) => 
   const [{ id, thread, state, missing }] = f.open()
   assert.deepEqual({ state, missing }, { state: 'sleeping', missing: 'The nightly run' })
   const before = f.p.one('select * from side_sessions where id=?', id)
-  const { entries } = showSide(f.p, id)
+  const { entries, started, ended } = showSide(f.p, id)
+  assert.equal(started, new Date(before.created).toISOString())
+  assert.equal(ended, undefined)
   assert.ok(entries.some(({ type, tool }) => type === 'call' && tool === 'work.side'))
   assert.ok(entries.every((entry) => !('input' in entry) && !('result' in entry)))
   assert.deepEqual(f.p.one('select * from side_sessions where id=?', id), before)
@@ -196,6 +198,10 @@ test('bringing back and stopping work with the setting off, and an ended one sta
   assert.deepEqual(await f.command('sideEnd', { id: two.id, how: 'stop' }), { state: 'stopped' })
   assert.deepEqual(f.open(), [])
   assert.equal(showSide(f.p, one.id).open, false)
+  assert.equal(
+    showSide(f.p, one.id).ended,
+    new Date(f.p.one('select closed from side_sessions where id=?', one.id).closed).toISOString(),
+  )
   await assert.rejects(
     f.command('message', { thread: one.thread, key: crypto.randomUUID(), text: 'Go on', ...owner }),
     /are off in this Pack/,
@@ -203,6 +209,7 @@ test('bringing back and stopping work with the setting off, and an ended one sta
   setSideSessions(f.p, true)
   await f.command('message', { thread: one.thread, key: crypto.randomUUID(), text: 'Go on', ...owner })
   assert.equal(showSide(f.p, one.id).open, true)
+  assert.equal(showSide(f.p, one.id).ended, undefined)
 })
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='

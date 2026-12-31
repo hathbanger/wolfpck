@@ -162,6 +162,8 @@ export function showSide(p: Pack, id: string, from?: number) {
     thread: side.thread,
     task: sideTask(p, side).id,
     goal: side.goal,
+    started: new Date(side.created).toISOString(),
+    ...(side.closed && { ended: new Date(side.closed).toISOString() }),
     state: sideState(p, side),
     ...sideStatus(p, side),
     subject: side.subject,

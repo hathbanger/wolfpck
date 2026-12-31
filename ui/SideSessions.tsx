@@ -1,4 +1,4 @@
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowLeft, Maximize2, Minimize2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './Button'
 import { displayTime } from './display-time'
@@ -187,10 +187,18 @@ export function SidePanel({
   card: (event: Row) => ReactNode
   close: () => void
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const sizeLabel = expanded ? 'Restore panel width' : 'Expand panel'
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => closeButton.current?.focus({ preventScroll: true }), [id])
   return (
-    <RightSidebar label={id ? 'Side quest' : 'Side quests'} className="side-panel" close={close} defaultWidth={360}>
+    <RightSidebar
+      label={id ? 'Side quest' : 'Side quests'}
+      className="side-panel"
+      close={close}
+      defaultWidth={408}
+      expanded={expanded}
+    >
       <header>
         {id ? (
           <Button
@@ -204,6 +212,15 @@ export function SidePanel({
           </Button>
         ) : null}
         <h2>{id ? 'Side quest' : 'Side quests'}</h2>
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={sizeLabel}
+          title={sizeLabel}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+        </Button>
         <Button type="button" variant="ghost" ref={closeButton} aria-label="Close" onClick={close}>
           <X size={16} aria-hidden="true" />
         </Button>

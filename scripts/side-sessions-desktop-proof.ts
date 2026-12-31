@@ -137,7 +137,11 @@ try {
   await shot('waiting-panel')
   const questionPanel = page.getByRole('complementary', { name: 'Side quest' })
   await questionPanel.getByRole('button', { name: 'Stop' }).click()
-  await questionPanel.getByRole('group').getByRole('button', { name: 'Stop' }).click()
+  await expect(questionPanel.getByRole('button', { name: 'Keep it' })).toBeFocused()
+  await questionPanel
+    .getByRole('group', { name: 'Stop this side quest?' })
+    .getByRole('button', { name: 'Stop' })
+    .click()
   await expect(status).toHaveText('Ended before it was done', { timeout: 20000 })
   await page.keyboard.press('Escape')
   await expect(strip).toHaveCount(0, { timeout: 20000 })
@@ -275,6 +279,38 @@ try {
   await page.setViewportSize({ width: 1200, height: 800 })
   await shot('list')
   await all.locator('.side-line').filter({ hasText: parser.goal }).click()
+  const objective = panel.getByRole('heading', { name: parser.goal })
+  const more = panel.getByRole('button', { name: 'Show full objective' })
+  await expect(more).toBeVisible()
+  const folded = await objective.evaluate((el) => el.clientHeight)
+  await more.press('Enter')
+  assert.ok((await objective.evaluate((el) => el.clientHeight)) > folded)
+  await panel.getByRole('button', { name: 'Show less', exact: true }).click()
+  const separator = panel.getByRole('separator')
+  await separator.press('Home')
+  await expect(separator).toHaveAttribute('aria-valuenow', '240')
+  await expect(panel.getByRole('button', { name: 'Bring back with report' })).toBeVisible()
+  assert.equal(
+    await panel.evaluate(
+      (el) =>
+        el.scrollWidth > el.clientWidth ||
+        Array.from(el.querySelectorAll('.side-head, .side-tools, .side-actions')).some(
+          (node) => node.scrollWidth > node.clientWidth,
+        ),
+    ),
+    false,
+  )
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+  const distanceToEnd = () => panel.getByRole('log').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  await expect.poll(distanceToEnd).toBeLessThan(2)
+  await shot('objective-minimum')
+  await panel.getByRole('button', { name: 'Expand panel' }).click()
+  await expect(separator).toBeHidden()
+  await expect.poll(() => panel.evaluate((el) => el.clientWidth)).toBeGreaterThan(600)
+  await expect.poll(distanceToEnd).toBeLessThan(2)
+  await panel.getByRole('button', { name: 'Restore panel width' }).click()
+  await expect(separator).toHaveAttribute('aria-valuenow', '240')
+  for (let i = 0; i < 10; i++) await separator.press('ArrowLeft')
   await panel.getByRole('button', { name: 'Bring back' }).click()
   await expect(panel.locator('.side-now')).toHaveText('Ended before it was done', { timeout: 20_000 })
   await expect(panel.getByText('A message starts it again.')).toBeVisible()
@@ -314,6 +350,10 @@ try {
     await page.mouse.wheel(0, -160)
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop < el.scrollHeight - el.clientHeight - 1)).toBe(true)
   }
+  await panel.getByRole('button', { name: 'Latest', exact: true }).click()
+  await expect
+    .poll(() => returnedRecord.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThan(2)
   await shot('returned')
   await page.keyboard.press('Escape')
 
@@ -381,11 +421,25 @@ try {
   call('source.read', 'running')
   await lines.filter({ hasText: chat.goal }).click()
   const record = panel.getByRole('log')
-  await expect(record.getByText('Worked · 6 steps')).toBeVisible({ timeout: 20_000 })
-  await expect(record.getByText('Reading project files…')).toBeVisible({ timeout: 20_000 })
+  await expect(record.locator('summary').filter({ hasText: '6 steps' })).toBeVisible({ timeout: 20_000 })
+  const currentStep = panel.getByRole('region', { name: 'Current step' })
+  await expect(currentStep).toContainText('Reading project files…', { timeout: 20_000 })
+  await expect(record.getByText('1 failed')).toBeVisible()
+  await expect(record.getByText('1 denied')).toBeVisible()
+  await expect(record.locator('summary').getByText('Edited workspace files')).toBeVisible()
+  await expect(panel.locator('.side-step-count')).toHaveText('7 steps')
+  await expect(panel.locator('.side-elapsed time')).toHaveAttribute('datetime', /^PT\d+M$/)
+  await box.fill('Keep this draft')
+  await panel.getByRole('button', { name: 'Messages', exact: true }).click()
+  await expect(record.locator('summary').filter({ hasText: '6 steps' })).toBeHidden()
+  await expect(record.getByText('Two changes were missing')).toBeVisible()
+  await expect(currentStep).toContainText('Reading project files…')
+  await expect(box).toHaveValue('Keep this draft')
+  await box.fill('')
+  await panel.getByRole('button', { name: 'All activity' }).click()
   await expect(record.getByText('Command exited with code 1')).toBeHidden()
   await shot('chat-working')
-  await record.getByText('Worked · 6 steps').focus()
+  await record.locator('summary').filter({ hasText: '6 steps' }).focus()
   await page.keyboard.press('Enter')
   await expect(record.getByText('Command exited with code 1')).toBeVisible()
   await expect(record.getByText('Woke up to check again')).toBeVisible()
@@ -394,6 +448,24 @@ try {
   await shot('chat-steps')
   await page.emulateMedia({ colorScheme: 'dark' })
   await shot('chat-steps-dark')
+  // While reading earlier work, a much shorter Messages view must not reset the activity view.
+  await page.setViewportSize({ width: 1200, height: 450 })
+  await expect.poll(() => record.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(70)
+  const readingAt = await record.evaluate((el) => {
+    el.scrollTop = 34
+    return el.scrollTop
+  })
+  const latest = panel.getByRole('button', { name: 'Latest', exact: true })
+  await expect(latest).toBeVisible()
+  await panel.getByRole('button', { name: 'Messages', exact: true }).click()
+  await expect.poll(distanceToEnd).toBeLessThan(2)
+  await expect(latest).toBeHidden()
+  await panel.getByRole('button', { name: 'All activity' }).click()
+  await expect.poll(() => record.evaluate((el) => el.scrollTop)).toBeCloseTo(readingAt, 0)
+  await expect(record.getByText('Command exited with code 1')).toBeVisible()
+  await latest.click()
+  await expect.poll(distanceToEnd).toBeLessThan(2)
+  await page.setViewportSize({ width: 1200, height: 800 })
   p.tx(() => {
     p.run("update kit_activity set outcome='ok',finished=? where run=? and outcome='running'", Date.now(), segment)
     question = p.askOwner(job, 'Should I leave out [internal changes](https://example.com/list) like `ci`?', [
@@ -404,6 +476,10 @@ try {
   })
   const option = record.getByRole('button', { name: 'Leave them out' })
   await expect(option).toBeVisible({ timeout: 20_000 })
+  await panel.getByRole('button', { name: 'Messages', exact: true }).click()
+  await expect(option).toBeVisible()
+  await expect(currentStep).toHaveCount(0)
+  await panel.getByRole('button', { name: 'All activity' }).click()
   await shot('chat-question-dark')
   await page.emulateMedia({ colorScheme: 'light' })
   await shot('chat-question')

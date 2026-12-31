@@ -1,5 +1,17 @@
-import { Clock3, Moon } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  Clock3,
+  CornerUpLeft,
+  ListChecks,
+  Moon,
+  RotateCcw,
+  Square,
+  TriangleAlert,
+} from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import { api, type Row } from './cards'
 import { Button } from './Button'
 import { SideComposer } from './app/SideComposer'
@@ -7,20 +19,37 @@ import { useSideComposer, type SideHost } from './app/useSideComposer'
 import { ChatReply } from './ChatReply'
 import { ChatAttachments } from './FileUploads'
 import { SentQuote } from './SentQuote'
-import { HistoryRow, useTaskFeed } from './ConversationTask'
+import { HistoryRow } from './ConversationTask'
 import { displayTime } from './display-time'
-import { StateMark, useReading, useSideLabel } from './side-reading'
-import { shortTime, sideWait } from './side-lines'
+import { useReading } from './side-reading'
+import { shortTime } from './side-lines'
 import { sideBlocks, type SideStep } from './side-record'
-import { publicReplyProgress, taskFeedLabel } from './task-feed-activity'
+import { Face } from './Chrome'
+import { SideSummary } from './SideSummary'
+import { taskFeedLabel } from './task-feed-activity'
 
 const stepIcons = { asleep: Moon, awake: Clock3 }
 
-export function SideSteps({ steps }: { steps: SideStep[] }) {
+export function SideSteps({ steps, timeline = false }: { steps: SideStep[]; timeline?: boolean }) {
+  const count = (outcome: string) => steps.filter(({ item }) => item.kind === 'tool' && item.outcome === outcome).length
+  const failures = timeline ? count('failed') : 0
+  const denied = timeline ? count('denied') : 0
+  const last = steps.at(-1)?.item
+  const preview = timeline && !failures && !denied && last?.kind === 'tool' ? taskFeedLabel(last) : ''
   return (
     <details className="side-steps">
       <summary>
-        Worked · {steps.length} step{steps.length === 1 ? '' : 's'}
+        {timeline && <ListChecks size={15} aria-hidden />}
+        {timeline ? '' : 'Worked · '}
+        {steps.length} step{steps.length === 1 ? '' : 's'}
+        {preview && (
+          <span className="side-step-preview" title={preview}>
+            {preview}
+          </span>
+        )}
+        {failures > 0 && <span className="side-step-errors">{failures} failed</span>}
+        {denied > 0 && <span className="side-step-errors">{denied} denied</span>}
+        {timeline && <ChevronDown size={14} aria-hidden />}
       </summary>
       <ol className="task-history-rows" aria-label="Steps">
         {steps.map(({ item, icon, note }) => (
@@ -28,19 +57,6 @@ export function SideSteps({ steps }: { steps: SideStep[] }) {
         ))}
       </ol>
     </details>
-  )
-}
-
-function LiveStep({ pack, task }: { pack: string; task: string }) {
-  const { target, items } = useTaskFeed(pack, task, true, 0)
-  const running = items.findLast((item) => item.kind === 'tool' && item.outcome === 'running')
-  return (
-    <section ref={target} className="side-live" data-state="working" aria-label="Current step">
-      <StateMark state="working" />
-      <span className="side-state">
-        {publicReplyProgress(items).label ?? (running ? taskFeedLabel(running) : 'Working…')}
-      </span>
-    </section>
   )
 }
 
@@ -56,6 +72,7 @@ export function SideEntry({
   addText,
   frame,
   continues = false,
+  wolf,
 }: {
   entry: Row
   agent: string
@@ -68,6 +85,7 @@ export function SideEntry({
   addText?: (text: string) => void
   frame?: HTMLAttributes<HTMLElement>
   continues?: boolean
+  wolf?: Row
 }) {
   const upload = entry.type === 'upload' ? entry.event : entry.files
   const files = upload && <ChatAttachments event={{ ...upload, thread }} pack={pack} addText={addText} />
@@ -80,9 +98,20 @@ export function SideEntry({
   return (
     <article id={entry.id} className={'entry entry-text' + (mine ? ' mine' : '')} {...frame}>
       <div className="by">
+        {wolf && !mine && <Face agent={wolf} />}
         {!continues && (mine ? 'You' : agent)}
-        {returned && (entry.type === 'return' ? ' reported back' : ' reported, not done yet')}
-        {entry.steered && ' · from the main chat'} <time>{displayTime(entry.at)}</time>
+        {returned &&
+          (wolf ? (
+            <span className="side-report-tag">{entry.type === 'return' ? 'Report' : 'Progress'}</span>
+          ) : entry.type === 'return' ? (
+            ' reported back'
+          ) : (
+            ' reported, not done yet'
+          ))}
+        {entry.steered && ' · from the main chat'}{' '}
+        <time dateTime={entry.at} title={displayTime(entry.at)}>
+          {wolf ? shortTime(entry.at) : displayTime(entry.at)}
+        </time>
       </div>
       {drawn || (
         <ChatReply
@@ -173,6 +202,8 @@ function SideChat({
   editable: boolean
   card: (event: Row) => ReactNode
 }) {
+  const [messagesOnly, setMessagesOnly] = useState(false)
+  const [scrolledUp, setScrolledUp] = useState(false)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState('')
@@ -190,18 +221,37 @@ function SideChat({
   const { messageActions, events, view, compose } = side
   // A message to one that ended starts it again.
   const writable = editable
-  useEffect(() => {
-    if (list.current && atEnd.current) list.current.scrollTop = list.current.scrollHeight
-  }, [value])
+  // The shorter view may scroll to the end as soon as the groups are hidden.
+  // Remember each view before the DOM changes. Null means follow new entries.
+  const positions = useRef<{ activity?: number | null; messages?: number | null }>({})
+  const viewKey = messagesOnly ? 'messages' : 'activity'
+  function changeView(next: boolean) {
+    if (messagesOnly === next || !list.current) return
+    positions.current[viewKey] = atEnd.current ? null : list.current.scrollTop
+    setMessagesOnly(next)
+  }
+  useLayoutEffect(() => {
+    const saved = positions.current[viewKey]
+    if (saved === undefined || !list.current) return
+    atEnd.current = saved === null
+    if (saved !== null) list.current.scrollTop = saved
+  }, [viewKey])
+  const viewport = useRef({ width: 0, height: 0 })
+  const followLatest = useCallback(() => {
+    const el = list.current
+    if (!el) return
+    viewport.current = { width: el.clientWidth, height: el.clientHeight }
+    if (atEnd.current) el.scrollTop = el.scrollHeight
+    setScrolledUp(el.scrollHeight - el.clientHeight - el.scrollTop >= 24)
+  }, [])
+  useLayoutEffect(followLatest, [value, messagesOnly, followLatest])
   useEffect(() => {
     const el = list.current
     if (!el) return
-    const observer = new ResizeObserver(() => {
-      if (atEnd.current) el.scrollTop = el.scrollHeight
-    })
+    const observer = new ResizeObserver(followLatest)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [followLatest])
   async function run(work: () => Promise<unknown>) {
     setBusy(true)
     setFailed('')
@@ -226,97 +276,122 @@ function SideChat({
     value.entries.map((entry: Row) => (above(entry) ? { type: 'live_message' } : entry)),
     value.from,
   )
+  const steps = blocks.reduce((count, block) => count + ('steps' in block ? block.steps.length : 0), 0)
+  const hasContent = blocks.some((block) => !messagesOnly || !('steps' in block))
   // Your next message in a row needs no name, as in the chat.
   const mine = (at: number) => {
     const block = blocks[at]
     return !!block && 'entry' in block && block.entry.from === 'owner' && !block.entry.event
   }
-  // The card below asks it in full.
-  const label = useSideLabel(value)
-  const now = value.state === 'needs you' ? '' : sideWait(value)
   const active = value.open && !['returning', 'stopping'].includes(value.state)
   return (
     <div className="side-chat" data-side-drop={writable || undefined}>
-      <div className="side-head">
-        <h3>{value.goal}</h3>
-        <p className="side-now" data-state={value.state} role="status">
-          <StateMark state={value.state} />
-          <span className="side-state">{label}</span>
-          {now && (
-            <span className="side-wait">
-              {now}
-              {value.state === 'sleeping' && value.since && ' · since ' + shortTime(value.since)}
-            </span>
+      <SideSummary
+        value={value}
+        pack={pack}
+        agent={agent}
+        wolf={host.shell.agent}
+        steps={steps}
+        messagesOnly={messagesOnly}
+        onFilter={changeView}
+      />
+      <div className="side-history">
+        <div
+          className="side-record"
+          data-view={viewKey}
+          ref={list}
+          role="log"
+          aria-label="Record"
+          tabIndex={0}
+          onScroll={({ currentTarget: el }) => {
+            // Reflow can scroll the log before ResizeObserver fires. Keep following if the reader was at the end.
+            if (
+              atEnd.current &&
+              (el.clientWidth !== viewport.current.width || el.clientHeight !== viewport.current.height)
+            )
+              return
+            atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop < 24
+            setScrolledUp(!atEnd.current)
+          }}
+        >
+          {value.from > 0 && (
+            <Button
+              variant="ghost"
+              className="side-earlier"
+              onClick={() => {
+                atEnd.current = false
+                earlier()
+              }}
+            >
+              <ArrowUp size={13} aria-hidden /> Show earlier
+            </Button>
           )}
-        </p>
-        {value.note && (
-          <details className="side-own-note">
-            <summary>{agent}’s own note</summary>
-            <p>{value.note}</p>
-          </details>
-        )}
-      </div>
-      <div
-        className="side-record"
-        ref={list}
-        role="log"
-        aria-label="Record"
-        tabIndex={0}
-        onScroll={({ currentTarget: el }) => {
-          atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop < 24
-        }}
-      >
-        {value.from > 0 && (
-          <Button
+          {!hasContent && (
+            <p className="side-no-messages">
+              {value.from ? 'No messages in this part of the record.' : 'No messages yet.'}
+            </p>
+          )}
+          {blocks.map((block, index) =>
+            'steps' in block ? (
+              <SideSteps key={block.at} steps={block.steps} timeline />
+            ) : 'failure' in block ? (
+              <div key={block.at} className="side-failure">
+                <strong>
+                  <TriangleAlert size={14} aria-hidden />
+                  {block.failure}
+                </strong>
+                {block.note && <p>{block.note}</p>}
+                {block.details && (
+                  <details>
+                    <summary>Details</summary>
+                    <p>{block.details}</p>
+                  </details>
+                )}
+              </div>
+            ) : (
+              <SideEntry
+                key={block.at}
+                entry={block.entry}
+                agent={agent}
+                wolf={host.shell.agent}
+                pack={pack}
+                thread={value.thread}
+                continues={mine(index) && mine(index - 1) && !block.entry.steered}
+                card={card}
+                member={host.shell.member}
+                source={events.find((event) => event.id === block.entry.quote?.id)}
+                open={view.jumpToChatMessage}
+                addText={writable ? compose.addPreviewToDraft : undefined}
+                frame={
+                  writable && block.entry.id
+                    ? messageActions.props({
+                        ...block.entry,
+                        kind: 'text',
+                        author: block.entry.from,
+                        body: { text: block.entry.text },
+                      })
+                    : undefined
+                }
+              />
+            ),
+          )}
+        </div>
+        {scrolledUp && (
+          <button
+            type="button"
+            className="side-latest"
             onClick={() => {
-              atEnd.current = false
-              earlier()
+              const el = list.current
+              if (!el) return
+              atEnd.current = true
+              el.scrollTop = el.scrollHeight
+              el.focus({ preventScroll: true })
+              setScrolledUp(false)
             }}
           >
-            Show earlier
-          </Button>
+            <ArrowDown size={14} aria-hidden /> Latest
+          </button>
         )}
-        {blocks.map((block, index) =>
-          'steps' in block ? (
-            <SideSteps key={block.at} steps={block.steps} />
-          ) : 'failure' in block ? (
-            <div key={block.at} className="side-failure">
-              <strong>{block.failure}</strong>
-              {block.note && <p>{block.note}</p>}
-              {block.details && (
-                <details>
-                  <summary>Details</summary>
-                  <p>{block.details}</p>
-                </details>
-              )}
-            </div>
-          ) : (
-            <SideEntry
-              key={block.at}
-              entry={block.entry}
-              agent={agent}
-              pack={pack}
-              thread={value.thread}
-              continues={mine(index) && mine(index - 1) && !block.entry.steered}
-              card={card}
-              member={host.shell.member}
-              source={events.find((event) => event.id === block.entry.quote?.id)}
-              open={view.jumpToChatMessage}
-              addText={writable ? compose.addPreviewToDraft : undefined}
-              frame={
-                writable && block.entry.id
-                  ? messageActions.props({
-                      ...block.entry,
-                      kind: 'text',
-                      author: block.entry.from,
-                      body: { text: block.entry.text },
-                    })
-                  : undefined
-              }
-            />
-          ),
-        )}
-        {value.state === 'working' && <LiveStep key={value.task} pack={pack} task={value.task} />}
       </div>
       {(failed || error) && (
         <p className="side-failed" role="alert">
@@ -339,35 +414,45 @@ function SideChat({
                     )
                   }
                 >
-                  Retry
+                  <RotateCcw size={14} aria-hidden /> Retry
                 </button>
               )}
             </p>
           ) : asking ? (
             <div className="side-ends" role="group" aria-label="Stop this side quest?">
-              <span>Stop it? What it did stays in the record.</span>
+              <span>Stop without a report? The history stays here.</span>
               <button
                 type="button"
-                autoFocus
+                className="side-stop"
                 disabled={busy}
                 onClick={() => void end('stop').then(() => setAsking(false))}
               >
-                Stop
+                <Square size={12} aria-hidden /> Stop
               </button>
-              <button type="button" onClick={() => setAsking(false)}>
-                Keep it
+              <button type="button" autoFocus disabled={busy} onClick={() => setAsking(false)}>
+                <Check size={14} aria-hidden /> Keep it
               </button>
             </div>
           ) : (
             <p className="side-ends">
-              <button type="button" disabled={busy || !active} onClick={() => void end('bring_back')}>
-                Bring back
+              <button
+                type="button"
+                className="side-return"
+                title="End the quest and request a report in the main chat"
+                disabled={busy || !active}
+                onClick={() => void end('bring_back')}
+              >
+                <CornerUpLeft size={15} aria-hidden /> Bring back with report
               </button>
-              <span>with a report ·</span>
-              <button type="button" disabled={busy || !active} onClick={() => setAsking(true)}>
-                Stop
+              <button
+                type="button"
+                className="side-stop"
+                title="Stop without a report"
+                disabled={busy || !active}
+                onClick={() => setAsking(true)}
+              >
+                <Square size={12} aria-hidden /> Stop
               </button>
-              <span>without one</span>
             </p>
           )}
         </div>

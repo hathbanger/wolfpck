@@ -9,12 +9,14 @@ export function RightSidebar({
   className,
   close,
   defaultWidth = 300,
+  expanded = false,
 }: {
   children: ReactNode
   label: string
   className: string
   close: () => void
   defaultWidth?: number
+  expanded?: boolean
 }) {
   const [preferred, setPreferred] = useState(() => {
     const saved = Number(localStorage.getItem(preference))
@@ -29,7 +31,7 @@ export function RightSidebar({
   const maximum = Math.max(minimum, Math.floor(viewport * 0.62))
   const clamp = (value: number) =>
     Math.min(maximum, Math.max(minimum, Math.round(value)))
-  const width = clamp(preview ?? preferred)
+  const width = expanded ? maximum : clamp(preview ?? preferred)
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (
@@ -67,6 +69,7 @@ export function RightSidebar({
     >
       <div
         role="separator"
+        hidden={expanded}
         className="sidebar-resizer"
         tabIndex={0}
         aria-label="Resize right sidebar"
