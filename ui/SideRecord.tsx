@@ -223,7 +223,7 @@ function SideChat({
   const writable = editable
   // The shorter view may scroll to the end as soon as the groups are hidden.
   // Remember each view before the DOM changes. Null means follow new entries.
-  const positions = useRef<{ activity?: number | null; messages?: number | null }>({})
+  const positions = useRef<Record<'activity' | 'messages', number | null>>({ activity: null, messages: null })
   const viewKey = messagesOnly ? 'messages' : 'activity'
   function changeView(next: boolean) {
     if (messagesOnly === next || !list.current) return
@@ -232,7 +232,7 @@ function SideChat({
   }
   useLayoutEffect(() => {
     const saved = positions.current[viewKey]
-    if (saved === undefined || !list.current) return
+    if (!list.current) return
     atEnd.current = saved === null
     if (saved !== null) list.current.scrollTop = saved
   }, [viewKey])

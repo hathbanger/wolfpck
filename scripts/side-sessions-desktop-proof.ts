@@ -304,6 +304,20 @@ try {
   const distanceToEnd = () => panel.getByRole('log').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
   await expect.poll(distanceToEnd).toBeLessThan(2)
   await shot('objective-minimum')
+  // An unvisited view starts at the latest message, even when both views have long histories.
+  const history = panel.getByRole('log')
+  await history.evaluate((el) => {
+    el.scrollTop = 90
+  })
+  const jump = panel.getByRole('button', { name: 'Latest', exact: true })
+  await expect(jump).toBeVisible()
+  await panel.getByRole('button', { name: 'Messages', exact: true }).click()
+  await expect.poll(distanceToEnd).toBeLessThan(2)
+  await expect(history.getByText('Fixture progress 17', { exact: false })).toBeInViewport()
+  await panel.getByRole('button', { name: 'All activity' }).click()
+  await expect.poll(() => history.evaluate((el) => Math.abs(el.scrollTop - 90))).toBeLessThan(2)
+  await jump.click()
+  await expect.poll(distanceToEnd).toBeLessThan(2)
   await panel.getByRole('button', { name: 'Expand panel' }).click()
   await expect(separator).toBeHidden()
   await expect.poll(() => panel.evaluate((el) => el.clientWidth)).toBeGreaterThan(600)
