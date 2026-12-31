@@ -62,7 +62,7 @@ const scopedSpecs = new Map(
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
-export const toolSurface = 'discovery-8'
+export const toolSurface = 'discovery-9'
 export const toolFindInput = z.strictObject({
   query: z.string().trim().max(300).optional().describe('What you need to do, in plain words. Leave out to list every tool on this turn.'),
   tools: z.array(z.string().max(80)).max(8).optional().describe('Exact tool ids to return with full inputs.'),
@@ -98,7 +98,7 @@ export function directTools(ids: readonly string[]) {
   if (ids.length <= directLimit) return new Set(ids)
   return new Set(ids.filter(id => coreTools.has(id) || contextTools.has(id) || scopedSpecs.has(id as any) || extensionDirect(id) || id.startsWith('council.')).concat(toolFind, toolCall))
 }
-const discoveryOnly = new Set(['pack_github_pull_request', 'pack_github_pr_inspect', 'pack_github_pr_check', 'pack_github_pr_open', 'pack_github_pr_update', 'pack_team_access', 'pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_pages_unpublish', 'pack_work_artifact_publish', 'pack_work_artifact_read', 'pack_work_side'])
+const discoveryOnly = new Set(['pack_github_pull_request', 'pack_github_pr_inspect', 'pack_github_pr_check', 'pack_github_pr_open', 'pack_github_pr_update', 'pack_team_access', 'pack_team_den', 'pack_team_hire', 'pack_people_lookup', 'pack_people_suggest', 'pack_people_remember', 'pack_people_invite', 'pack_pages_unpublish', 'pack_work_artifact_publish', 'pack_work_artifact_read', 'pack_work_side', 'pack_council_records'])
 export const catalogTools = specs.filter(tool => ![...scopedSpecs.values()].includes(tool) && !discoveryOnly.has(tool.name))
 export const dynamicTools = [...catalogTools.filter(tool => directTools(Object.keys(catalog)).has(registered(tool.name))).map(withFormats), ...metaSpecs]
 type SessionTool = {

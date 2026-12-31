@@ -60,6 +60,7 @@ import { dispatchReleaseGoal } from './release-goals.ts'
 import { closeStaleRoutineTicks, dispatchChatRoutine } from './chat-routines.ts'
 import { closeEndedReviews } from './issue-autonomy.ts'
 import { endIdleWorkWatches } from './work-watches.ts'
+import { wakeWorkWatches } from './watch-wakes.ts'
 import { loadSlackReportRecovery, slackReportIngress } from './slack-report-ingress.ts'
 import { githubRoutine } from './routine-kinds.ts'
 import { pendingNotificationItems, pendingNotifications } from './pack-inbox.ts'
@@ -834,6 +835,7 @@ const indexTimer = setInterval(() => {
     dispatchRoutine(p)
     dispatchRoutine(p,Date.now(),undefined,githubRoutine)
     dispatchPlan(p)
+    try { wakeWorkWatches(p) } catch (error) { console.error('Watch conditions:', error instanceof Error ? error.message : 'unexpected error') }
     dispatchChatRoutine(p)
     try { closeEndedReviews(p); closeStaleRoutineTicks(p); endIdleWorkWatches(p) }
     catch (error) { console.error('Routine cleanup:', error instanceof Error ? error.message : 'unexpected error') }

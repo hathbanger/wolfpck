@@ -4,6 +4,24 @@ import { z } from 'zod'
 export const pullChanges = ['checks', 'review', 'comment', 'head', 'target', 'merged', 'closed'] as const
 export type PullChange = (typeof pullChanges)[number]
 
+const pullCondition = z.strictObject({
+  on: z.literal('pull_request'),
+  watch: z.uuid().describe('github.watch ID'),
+  changes: z.array(z.enum(pullChanges)).min(1),
+})
+
+/** What wakes a work.watch: the conditions of a side session that also make sense without one. */
+export const wakeOnInput = z
+  .array(
+    z.discriminatedUnion('on', [
+      pullCondition,
+      z.strictObject({ on: z.literal('job'), task: z.uuid().describe('Yours or one you assigned') }),
+      z.strictObject({ on: z.literal('time'), minutes: z.number().int().min(5).max(43_200) }),
+    ]),
+  )
+  .max(8)
+export type WakeOn = z.infer<typeof wakeOnInput>
+
 const line = z.string().trim().min(1).max(1000)
 
 export const sideInput = {
@@ -26,11 +44,7 @@ export const sideInput = {
   conditions: z
     .array(
       z.discriminatedUnion('on', [
-        z.strictObject({
-          on: z.literal('pull_request'),
-          watch: z.uuid().describe('watchId from github.watch start'),
-          changes: z.array(z.enum(pullChanges)).min(1).max(pullChanges.length),
-        }),
+        pullCondition,
         z.strictObject({ on: z.literal('turn'), what: z.enum(sharedThings) }),
         z.strictObject({ on: z.literal('time'), minutes: z.number().int().min(1).max(43_200) }),
       ]),

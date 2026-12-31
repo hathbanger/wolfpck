@@ -342,6 +342,24 @@ export const migrations: Record<string, Migration> = {
       p.db.exec('create table watch_agent_stops(watch text primary key, generation integer not null, root text not null)')
     },
   },
+  // Its own agent moving a pull request between a side quest and that quest's main chat is not a new holder, so merge
+  // when ready stays on and the request behind it goes along. Any other move, a stopped quest and any change of status
+  // still end it.
+  'watch-merge-side-moves': {
+    after: ['side-sessions'],
+    up(p) {
+      const ownChats = `exists(select 1 from side_sessions s where s.member=new.member and s.stage!='stopped'
+        and ((s.thread=old.thread and s.parent=new.thread) or (s.parent=old.thread and s.thread=new.thread)))`
+      p.db.exec(`drop trigger if exists clear_watch_merge;
+        create trigger clear_watch_merge after update of member,thread,status on github_watches
+        when new.status!='watching' or new.member!=old.member or (new.thread!=old.thread and not ${ownChats})
+        begin delete from watch_merge where watch=new.id; end;
+        create trigger move_watch_merge_request after update of member,thread,status on github_watches
+        when new.status='watching' and new.member=old.member and new.thread!=old.thread and ${ownChats}
+        begin update or ignore watch_merge_requests set thread=new.thread
+          where watch=new.id and thread=old.thread and member=new.member; end`)
+    },
+  },
   'watch-passive': {
     up(p) {
       // Packs created on 24 December already have it from the numbered ladder.
@@ -425,6 +443,13 @@ export const migrations: Record<string, Migration> = {
     up(p) {
       p.db.exec(`create table watering_queue(page text not null references watering_holes, request text not null, sponsor text not null,
         tries integer not null default 0, next_at integer not null default 0, failed integer, error text, primary key(page,request))`)
+    },
+  },
+  'work-watch-wakes': {
+    up(p) {
+      p.db.exec(`create table work_watch_wakes(routine text primary key references work_watches(routine) on delete cascade,
+        asked text not null, conditions text not null, woken text not null default '[]', progress text not null default '',
+        quiet integer not null default 0, failed integer not null default 0, retry_at integer)`)
     },
   },
   'workflow-run-approvals': {

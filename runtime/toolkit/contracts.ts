@@ -23,6 +23,7 @@ import { memoryTools } from './tools/memory.ts'
 import { desktopTools } from './tools/desktop.ts'
 import { browserTools } from './tools/browser.ts'
 import { workWatchReportFields } from './tools/fields.ts'
+import { wakeOnInput } from './side-tool-input.ts'
 import type { HandoffReason } from '../workshop/handoff-reasons.ts'
 import type { Refusal } from '../authority/refusals.ts'
 import { extensionTool,extensionToolIds,setCoreTools } from '../extensions/registry.ts'
@@ -31,6 +32,7 @@ export const unchangedCheckTestsRequired = 'Supply at least one existing test pa
 export const scheduledWorkWatchInput = z.strictObject({
   action:z.literal('report'),
   ...workWatchReportFields,
+  wakeOn:wakeOnInput.optional().describe('What wakes the watch after this check. Replaces what it waits for now. A job or time counts once.'),
   evidence:workWatchReportFields.evidence.describe('Top-level result IDs of successful current reads. Done requires one or more. An unshared-source preflight can only support blocked.'),
 })
 export const scheduledWorkWatchDescription = 'Report the current scheduled watch. Observation: at most 700 characters. Each stable fact: at most 200 characters. Evidence: at most 12 current receipt IDs.'

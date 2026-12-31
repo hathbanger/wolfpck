@@ -10,6 +10,7 @@ import { packageSuitePaths, runPackageSuites, stagePnpmTestDependencies } from '
 import { stageNpmTestDependencies, type TrustedPackageLock } from './pr-npm-tests.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { githubReads } from './github-cache.ts'
 import { githubBody, githubLimitError, spentGithubLimit } from './github-limit.ts'
 import type { desktopPublication } from './desktop-proof.ts'
 import { createHash } from 'node:crypto'
@@ -474,19 +475,26 @@ export async function pullRequest(
   const target = short ? githubItemLink('https://github.com/'+repo+'/pull/'+short) : scope.target
   const reviewPolicy = action === 'open' && !publisher ? policyForPublication(p,c,repo) : undefined
   const draft=input.draft===true || c.draftRequested===true || !!reviewPolicy || !!publisher
+  const reads = githubReads(env)
   const execute = (file: string, args: string[], cwd: string) => {
     if (hostCommand) return hostCommand(file, args, cwd)
     // Pages that gh joins into one list have no headers of their own.
     const include = file===gh && args[0]==='api' && !args.includes('--paginate')
-    const running = exec(file, include ? [...args,'--include'] : args, {
-      cwd,
-      env,
-      signal,
-      timeout: file===gitBin && args.includes('fetch') ? 100000 : 50000,
-      maxBuffer: 4 * 1024 * 1024,
-    })
-    yieldToServer(running.child)
-    return running.then((r) => (include ? githubBody(r.stdout,env) : r.stdout).trimEnd(), async (error) => {
+    const start = async (extra: string[] = []) => {
+      const running = exec(file, include ? [...args,'--include',...extra] : args, {
+        cwd,
+        env,
+        signal,
+        timeout: file===gitBin && args.includes('fetch') ? 100000 : 50000,
+        maxBuffer: 4 * 1024 * 1024,
+      })
+      yieldToServer(running.child)
+      return (await running).stdout
+    }
+    // Only the path and nothing else to send: a plain read.
+    const path = include && args.length===4 && args[1]==='--hostname' ? args[3] : undefined
+    const output = path ? reads(path,start) : start().then((text) => include ? githubBody(text,env) : text)
+    return output.then((text) => text.trimEnd(), async (error) => {
       if (file===gh && !signal.aborted && spentGithubLimit(error)) throw await githubLimitError(gh,env,error)
       throw error
     })

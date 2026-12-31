@@ -3,6 +3,7 @@ import { canReadFullJobLog, failedStepExcerpts, jobLogPage } from './github-job-
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { githubReads } from './github-cache.ts'
 import { githubBody, githubLimitError, noteRefusal, spentGithubLimit } from './github-limit.ts'
 import { promises as fs } from 'node:fs'
 import { userInfo } from 'node:os'
@@ -505,12 +506,14 @@ export async function supersededDraftEvidence(repo: string, draft: number, repla
 
 export async function githubRepositoryApi(repo: string, signal: AbortSignal, program?: string) {
   const gh = program ?? await ghBin()
+  const reads = githubReads(environment())
   return async (
     endpoint: string,
     method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'GET',
     body?: Row,
   ) => {
-    try {
+    const path = 'repos/' + repo + (endpoint ? '/' + endpoint : '')
+    const ask = async (extra: string[] = []) => {
       const request = exec(
         gh,
         [
@@ -520,8 +523,9 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
           'github.com',
           '--method',
           method,
-          'repos/' + repo + (endpoint ? '/' + endpoint : ''),
+          path,
           ...(body ? ['--input', '-'] : []),
+          ...extra,
         ],
         {
           cwd: userInfo().homedir,
@@ -535,7 +539,10 @@ export async function githubRepositoryApi(repo: string, signal: AbortSignal, pro
         request.child.stdin?.on('error', () => {})
         request.child.stdin?.end(JSON.stringify(body))
       }
-      const output = githubBody((await request).stdout, environment())
+      return (await request).stdout
+    }
+    try {
+      const output = method === 'GET' && !body ? await reads(path, ask) : githubBody(await ask(), environment())
       // GitHub may return an empty 201 for workflow approval or a rerun.
       if (!output.trim() && method === 'POST' && /^actions\/runs\/\d+\/(?:approve|rerun-failed-jobs)$|^actions\/workflows\/\d+\/dispatches$/.test(endpoint)) return null
       return JSON.parse(output)

@@ -4,10 +4,11 @@ import { restingIdea, stoppedIdea } from './side-ideas.ts'
 import type { Pack } from './store.ts'
 import type { ToolId } from './toolkit/contracts.ts'
 import { heldWrites, holdUnknownWrites } from './unknown-writes.ts'
+import { failWorkWatchDelivery } from './work-watches.ts'
 
 // These calls cannot change anything, so a stopped one needs no reconciliation.
 // List them by name: some tools with a read grant also accept writes.
-const readTools = JSON.stringify([
+export const readTools = JSON.stringify([
   'assignment.brief',
   'bird.search',
   'code.inspect',
@@ -87,8 +88,16 @@ export function resumeAfterRestart(p: Pack, now = Date.now()) {
         settle('resumed')
       })
       result.resumed++
-    } catch {
-      settle('held')
+    } catch (error) {
+      p.tx(() => {
+        settle('held')
+        // This check stays stopped, but what woke it still needs one.
+        failWorkWatchDelivery(
+          p,
+          task.id,
+          'A restart cut this check off. ' + (error instanceof Error ? error.message : 'It could not go on.'),
+        )
+      })
       result.held++
     }
   }

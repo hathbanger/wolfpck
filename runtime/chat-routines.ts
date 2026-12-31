@@ -13,6 +13,7 @@ import {
   type Row,
 } from './toolkit/contracts.ts'
 import { nameRoutine } from './routine-titles.ts'
+import { beginWatchCheck, watchWakes } from './watch-wakes.ts'
 import { publishWorkWatchStatus } from './work-watches.ts'
 
 export const chatRoutineMigration = `
@@ -99,7 +100,7 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
     id ?? null,
     id ?? null,
     limit,
-  )
+  ).map((r) => r.watchTitle && r.watchStatus !== 'done' && r.status !== 'stopped' ? { ...r, watchWakes: watchWakes(p, r as { id: string; member: string; thread: string }) } : r)
 }
 
 export function stopChatRoutine(p: Pack, id: string, thread?: string) {
@@ -133,6 +134,7 @@ export function manageChatRoutines(
   c: Principal,
   a: Row,
   now = Date.now(),
+  several = false,
 ) {
   c.guard()
   if (c.actor !== 'agent' || !c.privateAccess || c.goalRecipient || c.scheduled)
@@ -181,7 +183,13 @@ export function manageChatRoutines(
       'failed',
       'Supply a short instruction describing what to deliver on each occurrence, without credential material or one-time actions.',
     )
-  const first = now + a.everyMinutes * minute
+  // A request has one routine per interval. The interval of a watch only sets its first check, so another watch from the
+  // same request takes the next free one.
+  const taken = several ? new Map(p.rows('select every_minutes every,instruction from chat_routines where request_task=?', request.id)
+    .map((r) => [Number(r.every), r.instruction])) : new Map()
+  let every: number = [...taken].find(([, had]) => had === instruction)?.[0] ?? a.everyMinutes
+  while (taken.has(every) && taken.get(every) !== instruction) every++
+  const first = now + every * minute
   const row = p.one(
     `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,occurrences,first_at,next_at)
     values(?,?,?,?,?,?,?,?,?) on conflict(request_task,every_minutes) do update set request_task=excluded.request_task returning id`,
@@ -190,7 +198,7 @@ export function manageChatRoutines(
     chat,
     request.id,
     instruction,
-    a.everyMinutes,
+    every,
     a.occurrences ?? null,
     first,
     first,
@@ -324,6 +332,7 @@ export function dispatchChatRoutine(p: Pack, now = Date.now(), only?: string) {
     if (r.workWatch) {
       setTaskTier(p, task, 'auto')
       p.run('update manual_work_watch_checks set task=? where routine=? and task is null',task,r.id)
+      beginWatchCheck(p, r as { id: string; member: string; thread: string }, now)
     }
     p.run('insert into chat_routine_tick_schedule values(?,?)', task, scheduled)
     p.run(

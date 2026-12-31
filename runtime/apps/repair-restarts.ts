@@ -83,6 +83,18 @@ export const stoppedAtLimit = (care: Row, s: Row) =>
   care.strategy !== 'sort' &&
   care.restarts < restartLimits.perHead
 
+/** Whether the reset itself starts that try. Without a named dependency the ordinary wait between tries still applies. */
+export const resetStartsRepair = (care: Row, s: Row) =>
+  !!care.dependency && care.strategy === (s.recurringReviewFiles?.length ? 'behavior_review' : 'repair')
+
+/** A person asked for the queued repair of this pull request, so it does not wait for GitHub's limit to reset. */
+export const noteAsked = (p: Pack, url: string) =>
+  p.run(
+    `update watch_repair_rounds set asked=1 where asked=0 and task in (select c.task from watch_care c
+      join github_watches w on w.id=c.watch join tasks t on t.id=c.task where w.url=? collate nocase and t.state='queued')`,
+    url,
+  ).changes > 0
+
 /** A check by app and name: a rerun has another link. */
 export const failedItem = (check: Row) => 'failed:' + (check.appId ?? '') + ':' + check.name
 

@@ -1,4 +1,4 @@
-import { feedbackNote, noteTold, passFeedback } from './apps/merge-queue.ts'
+import { noteTold, passFeedback } from './apps/merge-queue.ts'
 import { continueWithQuestions } from './side-teammates.ts'
 import { continuesItself } from './run-stops.ts'
 import { missedTurns, sharedName, turnTaken } from './side-turns.ts'
@@ -27,8 +27,10 @@ import {
 import {
   armConditions,
   describePull,
+  describeWoken,
   feedbackFor,
   followable,
+  fruitless,
   metConditions,
   unopenedFiles,
   nothingComes,
@@ -48,8 +50,6 @@ import { KitError, type Row } from './toolkit/contracts.ts'
 const stopped = 'It was stopped before it reported back.'
 const scopeOf = (side: SideSession): WaitScope => ({ member: side.member, parent: side.parent, thread: side.thread })
 const token = (wait: Row) => 'side-wait/' + wait.id
-/** This many waits in a row with nothing new, and time alone stops waking it. */
-const fruitless = 2
 /** What brings something new by itself. The others are only a reason to look. */
 const news = ['job', 'message', 'turn', 'access', 'ability', 'feedback']
 
@@ -290,22 +290,6 @@ function settleWordless(p: Pack, current: SideSession, t: Row, now: number) {
   return true
 }
 
-function describe(woken: Woken) {
-  if (woken.on === 'time') return 'The time you set has come.'
-  if (woken.on === 'message') return 'There is a message for you.'
-  if (woken.on === 'turn') return `It is your turn with ${sharedName[woken.what]}.`
-  if (woken.on === 'access') return `You can now use ${woken.gained.join(', ')}.`
-  if (woken.on === 'ability')
-    return 'Wolfpack was updated and can do more on a pull request now. Try again what it could not do.'
-  if (woken.on === 'alone')
-    return 'Your main session could not help. Do not repeat what your record shows. Find a different approach, or hand the blocked part to a teammate. If only the owner can settle it, ask them one clear question.'
-  if (woken.on === 'feedback') return feedbackNote(woken.links)
-  if (woken.on === 'job') return `Job ${woken.task} ended: ${woken.state}.`
-  return 'ended' in woken
-    ? 'The watch on the pull request ended.'
-    : 'The pull request changed: ' + woken.changed.join(', ') + '.'
-}
-
 /** Which of its conditions count now. A stuck session needs something new, not only another reason to look. */
 function reasons(p: Pack, side: SideSession, wait: Row, now: number) {
   const armed = JSON.parse(wait.conditions) as ArmedCondition[]
@@ -359,7 +343,7 @@ function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number
     )
   p.run("delete from side_returns where side=? and kind='stuck' and state='waiting'", side.id)
   p.run('update side_sessions set woken=?,ready=(select max(rowid) from tasks) where id=?', now, side.id)
-  p.continueTaskFromEvent(wait.task, token(wait), woken.map(describe).join(' '), 'system')
+  p.continueTaskFromEvent(wait.task, token(wait), woken.map(describeWoken).join(' '), 'system')
 }
 
 export function wakeSides(p: Pack, now = Date.now()) {

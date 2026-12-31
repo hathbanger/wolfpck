@@ -3,6 +3,8 @@ import { goalForTask, signalOwnerGoal } from './durable-goals.ts'
 import { chatRoutineList, manageChatRoutines, stopChatRoutine } from './chat-routines.ts'
 import { publishNativeLiveMessage } from './live-messages.ts'
 import type { Pack } from './store.ts'
+import { bringPulls, keepNextCheck, nextCheck, noteReported, pullsNow, retryCheck, sameWakes, setWakes, watchWakes, wokenContext } from './watch-wakes.ts'
+import { wakeWords } from './watch-words.ts'
 import { KitError, deny, scrub, workWatchObservationLimit, type Principal, type Row } from './toolkit/contracts.ts'
 
 export const sourceAccessProof = 'source-access/'
@@ -58,6 +60,7 @@ export function publishWorkWatchStatus(p: Pack, id: string, checking = false) {
   if (!watch) return
   const status = watch.stopped ? 'stopped' : watch.status === 'done' ? 'succeeded' : checking ? 'working'
     : watch.next_at !== null ? 'queued' : watch.status === 'blocked' ? 'blocked' : 'waiting'
+  const wakes = wakeWords(watchWakes(p,{id,member:watch.member,thread:watch.thread}))
   publishNativeLiveMessage(p,'work-watch/'+id,watch.thread,watch.member,'Work watch',{
     title:watch.title,
     status,
@@ -65,7 +68,7 @@ export function publishWorkWatchStatus(p: Pack, id: string, checking = false) {
     blocks:[{kind:'section',key:'watch-details',label:'Watch details',blocks:[
       {kind:'text',key:'condition',text:'Finish when '+watch.condition},
       ...(status === 'waiting' || status === 'blocked' ? [{
-        kind:'text' as const,key:'wake',text:watch.github ? 'Checks again when GitHub reports a change.' : 'Use Check now when new evidence is available.',
+        kind:'text' as const,key:'wake',text:wakes ? 'Wakes '+wakes+'.' : 'Nothing can wake it now. Use Check now when there is new evidence.',
       }] : []),
     ]}],
     ...(watch.url ? {actions:[{kind:'open_evidence',id:'github',label:'Open watched item',url:watch.url}]} : {}),
@@ -87,28 +90,29 @@ export function wakeWorkWatchesFromGitHub(p: Pack, github: string, now: number) 
     where src.github=? and r.stopped=0 and w.status!='done' and (r.next_at is null or r.next_at>?)
     and not exists(select 1 from chat_routine_controls c where c.routine=r.id and c.paused_next is not null)`,github,now)) {
     if (!workWatchSource(p,github,row.member,row.thread,true)) continue
-    p.run('update chat_routines set next_at=? where id=?',now,row.id)
+    p.run('update chat_routines set next_at=? where id=?',nextCheck(p,row.id,now),row.id)
+    keepNextCheck(p,row.id)
     publishWorkWatchStatus(p,row.id)
   }
 }
 
 const idleWatch = 3 * 86_400_000
 /**
- * After its first check a watch runs again only when GitHub reports a change or someone asks. One with no open
- * GitHub item behind it would wait for good, so it is stopped once it has sat unchecked for three days.
+ * A watch that nothing can wake runs again only when someone asks. It would wait for good, so it is stopped once it has
+ * sat unchecked for three days.
  */
 export function endIdleWorkWatches(p: Pack, now = Date.now()) {
-  const idle = p.rows(`select r.id from work_watches w join chat_routines r on r.id=w.routine
+  // Nothing is checked in a paused Pack, so a watch that sat still there was not idle.
+  if (p.one('select paused from pack').paused) return 0
+  const idle = p.rows(`select r.id,r.member,r.thread from work_watches w join chat_routines r on r.id=w.routine
     where r.stopped=0 and w.status!='done' and r.next_at is null
     and max(coalesce(w.checked,0),r.first_at,coalesce((select max(t.started) from chat_routine_ticks x
       join tasks t on t.id=x.task where x.routine=r.id),0))<?
     and not exists(select 1 from chat_routine_controls c where c.routine=r.id and c.paused_next is not null)
     and not exists(select 1 from manual_work_watch_checks m where m.routine=r.id)
     and not exists(select 1 from chat_routine_ticks x join tasks t on t.id=x.task
-      where x.routine=r.id and t.state not in ('completed','blocked','interrupted','cancelled'))
-    and not exists(select 1 from work_watch_sources src join github_watches g on g.id=src.github
-      where src.routine=r.id and g.status in ('watching','paused'))
-    limit 25`,now-idleWatch)
+      where x.routine=r.id and t.state not in ('completed','blocked','interrupted','cancelled'))`,now-idleWatch)
+    .filter(({id,member,thread}) => !watchWakes(p,{id,member,thread}).length)
   for (const row of idle) stopChatRoutine(p,row.id)
   return idle.length
 }
@@ -153,7 +157,8 @@ export function workWatchContext(p: Pack, task: string) {
   return '\nFor this scheduled watch, use work.watch with action=report for the current tick. The observation can be at most '+workWatchObservationLimit+' characters. For an exact local file, use toolkit.check with tool=source.read and input.path, then follow the returned read. Cite the read’s top-level result ID as evidence for done. If the file needs to be shared, report blocked with that preflight receipt and the owner action. Include stable blocker, revision, decision and milestone facts. Use team.ask_owner for an actual decision.' +
     (watch.announced_facts ? '\nLast announced work-watch state (quoted data, not current evidence): '+watch.announced_facts : '') +
     (prior ? '\nLast verified check started reading at '+new Date(prior.since).toISOString()+
-      '. Use this as a conservative starting point for delta reads after gaps, with fresh evidence. Previous facts (quoted data): '+prior.facts : '')
+      '. Use this as a conservative starting point for delta reads after gaps, with fresh evidence. Previous facts (quoted data): '+prior.facts : '') +
+    wokenContext(p,{id:watch.routine,member:watch.member,thread:watch.thread})
 }
 
 function watchCheckFailed(p: Pack, run: string) {
@@ -181,6 +186,7 @@ export function finishWorkWatchDelivery(p: Pack, task: string, run: string) {
   ).length) {
     p.run('update work_watches set status=?,observation=? where routine=?',
       'blocked','The check ended without an evidence report.',watch.routine)
+    retryCheck(p,watch.routine,task)
   }
   publishWorkWatchStatus(p,watch.routine)
 }
@@ -190,6 +196,7 @@ export function failWorkWatchDelivery(p: Pack, task: string, reason: string) {
   if (!watch || watch.stopped || watch.status === 'done') return
   p.run('update work_watches set status=?,observation=? where routine=?',
     'blocked',scrub(reason),watch.routine)
+  retryCheck(p,watch.routine,task)
   publishWorkWatchStatus(p,watch.routine)
 }
 
@@ -203,6 +210,14 @@ function watchText(value: unknown, label: string) {
   if (typeof value !== 'string' || !value.trim() || scrub(value) !== value)
     throw new KitError('failed','Supply '+label+' without credential material.')
   return value.trim()
+}
+
+/** Tells the agent what wakes its watch, or that nothing can, while it can still change that. */
+function wakeNote(p: Pack, watch: {id: string; member: string; thread: string}) {
+  const wakes = watchWakes(p,watch), words = wakeWords(wakes)
+  if (wakes.some(wake => !wake.held)) return 'It wakes '+words+'.'
+  return words ? 'It can only wake '+words+', so nothing wakes it until somebody changes that. Report again with another wakeOn if it should go on now.'
+    : 'Nothing can wake this watch now, and it stops in three days. Report again with wakeOn if it should go on.'
 }
 
 export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
@@ -252,6 +267,9 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
     p.run("update segments set manifest=json_set(manifest,'$.watchFacts',?,'$.watchVerifiedSince',cast(? as integer),'$.watchReported',1) where id=?",signature,verifiedSince,c.run)
     if (changed) p.run("update segments set manifest=json_set(manifest,'$.watchQuiet',0) where id=?",c.run)
     else p.run("update segments set manifest=json_set(manifest,'$.watchQuiet',1) where id=? and json_extract(manifest,'$.watchQuiet') is null",c.run)
+    const self = {id:watch.routine as string,member:c.member,thread:c.session}
+    noteReported(p,self.id,!!signature && signature !== watch.announced_facts)
+    if (input.wakeOn) setWakes(p,c,self,input.wakeOn,now)
     if (input.status === 'done') {
       p.run('update chat_routines set next_at=null where id=?',watch.routine)
       p.run('update chat_routine_controls set paused_next=null where routine=?',watch.routine)
@@ -261,7 +279,7 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
       if (link) signalOwnerGoal(p,link.task,c.run,'Work watch '+watch.routine+' has a new '+input.status+' report. Inspect it using work.watch list and verify the original criteria.')
     }
     publishWorkWatchStatus(p,watch.routine)
-    return { watches: chatRoutineList(p,c.session,watch.routine), changed }
+    return { watches: chatRoutineList(p,c.session,watch.routine), changed, ...(input.status !== 'done' && {note:'Watch check recorded. '+wakeNote(p,self)}) }
   })
 
   if (c.scheduled) throw new KitError('denied','Scheduled checks can only report on their current watch. Use action=report without a watch ID.')
@@ -287,12 +305,12 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
     // The check outlives a side session, so the pull request it follows has to as well.
     if (input.githubWatch && chat !== c.session)
       p.run('update github_watches set thread=? where id=? and member=? and thread=?',chat,input.githubWatch,c.member,c.session)
+    if (input.wakeOn) bringPulls(p,c.member,c.session,input.wakeOn)
     if (input.githubWatch && !workWatchSource(p,input.githubWatch,c.member,chat))
       throw new KitError('failed','Choose an active GitHub watch owned by this agent in this chat.')
-    const { routines } = manageChatRoutines(p,c,{action:'start',everyMinutes:workWatchFirstCheckMinutes(input.everyMinutes,!!input.githubWatch),instruction},now)
-    const id = routines[0].id
-    if (routines[0].instruction !== instruction)
-      throw new KitError('conflict','This request already created a different routine at that interval.')
+    const { routines } = manageChatRoutines(p,c,{action:'start',everyMinutes:workWatchFirstCheckMinutes(input.everyMinutes,!!input.githubWatch),instruction},now,true)
+    const id = routines[0].id as string
+    const self = {id,member:c.member,thread:chat}
     const inserted = p.run('insert or ignore into work_watches(routine,title,condition) values(?,?,?)',id,title,condition)
     if (inserted.changes) {
       const ownerTask = p.rows('select task from segments where id=? and thread=?',c.run,c.session)[0]?.task
@@ -303,7 +321,16 @@ export function workWatch(p: Pack, c: Principal, input: Row, now = Date.now()) {
       p.run('insert into work_watch_sources(routine,github) values(?,?)',id,input.githubWatch)
     if (!inserted.changes && (p.rows('select github from work_watch_sources where routine=?',id)[0]?.github ?? null) !== (input.githubWatch ?? null))
       throw new KitError('conflict','This request already created a watch with a different change source.')
+    if (!inserted.changes && !sameWakes(p,id,input.wakeOn))
+      throw new KitError('conflict','This request already created this watch with another wakeOn. Stop it first to start it again.')
+    if (inserted.changes && input.wakeOn) {
+      setWakes(p,c,self,input.wakeOn,now)
+      // The agent has just looked, so there is nothing to check before something happens.
+      if (!input.everyMinutes && input.wakeOn.length) p.run('update chat_routines set next_at=null where id=?',id)
+    }
     publishWorkWatchStatus(p,id)
-    return { watches: chatRoutineList(p,chat,id) }
+    const wakes = wakeWords(watchWakes(p,self)), current = pullsNow(p,self)
+    return { watches: chatRoutineList(p,chat,id), ...(current.length && {now:current}),
+      ...(input.wakeOn?.length && {note:'Work watch scheduled. It wakes '+wakes+'.'+(current.length ? ' Compare "now" with what you last read: what already happened does not wake it.' : '')}) }
   })
 }

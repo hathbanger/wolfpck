@@ -5,7 +5,7 @@ import {
   coordinationReadInput,
   coordinationReadOutput,
 } from '../coordination-contract.ts'
-import { sideInput } from '../side-tool-input.ts'
+import { sideInput, wakeOnInput } from '../side-tool-input.ts'
 import { workBriefInput } from '../../work-brief.ts'
 import { z } from 'zod'
 import { defineTool, tool, workWatchReportFields, str, num, maybe, object } from './fields.ts'
@@ -16,7 +16,7 @@ export const workTools = {
       'Team',
       'Wolfpack',
       'watch',
-      'Check a condition once, then wait for a change. everyMinutes delays the first check (default 10; at least 5 without githubWatch). Link a github.watch ID from this chat with githubWatch to check on its changes. Otherwise the owner uses Check now when there is new evidence. Report current evidence, status and stable facts on each check.',
+      'Watch for something yourself and check it as soon as it happens. wakeOn or githubWatch (any change) starts a check, otherwise everyMinutes does, once (default 10, at least 5).',
       {
         action: z.enum(['start', 'list', 'stop', 'report']),
         id: z.uuid().optional(),
@@ -24,12 +24,13 @@ export const workTools = {
         condition: z.string().trim().min(1).max(1500).optional(),
         everyMinutes: z.number().int().min(1).max(525600).optional(),
         githubWatch: z.uuid().optional(),
+        wakeOn: wakeOnInput.optional(),
         ...workWatchReportFields,
         status: workWatchReportFields.status.optional(),
         observation: workWatchReportFields.observation.optional(),
       },
     ),
-    z.object({ watches: z.array(object).max(100), changed: z.boolean().optional() }),
+    z.object({ watches: z.array(object).max(100), changed: z.boolean().optional(), now: z.array(object).optional() }),
   ),
   'work.side': defineTool(
     tool(

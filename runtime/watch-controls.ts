@@ -5,7 +5,7 @@ import { KitError, type Principal, type Row } from './toolkit/contracts.ts'
 import { explainRefusal, type PressRefusal } from './pr-refusals.ts'
 import type { Pack } from './store.ts'
 import { careRecord, observeCare, setCare } from './apps/watch-care.ts'
-import { heldRepairNeed } from './apps/repair-restarts.ts'
+import { heldRepairNeed, noteAsked } from './apps/repair-restarts.ts'
 import { ownerSetsMerge } from './apps/pr-finish.ts'
 import { recordMergeDecision } from './apps/saved-merge-approval.ts'
 import { approvalStamp, approveSentinelRun, approvingRuns } from './apps/workflow-approval.ts'
@@ -43,7 +43,7 @@ export function startPullRequestCare(p: Pack, id: string, revision: string) {
     if (snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN') return false
     watchOwner(p, watch)
     setCare(p, watch, snapshot, true)
-    p.run('update watch_repair_rounds set asked=1 where task=(select task from watch_care where watch=?)', id)
+    noteAsked(p, watch.url)
     return true
   })
 }
@@ -73,6 +73,10 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string, over
     const care = careRecord(p, id)
     if (!watch || watch.status !== 'watching' || !care || watchControlRevision(watch) !== revision) return false
     if (p.one('select paused from pack').paused) throw Error('This Pack is paused. Resume it, then try again.')
+    if (care.state === 'queued') {
+      watchOwner(p, watch)
+      if (noteAsked(p, watch.url)) return true
+    }
     if (['queued', 'running'].includes(care.state))
       throw Error(watch.name + ' is already working on this pull request.')
     if (care.disposition === 'needs_decision') return false
@@ -86,7 +90,7 @@ export function retryPullRequestCare(p: Pack, id: string, revision: string, over
     // Roll back the reset when the only work was a conflict that GitHub is still checking.
     if (!task && snapshot.mergeable === 'UNKNOWN' && snapshot.conflicted)
       throw Error('GitHub is recalculating this pull request. Try again when the conflict check finishes.')
-    if (task) p.run('update watch_repair_rounds set asked=1 where task=?', task)
+    if (task) noteAsked(p, watch.url)
     if (task && need?.held) {
       const note = '\nSomeone in the Pack saw that hold and chose to continue with this repair now.'
       p.run('update tasks set input=input||? where id=?', note, task)

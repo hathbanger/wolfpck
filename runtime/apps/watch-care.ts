@@ -1,6 +1,6 @@
 import { engineeringOwnsRepair, verificationTests } from '../workshop/watch-engineering.ts'
 import { repairAdvice, trialVersion } from './repair-learning.ts'
-import { failedItem, givenRepair, heldRepairNeed, obstacleStands, repairRestart, restartReason, sortingBrief, stoppedAtLimit, type GivenFeedback } from './repair-restarts.ts'
+import { failedItem, givenRepair, heldRepairNeed, obstacleStands, repairRestart, resetStartsRepair, restartReason, sortingBrief, stoppedAtLimit, type GivenFeedback } from './repair-restarts.ts'
 import { inheritWatchPolling } from './watch-policy.ts'
 import { mainChatOf, repairActions, sideHolding } from '../side-holds.ts'
 import { feedbackLeft, nameMergeWait, returnHold } from './merge-queue.ts'
@@ -569,9 +569,12 @@ function presentCare(care: Row, w: Row, s: Row, paused: boolean, thread: string,
   const need = heldRepairNeed(care,s)
   if (need) return present('following',need.text+(care.dependency && !need.held ? ' · '+care.dependency : ''))
   if (stoppedAtLimit(care,s)) {
-    const reset = new Date(care.limited_until)
-    return present('following',"Stopped at GitHub's request limit · "+(care.limited_until > Date.now()
-      ? 'tries again after '+reset.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}) : 'tries again soon'))
+    const woken = resetStartsRepair(care,s)
+    const next = woken ? care.limited_until : Math.max(care.limited_until,care.next_work ?? 0)
+    const time = new Date(next).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
+    return present('following',"Stopped at GitHub's request limit · "+(woken
+      ? next > Date.now() ? 'tries again after '+time : 'waiting for its turn to try again'
+      : next > Date.now() ? 'next try due by '+time : 'retry due on the next check'))
   }
   if (care.disposition === 'waiting' && care.state === 'blocked' && care.next_work) {
     const retry = care.next_work > Date.now()

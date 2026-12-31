@@ -1,13 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, realpathSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { liveGithubIssues } from '../runtime/ceremony-services.ts'
 import { Pack } from '../runtime/store.ts'
 import { KitError, toolOutput } from '../runtime/toolkit/contracts.ts'
 import { agentPrincipal, invoke, ownerPrincipal, prInterfaceAllowed } from '../runtime/toolkit/host.ts'
+import { hostPathExecutable } from '../runtime/toolkit/host-executable.ts'
+import { startPullRequestWatch } from '../runtime/apps/runtime.ts'
 import { repositoryProvider } from '../runtime/toolkit/github-repository.ts'
 import { runPrTool, type RunTool } from '../runtime/toolkit/pr-tool.ts'
 import { noteLimitHit, noteMergeTried, restartLimits } from '../runtime/apps/repair-restarts.ts'
@@ -489,29 +492,30 @@ test('a repair from before feedback was saved with it still starts again when a 
   assert.equal(f.jobs(), 2)
 })
 
+const pullRequestItem = {
+  __typename: 'PullRequest',
+  id: 'PR_1',
+  number: 1,
+  title: 'PR 1',
+  prState: 'OPEN',
+  updatedAt: '2026-12-30T00:00:00Z',
+  url: 'https://github.com/org/repo/pull/1',
+  author: { login: 'ada', __typename: 'User' },
+  baseRefName: 'main',
+  headRefOid: 'a'.repeat(40),
+  baseRef: { target: { oid: tip(2) } },
+  mergeable: 'CONFLICTING',
+  isDraft: false,
+  body: '',
+  labels: { nodes: [] },
+  assignees: { nodes: [] },
+  comments: { totalCount: 0, nodes: [] },
+  reviews: { totalCount: 0, nodes: [] },
+  reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
+  commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: null } }] },
+}
+
 test('a GitHub read tells a watch where the target branch is', async () => {
-  const item = {
-    __typename: 'PullRequest',
-    id: 'PR_1',
-    number: 1,
-    title: 'PR 1',
-    prState: 'OPEN',
-    updatedAt: '2026-12-30T00:00:00Z',
-    url: 'https://github.com/org/repo/pull/1',
-    author: { login: 'ada', __typename: 'User' },
-    baseRefName: 'main',
-    headRefOid: 'a'.repeat(40),
-    baseRef: { target: { oid: tip(2) } },
-    mergeable: 'CONFLICTING',
-    isDraft: false,
-    body: '',
-    labels: { nodes: [] },
-    assignees: { nodes: [] },
-    comments: { totalCount: 0, nodes: [] },
-    reviews: { totalCount: 0, nodes: [] },
-    reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [] },
-    commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: null } }] },
-  }
   const read = await liveGithubIssues(
     'org/repo',
     undefined,
@@ -522,7 +526,9 @@ test('a GitHub read tells a watch where the target branch is', async () => {
     false,
     false,
     undefined,
-    async () => ({ data: { repository: { id: 'R_1', nameWithOwner: 'org/repo', homepageUrl: null, item } } }),
+    async () => ({
+      data: { repository: { id: 'R_1', nameWithOwner: 'org/repo', homepageUrl: null, item: pullRequestItem } },
+    }),
   )
   // Tools only pass on what their output names.
   const seen = toolOutput('github.issues').parse({
@@ -793,6 +799,9 @@ test('GitHub recalculating a conflict on one commit starts no job', async (t) =>
 })
 
 const minute = 60_000
+/** The next job to start while GitHub refuses requests. */
+const claimAtLimit = (p: Pack) =>
+  p.claim(undefined, undefined, undefined, undefined, undefined, undefined, undefined, false)?.id
 /** Lets the limit that refused these repairs reset, as if that had been some time ago. */
 const reset = (p: Pack) =>
   p.run('update watch_repair_rounds set limited_until=? where limited_until is not null', Date.now() - 1)
@@ -839,6 +848,70 @@ test('a call that GitHub refuses at its limit is recorded with the repair that m
   const result = await invoke(p, c, 'github.repository', input, undefined, undefined, false, undefined, refused)
   assert.equal(result.outcome, 'limited', result.summary)
   assert.equal(p.one('select limited_until from watch_repair_rounds where task=?', id).limited_until, until)
+})
+
+test('a repair that names no dependency says when its ordinary wait ends, not that the reset starts it', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  const clock = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const next = Date.now() + 3 * 3600_000
+  noteLimitHit(p, f.job().id, Date.now() + 20 * minute)
+  await f.report('access', 'waiting', '')
+  p.run('update watch_care set next_work=?', next)
+  const due = "Stopped at GitHub's request limit · next try due by " + clock(next)
+  assert.equal(f.summary(), due)
+  reset(p)
+  await f.poll({}, false)
+  assert.equal(f.jobs(), 1, 'the reset does not start it')
+  assert.equal(f.summary(), due)
+  await f.poll()
+  assert.equal(f.jobs(), 2)
+})
+
+test('a repair that a person asks for does not wait for the limit, and one that Wolfpack starts does', async (t) => {
+  const { p, members } = pack(t)
+  const f = await pull(p, members[0], 1)
+  const asked = () => p.one('select asked from watch_repair_rounds where task=?', f.job().id).asked
+  assert.equal(asked(), 0, 'automatic watches start with the rights of the owner as well')
+  assert.equal(claimAtLimit(p), undefined)
+  const { controlRevision } = packPullRequestWatches(p).watches.find((row) => row.id === f.watch)!
+  const job = f.job().id
+  assert.equal(retryPullRequestCare(p, f.watch, 'other'), false)
+  assert.equal(asked(), 0)
+  assert.equal(retryPullRequestCare(p, f.watch, controlRevision!), true)
+  assert.deepEqual([asked(), f.job().id, f.jobs()], [1, job, 1], 'the same repair keeps its place')
+  assert.throws(() => retryPullRequestCare(p, f.watch, controlRevision!), /already working/)
+  assert.equal(claimAtLimit(p), job)
+})
+
+test('a watch that a person adds with repairs starts its repair while the limit holds', async (t) => {
+  const { p, members } = pack(t)
+  const bin = mkdtempSync(join(homedir(), '.wolfpack-watch-fixture-'))
+  const before = process.env.PATH
+  t.after(() => {
+    process.env.PATH = before
+    rmSync(bin, { recursive: true, force: true })
+  })
+  const gh = join(bin, 'gh')
+  const data = { repository: { id: 'R_1', nameWithOwner: 'org/repo', homepageUrl: null, item: pullRequestItem } }
+  writeFileSync(join(bin, 'answer'), 'HTTP/2.0 200 OK\r\n\r\n' + JSON.stringify({ data }))
+  writeFileSync(gh, '#!/bin/sh\n/bin/cat "$(dirname "$0")/answer"\n', { mode: 0o700 })
+  process.env.PATH = bin + ':' + before
+  if (hostPathExecutable(['gh']) !== gh) return t.skip('The home directory cannot hold a trusted stand-in for gh.')
+  // A homebase cannot be in a hidden folder.
+  const homebase = realpathSync(mkdtempSync(join(tmpdir(), 'wolfpack-homebase-')))
+  t.after(() => rmSync(homebase, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q', homebase])
+  execFileSync('git', ['-C', homebase, 'remote', 'add', 'origin', 'https://github.com/org/repo.git'])
+  p.run("update pack_workspace set homebase=?, location='local' where id=1", homebase)
+  const started = await startPullRequestWatch(p, {
+    target: 'https://github.com/org/repo/pull/1',
+    watcher: members[0],
+    requestId: randomUUID(),
+  })
+  const { task } = p.one('select task from watch_care where watch=?', started.watchId)
+  assert.ok(task)
+  assert.equal(claimAtLimit(p), task)
 })
 
 test('a repair that outlasted the limit, or that a person holds, did not stop at it', async (t) => {

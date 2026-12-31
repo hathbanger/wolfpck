@@ -19,7 +19,7 @@ import { copyText } from './clipboard'
 import { PullRequests } from './PullRequests'
 import { WatchDetails } from './WatchDetails'
 import './routines.css'
-import { held, steadyOrder } from './routine-order'
+import { chatStatus, steadyOrder, watchCadence } from './routine-order'
 import { Instruction, RoutineDay, dayWindow, firstSentence } from './RoutineDay'
 import type { RoutineRun } from '../runtime/routine-day'
 import {
@@ -171,19 +171,10 @@ export function routineList(data: Overview): Listing[] {
       kind: 'chat',
       record: r,
       title: r.title || firstSentence(r.instruction, 64),
-      cadence: r.watchTitle ? 'On change' : everyLabel(r.everyMinutes),
+      cadence: r.watchTitle ? watchCadence(r) : everyLabel(r.everyMinutes),
       next: r.nextAt,
       past,
-      status:
-        r.status === 'stopped' ? 'Stopped'
-          : r.watchStatus === 'done' ? 'Verified'
-          : r.watchStatus === 'blocked' ? 'Blocked'
-          : r.status === 'watching' ? 'Waiting for change'
-          : r.status === 'scheduled'
-          ? held(r) ? `Waiting for ${r.name} to be free` : undefined
-          : r.status === 'ended'
-            ? 'Finished'
-            : r.status[0].toUpperCase() + r.status.slice(1),
+      status: chatStatus({ ...r, status: r.status }),
     })
   }
   for (const r of data.watches) {
@@ -781,9 +772,10 @@ function ChatRoutineDetails({ item, act, busy, chat, children }: { item: Listing
   const editable = r.watchStatus !== 'done' && (r.status === 'scheduled' || paused)
   return <>
     {r.watchTitle ? <p>Finish when {r.watchCondition}</p> : children}
+    {r.watchTitle && !item.past && <p>{watchCadence(r)}{r.status === 'watching' && !r.watchWakes?.length && '. It stops after three days. Use Check now, or ask its agent to wait for something else'}.</p>}
     {r.watchObservation && <p>{r.watchObservation}</p>}
     <small>
-      {r.watchCheckedAt ? 'Checked ' + displayTime(r.watchCheckedAt) : r.watchTitle ? 'Waiting for first check' : r.occurrences
+      {r.watchCheckedAt ? 'Checked ' + displayTime(r.watchCheckedAt) : r.watchTitle ? 'Not checked yet' : r.occurrences
         ? r.occurrences + ' scheduled'
         : 'Repeats until stopped'}
       {r.lastRun && ' · ' + (r.lastRun === 'waiting_for_input' ? 'Current run needs your input'

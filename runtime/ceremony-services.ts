@@ -1,6 +1,7 @@
 import { issueEvidence } from './apps/issue-presentation.ts'
 import { githubAuthor, githubAuthorFilter } from './toolkit/github-author.ts'
 import { githubRead } from './apps/github-read.ts'
+import { githubReads } from './toolkit/github-cache.ts'
 import { githubBody, noteRefusal } from './toolkit/github-limit.ts'
 import { checkEvidence, checkIdentityFields, reviewEvidence, feedbackNote } from './apps/pr-observation.ts'
 import { execFile } from 'node:child_process'
@@ -42,7 +43,7 @@ export async function cli(
   }
   // Pages that gh joins into one list have no headers of their own.
   const headers=name==='gh' && args[0]==='api' && !args.includes('--paginate')
-  const run=()=>execute(path, headers?[...args,'--include']:args, {
+  const run=(extra: string[] = [])=>execute(path, headers?[...args,'--include',...extra]:args, {
     cwd,
     signal,
     timeout: graphql ? 25000 : 10000,
@@ -50,11 +51,13 @@ export async function cli(
     env,
   })
   if (graphql) return githubRead(signal,async()=>(await run()).stdout,args.some(arg => /^query=\s*query\b/.test(arg)))
-  const {stdout} = await run().catch(async (error) => {
+  const plain = headers && args.length===4 && args[1]==='--hostname' ? args[3] : undefined
+  const body = plain ? githubReads(env)(plain,async (extra)=>(await run(extra)).stdout) :
+    run().then(({stdout}) => headers ? githubBody(stdout,env) : stdout)
+  return JSON.parse(await body.catch(async (error) => {
     if (name==='gh' && !signal.aborted) await noteRefusal(path,env,error)
     throw error
-  })
-  return JSON.parse(headers ? githubBody(stdout,env) : stdout)
+  }))
 }
 const clean = (v: unknown) =>
   typeof v === 'string'

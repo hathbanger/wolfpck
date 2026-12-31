@@ -1,7 +1,7 @@
 import { repairAbilities } from './apps/repair-restarts.ts'
 import { sharedName, sharedThings, turnTaken, type Shared } from './side-turns.ts'
 import { z } from 'zod'
-import { untoldFeedback } from './apps/merge-queue.ts'
+import { feedbackNote, untoldFeedback } from './apps/merge-queue.ts'
 import { failedCheck } from './apps/pr-observation.ts'
 import { pendingCheck } from './apps/required-checks.ts'
 import { unreadAnswer } from './side-answers.ts'
@@ -217,6 +217,37 @@ function met(p: Pack, scope: WaitScope, armed: ArmedCondition, now: number): Wok
 /** Every condition that holds now. The first check that returns any of them ends the wait. */
 export const metConditions = (p: Pack, scope: WaitScope, armed: ArmedCondition[], now = Date.now()) =>
   armed.flatMap((condition) => met(p, scope, condition, now) ?? [])
+
+/** This many times in a row with nothing new, and time alone is no longer a good reason to look again. */
+export const fruitless = 2
+
+/** The condition once it was told what happened: compared with the facts of now, or nothing when it cannot happen again. */
+export function rearm(p: Pack, scope: WaitScope, armed: ArmedCondition, now = Date.now()): ArmedCondition | undefined {
+  if (armed.on !== 'pull_request') return met(p, scope, armed, now) ? undefined : armed
+  const watch = pull(p, scope, armed.watch)
+  if (watch?.status !== 'watching' && watch?.status !== 'paused') return
+  return {
+    ...armed,
+    facts: pullFacts(p, scope, watch.url, JSON.parse(watch.snapshot)),
+    signal: lastSignal(p, armed.watch),
+  }
+}
+
+export function describeWoken(woken: Woken) {
+  if (woken.on === 'time') return 'The time you set has come.'
+  if (woken.on === 'message') return 'There is a message for you.'
+  if (woken.on === 'turn') return `It is your turn with ${sharedName[woken.what]}.`
+  if (woken.on === 'access') return `You can now use ${woken.gained.join(', ')}.`
+  if (woken.on === 'ability')
+    return 'Wolfpack was updated and can do more on a pull request now. Try again what it could not do.'
+  if (woken.on === 'alone')
+    return 'Your main session could not help. Do not repeat what your record shows. Find a different approach, or hand the blocked part to a teammate. If only the owner can settle it, ask them one clear question.'
+  if (woken.on === 'feedback') return feedbackNote(woken.links)
+  if (woken.on === 'job') return `Job ${woken.task} ended: ${woken.state}.`
+  return 'ended' in woken
+    ? 'The watch on the pull request ended.'
+    : 'The pull request changed: ' + woken.changed.join(', ') + '.'
+}
 
 /** Feedback on a pull request it has that it was not told about. It deals with that itself, whatever it waits for. */
 export const feedbackFor = (p: Pack, side: string): Woken[] =>

@@ -19,6 +19,7 @@ import { connectSlackGithub } from '../../slack-github-app.ts'
 import { repository } from '../github-repository.ts'
 import { pullRequest } from '../pull-request.ts'
 import { projectLookup } from '../project.ts'
+import { noteAsked } from '../../apps/repair-restarts.ts'
 import { buildOutput } from '../../issue-builder-view.ts'
 import { noteIssueCheckpoint,recordBuildReviewCheck } from '../../issue-autonomy.ts'
 import {
@@ -55,6 +56,8 @@ export async function githubWatchTool(inv: InvokeState): Promise<'settled' | voi
         if (merge && task && workForTask(inv.p,task.id)) trackConversationMerges(inv.p,task.id,merge.ids,'expectedHead' in merge && typeof merge.expectedHead==='string' ? merge.expectedHead : undefined)
         const data = merge ? {...mergedWatches(inv.p,merge.ids),confirmation:String(merge.text)} : await manageWatches(inv.p,inv.c,inv.a,(number,expectedRepository) =>
           projectLookup(inv.p,inv.c,'github.issues',{number,expectedRepository},inv.signal,undefined,inv.projectResources),guard,Date.now(),inv.projectResources)
+        // Automatic watches use the owner's rights too, but never come through a tool call.
+        if (inv.c.actor==='owner' && inv.a.care===true) for (const w of data.watches) noteAsked(inv.p,w.url)
         if (inv.a.action!=='stop') inv.projectResources.add('github.issues')
         inv.result.data=data
         inv.result.provenance=data.watches.map(w=>w.url)

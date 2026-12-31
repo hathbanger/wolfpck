@@ -321,6 +321,12 @@ export function repositoryNameLookup(read: (id: number, signal: AbortSignal) => 
 const repositoryName = repositoryNameLookup((id, signal) =>
   cli('gh', ['api', '--hostname', 'github.com', 'repositories/' + id], '/', signal))
 
+/** All pages of a list. Nearly always one, and read by itself that page is free while nothing changed. */
+async function listPages(path: string, whole: (page: any) => boolean, signal: AbortSignal) {
+  const first = await cli('gh', ['api', '--hostname', 'github.com', path], '/', signal)
+  return whole(first) ? [first] : cli('gh', ['api', '--hostname', 'github.com', '--paginate', '--slurp', path], '/', signal)
+}
+
 export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[], signal: AbortSignal, databaseId?: number) {
   // Classic branch protection may be unreadable even when the PR, its checks,
   // and applied rulesets are available to this user.
@@ -328,7 +334,7 @@ export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[],
   const path = 'repos/' + slug + '/rules/branches/' + encodeURIComponent(pr.baseRefName) + '?per_page=100'
   const classicQuery = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){headRefOid baseRef{name branchProtectionRule{requiresStatusChecks requiredStatusChecks{context app{databaseId}}}}}}}'
   const [rules, classic] = await Promise.allSettled([
-    cli('gh', ['api', '--hostname', 'github.com', '--paginate', '--slurp', path], '/', signal),
+    listPages(path, page => !Array.isArray(page) || page.length < 100, signal),
     cli('gh', ['api', '--hostname', 'github.com', 'graphql', '-f','query='+classicQuery,
       '-f','o='+owner,'-f','r='+repo,'-F','n='+pr.number], '/', signal),
   ])
@@ -344,7 +350,7 @@ export async function readRequiredChecks(slug: string, pr: Row, contexts: Row[],
   if (/^[a-f0-9]{40}$/.test(result.head)) {
     try {
       const path = 'repos/' + slug + '/actions/runs?head_sha=' + result.head + '&per_page=100'
-      const pages = await cli('gh', ['api', '--hostname', 'github.com', '--paginate', '--slurp', path], '/', signal)
+      const pages = await listPages(path, page => !Array.isArray(page?.workflow_runs) || page.workflow_runs.length >= page.total_count, signal)
       if (Array.isArray(pages) && pages.length && pages.every(p => Array.isArray(p.workflow_runs))) {
         const runs = pages.flatMap(p => p.workflow_runs)
         if (runs.length >= pages[0].total_count) {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Pack } from '../../runtime/store.ts'
@@ -16,7 +16,9 @@ export function tempDir(t: Cleanup, prefix = 'wolfpack-test-') {
 }
 
 export function tempPack(t: Cleanup, options: { name?: string; id?: string; prefix?: string; agents?: readonly string[]; binding?: Binding } = {}) {
-  const dir = tempDir(t, options.prefix)
+  // As in a real home, people and settings live two folders up. Without these folders every test on the machine would share them.
+  const dir = join(tempDir(t, options.prefix), 'packs', 'p')
+  mkdirSync(dir, { recursive: true })
   const id = options.id ?? randomUUID()
   const name = options.name ?? 'Test Pack'
   const open = () => new Pack(dir, id, name)
