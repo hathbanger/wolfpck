@@ -301,7 +301,19 @@ button svg,
   width: 100%;
   margin: 4px 0 0;
 }
-.rail-agent-name {
+.rail-agent-label {
+  display: grid;
+  min-width: 0;
+  width: 100%;
+}
+.rail-agent-role {
+  color: var(--quiet);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+.rail-agent-name,
+.rail-agent-role {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

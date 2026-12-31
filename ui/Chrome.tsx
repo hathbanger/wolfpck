@@ -47,6 +47,7 @@ import { Button } from './Button'
 import { councilMonograms, currentPackCouncilSittings, sidebarCouncils } from './sidebar-councils'
 import { sidebarGroupChats } from './sidebar-group-chats'
 import { agentChatRoutes } from './agent-chat-routes'
+import { sidebarRole } from './sidebar-role'
 import { pinnedWolfChats } from './pinned-wolves'
 import { GroupChatIcon } from './GroupChatIcon'
 import './group-chats.css'
@@ -328,6 +329,7 @@ export function Rail({
   const pinsInSidebar = !!window.wolfpack?.macWindowControls
   const pinnedChats = pinsInSidebar ? pinnedWolfChats(data, pack, wolfPins) : []
   function renderWolf(a: Row) {
+    const role = wide ? sidebarRole(a.role) : undefined
     const personal = personalChats.get(a.id)
     const selected = page === 'Chats' && thread === personal
     const opensMenu = agentMenu(a)
@@ -337,6 +339,7 @@ export function Rail({
         className={'rail-agent ' + (selected ? 'selected' : '')}
         key={a.id}
         aria-label={'Chat with ' + a.name}
+        aria-description={role}
         data-rail-wolf={a.id}
         data-file-thread={personal}
         data-file-over={personal && fileTarget === personal ? true : undefined}
@@ -392,7 +395,12 @@ export function Rail({
         }}
       >
         <Face agent={a} busy={data?.tasks.some((t: Row) => t.owner === a.id && t.state === 'running')} />
-        {wide && <span className="rail-agent-name">{a.name}</span>}
+        {wide && (
+          <span className="rail-agent-label">
+            <span className="rail-agent-name">{a.name}</span>
+            {role && <span className="rail-agent-role">{role}</span>}
+          </span>
+        )}
       </button>
     )
   }
