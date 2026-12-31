@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { exited, launch, serverEnv } from './fixtures/wolfpackd.ts'
 
@@ -81,6 +82,22 @@ test('wolfpackctl drives a Pack end to end: chat --wait, tasks, trace, groups, p
   await ok('agent', 'create', '--pack', 'Harness', '--name', 'Bea', '--role', 'Reviews changes.')
 
   assert.equal((await ok('chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'ping', '--wait', '--timeout', '60')).trim(), 'Pong from the fixture.')
+
+  // Only the boundary knows which device sent it, so what a client claims about that is replaced.
+  const passedOn = () => {
+    const db = new DatabaseSync(join(root, 'packs', pack, 'state.sqlite'), { readOnly: true })
+    try { return db.prepare("select json_extract(body,'$.operatorHere') here from events where author='owner' and kind='text' order by rowid desc limit 1").get()?.here } finally { db.close() }
+  }
+  assert.equal(passedOn(), 1)
+  const { port } = await server.listening
+  const post = (path: string, token: string, body: object) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) } })
+  const { code } = await json('pair', '--role', 'member')
+  const { access } = await (await post('/v1/pair', '', { code, name: 'Phone' })).json() as { access: string }
+  const [chat] = (await json('agent', 'list', '--pack', 'Harness')).filter((a: { name: string }) => a.name === 'Ada')
+  const sent = await post('/v1/command', access, { action: 'personalChat', args: { pack, thread: chat.thread, operatorHere: true, operation: { action: 'send', key: randomUUID(), text: 'ping' } } })
+  assert.equal(sent.status, 200, await sent.text())
+  assert.equal(passedOn(), null)
 
   const work = await json('chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'Please build empty-input handling', '--wait', '--timeout', '90')
   assert.equal(work.code, 0)

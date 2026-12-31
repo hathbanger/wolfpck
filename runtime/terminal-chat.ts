@@ -43,14 +43,14 @@ const questions = `select c.id,c.version,json_extract(c.scope,'$.question') ques
   and case when json_extract(c.scope,'$.assignmentQuestion')=1
     then json_extract(c.scope,'$.originThread') else t.thread end=?1`
 
-export async function terminalChat(p: Pack, thread: string, raw: unknown, command: (name: string, args: Row) => Promise<any>, sender: 'owner' | 'operator' = 'owner') {
+export async function terminalChat(p: Pack, thread: string, raw: unknown, command: (name: string, args: Row) => Promise<any>, sender: 'owner' | 'operator' = 'owner', here = false) {
   const { agent } = p.one(`select a.name agent from active_threads h join active_agents a on a.id=h.owner
     where h.id=? and h.peer is null and not exists(select 1 from groups g where g.id=h.id)`, thread)
   const input = operation.parse(raw)
   if (input.action === 'send') {
     if (input.as !== undefined && sender !== 'operator') throw Error('Only an operator send can carry a label.')
     const accepted = await command('message', { pack: p.id, thread, key: input.key, text: input.text, connectedOwner: /^\s*\/goal\s+swarm\b/i.test(input.text),
-      ...(sender === 'operator' && { operator: input.as ?? defaultOperatorLabel }) })
+      ...(sender === 'operator' && { operator: input.as ?? defaultOperatorLabel, ...(here && { operatorHere: true }) }) })
     // A teammate handoff is accepted as the teammate's task; this chat tracks the lead task in the same root.
     const lead = typeof accepted === 'string' && p.rows(`select w.task from conversation_work w join tasks t on t.id=w.task
       where w.thread=? and t.root=(select root from tasks where id=?) and t.parent is null order by w.rowid limit 1`, thread, accepted)[0]?.task

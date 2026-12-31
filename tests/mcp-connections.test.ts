@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { Engine } from '../runtime/engine.ts'
 import { connectedToolIds } from '../runtime/extensions/connected.ts'
 import { always, connections, decline, once, signedIn } from '../runtime/mcp-connections.ts'
+import { markOperatorSend } from '../runtime/operator-lane.ts'
 import { Pack } from '../runtime/store.ts'
 import { suspendsForTeam } from '../runtime/toolkit/adapters.ts'
 import { catalog, packTools, toolSpec, type ToolId } from '../runtime/toolkit/contracts.ts'
@@ -338,6 +339,37 @@ test('a change runs once on the exact approval, or from then on when the owner a
   f.p.run('update mcp_connections set checked=0')
   const changed = f.start(f.p, f.thread, 'After the tool changed')
   await ask({ title: 'Anything' }, changed)
+})
+
+test('a tool the owner always allows also runs when their own computer passed the request on', async (t) => {
+  const f = await fixture(t)
+  const first = f.start(f.p, f.thread, 'Keep the tracker tidy')
+  const { create } = await f.connect(first)
+  const send = (text: string, here: boolean) => {
+    const args = { thread: f.thread, key: randomUUID(), operator: 'Claude Code', ...(here && { operatorHere: true }) }
+    return f.p.tx(() =>
+      markOperatorSend(f.p, 'message', args, () =>
+        f.p.message(f.thread, text, true, undefined, false, undefined, undefined, undefined, { requestKey: args.key }),
+      ),
+    ) as string
+  }
+  const asks = async (task: string, title: string) => {
+    const before = f.state.calls.length
+    const reply = await f.call(task, create, { title })
+    assert.equal(reply.outcome, 'ok', reply.summary)
+    const asked = suspendsForTeam(create, reply.data)
+    assert.equal(f.state.calls.length, before + (asked ? 0 : 1))
+    return asked ? (reply.data as { card: string }).card : false
+  }
+  assert.ok(await asks(send('File the leak', true), 'Leak'), 'nothing is allowed for good yet')
+  f.answer((await asks(first, 'Leak')) as string, always)
+  assert.equal(await asks(first, 'Leak'), false)
+
+  assert.equal(await asks(send('File the next one', true), 'Next'), false)
+  assert.ok(await asks(send('File this one', false), 'From another device'))
+  assert.ok(await asks(send('Look at the leak, but don’t change anything', true), 'Read only'))
+  const passed = f.principal(f.p, send('Who is Dana?', true))
+  assert.deepEqual([passed.ownerPeople, passed.ownerPassedOn], [false, true], 'nothing else opens')
 })
 
 test('a typed yes allows one call with those exact arguments, and never the tool from then on', async (t) => {

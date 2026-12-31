@@ -132,6 +132,8 @@ export type Principal = {
     github?: { app: import('../slack-github-app.ts').SlackGithubPublisher }
   }
   ownerPeople?: boolean
+  /** Another session on the owner's own computer passed the request on. Opens only the connected tools they always allow. */
+  ownerPassedOn?: boolean
   chiefStaff?: boolean
   connectedSend?: boolean
   telegramOwnerRepository?: string

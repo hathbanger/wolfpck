@@ -30,6 +30,8 @@ export function markOperatorSend<T>(p: Pack, action: string, a: Record<string, a
     and (id=? or json_extract(body,'$.requestKey')=?)`
   p.run(`update events set body=json_set(body,'$.lane','operator','$.operator',?) where id in (${origin})`,
     label, thread, key, key)
+  if (a.operatorHere === true)
+    p.run(`update events set body=json_set(body,'$.operatorHere',1) where id in (${origin})`, thread, key, key)
   p.run(`update events set body=json_set(body,'$.lane','operator','$.operator',?)
     where thread=? and author<>'owner' and kind='text' and json_extract(body,'$.conversationTurn') in (${origin})`,
   label, thread, thread, key, key)

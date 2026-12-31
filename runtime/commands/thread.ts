@@ -156,7 +156,7 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
   if (action === 'history') return rt.threadHistory(p, a)
   if (action === 'messageSearch') return rt.messageSearch(p, a)
   if (action === 'taskHistory') return rt.taskHistory(p)
-  if (action === 'personalChat') return terminalChat(p, uid(a.thread), a.operation, (name: string, args: Record<string, unknown>): Promise<unknown> => rt.command(name, args), 'operator')
+  if (action === 'personalChat') return terminalChat(p, uid(a.thread), a.operation, (name: string, args: Record<string, unknown>): Promise<unknown> => rt.command(name, args), 'operator', a.operatorHere === true)
   if (action === 'conversationState') {
     const thread=uid(a.thread)
     return {tasks:conversationTasks(p,thread),events:conversationTaskEvents(p,thread,z.number().int().nonnegative().optional().parse(a.after) ?? 0,a.id===undefined ? undefined : uid(a.id))}

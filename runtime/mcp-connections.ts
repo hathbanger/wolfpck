@@ -103,7 +103,7 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
     tool &&
     !c.readOnlyTask &&
     !restrained(p, c) &&
-    (c.ownerPeople || c.ownerExecution || c.slackOwnerDM) &&
+    (c.ownerPeople || c.ownerPassedOn || c.ownerExecution || c.slackOwnerDM) &&
     p.rows(
       'select 1 from mcp_allowed where connection=? and tool=? and definition=?',
       tool.connection,

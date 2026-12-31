@@ -1,6 +1,6 @@
 import { endTurn } from '../side-turns.ts'
 import { isIdeaJob, sideRole } from '../side-sessions.ts'
-import { helpedBy, limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, signedMessages, typedSide } from '../side-origin.ts'
+import { helpedBy, limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, passedOnMessages, signedMessages, typedSide } from '../side-origin.ts'
 import { holdForSide } from './side-tool.ts'
 import type { SharingBlock } from '../goal-consultation.ts'
 import { sharingDenial } from '../watering-refusals.ts'
@@ -624,6 +624,7 @@ export function agentPrincipal(
       order by e.rowid desc limit 1`,c.owner,c.id,c.thread)[0] as Principal['slackOwnerDM'] : undefined,
     externalConversation: !!p.rows('select 1 from slack_conversations where thread=?', c.thread).length,
     ownerPeople: !c.parent && !c.peer && !c.grouped && inOwnChat(p,c) && signedMessages(p,c).length > 0,
+    ownerPassedOn: !c.parent && !c.peer && !c.grouped && inOwnChat(p,c) && passedOnMessages(p,c).length > 0,
     privateAccess: !c.peer && !c.parent && !c.grouped,
     council: isCouncil(p, c.thread),
     councilTurn: councilTurn(p, c.id)?.kind,

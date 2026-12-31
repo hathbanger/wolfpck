@@ -89,6 +89,13 @@ export const signedMessages = (p: Pack, task: Row, slack = false) =>
     return peopleOwner === 1 || (slack && slackOwnerDM === 1)
   })
 
+/** Those another session on the owner's own computer passed on for them. They count for less than the owner's own. */
+export const passedOnMessages = (p: Pack, task: Row) =>
+  ownerMessages(p, task).filter(({ body }) => {
+    const { lane, operatorHere } = JSON.parse(body)
+    return lane === 'operator' && operatorHere === 1
+  })
+
 /** What the owner wrote in the session itself. */
 export const ownerInSide = (p: Pack, side: Row): string[] =>
   p

@@ -233,6 +233,9 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
         if (action === 'message' || action === 'chiefMessage' || action === 'answerInput' || action === 'routineCreate' || action === 'routineRewrite' || action === 'dailyHowlAct' || action === 'workshopHome' || action === 'workshopEvidence' || action === 'workshopAct' || action === 'startPullRequestWatch' || action === 'setPullRequestWatchPaused') input.connectedOwner = control || device.role==='admin'
         if (action === 'librarianAsk') input.librarianTravels = control || device.role === 'admin'
         if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'
+        // An operator send counts as passed on by the owner only from the computer that runs the server.
+        if (action === 'personalChat') input.operatorHere = control
+        if (action === 'message') delete input.operatorHere
         if (action === 'message') {
           input.peopleOwner = control || device.role === 'admin'
           if (input.client === 'ios') input.desktopConnected = !!d.events.latestDesktop()

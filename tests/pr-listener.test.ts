@@ -19,7 +19,11 @@ const args = process.argv.slice(2), value = (flag) => args[args.indexOf(flag) + 
 fs.appendFileSync(at('calls'), args.join(' ') + '\\n')
 const fail = read('fail', '')
 if (fail) { console.error(fail); process.exit(fail.includes('auth') ? 4 : 1) }
-const subs = JSON.parse(read('subs', '[]')), put = (s) => fs.writeFileSync(at('subs'), JSON.stringify(s))
+const subs = JSON.parse(read('subs', '[]')), put = (s) => {
+  // Another gh may be reading it, so it never sees half a file.
+  fs.writeFileSync(at('subs.' + process.pid), JSON.stringify(s))
+  fs.renameSync(at('subs.' + process.pid), at('subs'))
+}
 if (args[2] === 'list') console.log(JSON.stringify(subs))
 else if (args[2] === 'create') {
   const id = 'sub_' + value('--resource').split('/').pop()
