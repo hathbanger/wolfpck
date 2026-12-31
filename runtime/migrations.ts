@@ -350,6 +350,12 @@ export const migrations: Record<string, Migration> = {
         threshold integer not null, hits integer not null, sample integer not null, paths text not null)`)
     },
   },
+  'watch-required-checks': {
+    up(p) {
+      p.db.exec(`create table watch_required_checks(watch text not null references github_watches on delete cascade, base text not null,
+        name text not null, ran integer not null, added integer not null, primary key(watch,base,name)) without rowid`)
+    },
+  },
   'watch-stops': {
     after: ['watch-agent-stops'],
     up(p) {

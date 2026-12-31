@@ -1643,7 +1643,7 @@ export async function runWatchCheck(
           workflows:state.requiredChecks.workflows.filter(workflow=>!deferred.has(workflow.path))} : state.requiredChecks
         const careState=advisoryNames.size || deferred.size ? {...state,failed:failures,requiredChecks:checkPolicy,
           ci:state.failed.length && !failures.length ? (state.checks?.some(check=>pendingCheck(check.state) && !advisoryNames.has(check.name)) ? 'PENDING' : 'SUCCESS') : state.ci} : state
-        observeCare(p,{...w,status},careState,feedback?.link || undefined,resolvedFeedback)
+        observeCare(p,{...w,status},careState,feedback?.link || undefined,resolvedFeedback,state.requiredChecks)
       }
       if (managed && halt) suspendCare(p,w.id)
       if (managed) recordManagedPRWait(p,w.id,now)
