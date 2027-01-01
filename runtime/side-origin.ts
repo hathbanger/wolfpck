@@ -37,6 +37,13 @@ export function openedBy(p: Pack, task: Row): Row {
 /** A chat between the owner and one agent: no Slack or Telegram chat, no teammate's chat, no group, no side session. */
 export const mainChat = `select 1 from app_threads where id=? and owner=? and peer is null and id not in (select id from groups)`
 
+/** Some assignments in a DM also have the owner role. They are separate from
+ * the conversation that gives a quest updates and receives its results. */
+export const chatMessage = `author='owner' and kind='text' and coalesce(
+  json_extract(body,'$.lane'), json_extract(body,'$.operator'), json_extract(body,'$.wateringHole'),
+  json_extract(body,'$.firstAssignment'), json_extract(body,'$.ownerHandoff'), json_extract(body,'$.routineId')
+) is null`
+
 /**
  * The jobs behind the stuck side sessions a main chat was woken to help. Nobody wrote to that job, so what it may do
  * for them comes from the jobs that started them. One that was stopped or whose request was cancelled gives nothing.

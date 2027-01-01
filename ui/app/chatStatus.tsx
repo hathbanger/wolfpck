@@ -80,10 +80,23 @@ export function chatStatus({
     ? (dockedWork.find(({ task }) => task.id === currentTask?.id) ?? dockedWork[0])
     : undefined
   const directRuntimeReply = ownerChat && !directWork && !pendingReply && status === 'Working' ? currentTask : undefined
+  // A queued task still has an inline activity row. Do not echo its saved
+  // revision on the owner's follow-up too.
+  const queuedRows = new Set<string>()
+  if (ownerChat)
+    for (const slot of chatTimeline) {
+      if (slot.kind !== 'live_message') continue
+      const source = talk.liveMessages.get(slot.id)?.source
+      if (source?.startsWith('task/')) queuedRows.add(source.slice(5))
+    }
   const followUps = latestFollowUps(
     chatTimeline,
     liveWork.values(),
-    (task) => dockedTask(task) && (!ownerChat || directWork?.task.id === task.id),
+    (task) =>
+      (task.state === 'queued' &&
+        queuedRows.has(task.id) &&
+        !work.serialIssues.some((item) => item.batch === task.id)) ||
+      (dockedTask(task) && (!ownerChat || directWork?.task.id === task.id)),
   )
   const pendingReplyProgress = pendingReply && (
     <div className="work-status chat-reply-progress">

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openSides, sideElapsed, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
+import { needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
 
 const sides = ['sleeping', 'working', 'stuck', 'needs you', 'working'].map((state, id) => ({ id, state }))
 
@@ -44,6 +44,11 @@ test('a line says what it waits for, never what the session wrote to itself', ()
 })
 
 test('a stuck line offers a message only when that starts it again', () => {
+  const recovering = { state: 'stuck', restart: 'help', note: 'internal record' }
+  assert.equal(sideLabel(recovering), 'Getting help')
+  assert.equal(sideWait(recovering), 'Checking in the main chat')
+  assert.equal(needsAttention(recovering), false)
+  assert.equal(needsAttention({ state: 'needs you' }), true)
   const stuck = (more: object) => sideWait({ state: 'stuck', note: 'Head 0a1b2c', ...more })
   assert.equal(stuck({ restart: 'message' }), 'Send a message to start it again')
   assert.equal(

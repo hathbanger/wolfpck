@@ -410,3 +410,6 @@
   background: var(--canvas);
 }
 .pack-shell[data-pack-chat] .side-actions > .composer { background: var(--pack-chat-composer); }
+.entry-outcome:has(> .quest-result) { align-items: flex-start !important; }
+.quest-result { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--quiet); font-size: 13px; }
+.quest-result strong { color: var(--ink); overflow-wrap: anywhere; }

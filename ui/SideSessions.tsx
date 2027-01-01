@@ -7,7 +7,7 @@ import { RightSidebar } from './RightSidebar'
 import { SideRecord } from './SideRecord'
 import type { SideHost } from './app/useSideComposer'
 import { StateMark, useReading, useSideLabel } from './side-reading'
-import { needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from './side-lines'
+import { indicatorState, needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from './side-lines'
 import './side-sessions.css'
 
 type SideListing = { on: boolean; sides: Row[]; tools?: { questions: boolean; reportQuests: boolean } }
@@ -57,11 +57,11 @@ function SideLine({ side, open }: { side: Row; open: (id: string) => void }) {
     <button
       type="button"
       className="side-line"
-      data-state={side.state}
+      data-state={indicatorState(side)}
       title={[side.goal, label, wait].filter(Boolean).join('\n')}
       onClick={() => open(side.id)}
     >
-      <StateMark state={side.state} />
+      <StateMark state={indicatorState(side)} />
       <span className="side-goal">{side.title || side.goal}</span>
       <span className="side-state">{label}</span>
       {wait && <span className="side-wait">{wait}</span>}
@@ -106,7 +106,7 @@ function SidePanelRow({ side, open, now }: { side: Row; open: (id: string) => vo
   const elapsed = sideElapsed(side, now)
   return (
     <button type="button" className="side-line side-panel-row" onClick={() => open(side.id)}>
-      <StateMark state={side.failed ? 'stuck' : side.state} />
+      <StateMark state={side.failed ? 'stuck' : indicatorState(side)} />
       <span className="side-row-body">
         <strong className="side-goal" title={side.goal}>
           {side.title || side.goal}

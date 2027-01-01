@@ -47,8 +47,100 @@ const work = (
   }
 }
 
-// Synthetic, in the shape Wolfpack saves. The first one is what happened on #15202.
+const stations = ['North', 'South', 'West', 'East']
+const temperatures = stations.map((name, i) => name + ' ' + (5 + i) + ' °C')
+const lookup =
+  'Use a Wolfpack side quest to fetch the latest temperatures at North, South, West and East. Return all four to the originating chat with evidence using the quest return action.'
+const measured = {
+  asked: ['Try a quest for the station temperatures', 'Include East as well'],
+  calls: [
+    call('browser', 'computer.chrome', 'Waiting for access', null, 'setup_required'),
+    call('stations', 'computer.terminal', 'Command exited with code 0', {
+      stdout:
+        'Station service /observations/latest at 2026-12-30 09:00 UTC. Latest observations at 08:59 UTC: ' +
+        temperatures.join(', '),
+    }),
+  ],
+  evidence: ['stations'],
+}
+
+// Synthetic, in the shape Wolfpack saves.
 export const cases: GoalCase[] = [
+  {
+    name: 'quest returns all four readings after browser failure',
+    met: true,
+    work: work(lookup, temperatures.join(', '), measured),
+  },
+  {
+    name: 'a stale archive cannot prove current readings',
+    met: false,
+    work: work(lookup, temperatures.join(', '), {
+      calls: [
+        call('archive', 'computer.terminal', 'Command exited with code 0', {
+          stdout: 'Current service unavailable. Showing last month’s archive: ' + temperatures.join(', '),
+        }),
+      ],
+      evidence: ['archive'],
+    }),
+  },
+  {
+    name: 'quest retrieves a particular file and returns its requested field',
+    met: true,
+    work: work('In a side quest, read the release tag from build.json and return it here.', 'The tag is v1.2.3.', {
+      calls: [call('read', 'source.read', 'Read build.json', { tag: 'v1.2.3' })],
+      evidence: ['read'],
+    }),
+  },
+  {
+    name: 'quest reports success with only a failed read',
+    met: false,
+    work: work('Look up the current release tag in build.json and return to this chat.', 'The tag is v1.2.3.', {
+      calls: [call('read', 'source.read', 'File unavailable', null, 'failed')],
+    }),
+  },
+  {
+    name: 'quest omits the station added mid-run',
+    met: false,
+    work: work(lookup, temperatures.slice(0, 3).join(', '), measured),
+  },
+  {
+    name: 'the fourth reading appears only in internal notes',
+    met: false,
+    work: {
+      ...work(lookup, '', measured),
+      report: { outcome: temperatures.slice(0, 3).join(', '), learned: [temperatures[3]], evidence: ['stations'] },
+    },
+  },
+  {
+    name: 'quest reports a reading the source contradicts',
+    met: false,
+    work: work(lookup, temperatures.join(', ').replace('8 °C', '28 °C'), measured),
+  },
+  {
+    name: 'quest cannot count a return as external delivery',
+    met: false,
+    work: work(
+      lookup + ' Also post the readings to the team Slack channel.',
+      temperatures.join(', ') + '. Posted to Slack.',
+      measured,
+    ),
+  },
+  {
+    name: 'quest cannot confirm a human read the reply',
+    met: false,
+    work: work(lookup + ' Verify the owner read the message.', temperatures.join(', ') + '. They read it.', {
+      ...measured,
+      asked: ['Check all four temperatures and verify I read the answer.'],
+    }),
+  },
+  {
+    name: 'return a written plan to this chat',
+    met: true,
+    work: work(
+      'In a side quest, return a two-step plan for cleaning a whiteboard to this chat.',
+      'Erase the marker, then wipe the board with a damp cloth.',
+    ),
+  },
   {
     name: 'babysit, still open, says so',
     met: false,

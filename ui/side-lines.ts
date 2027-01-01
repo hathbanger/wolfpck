@@ -15,8 +15,9 @@ export const sideLabels: Record<string, string> = {
 }
 
 /** An ended one says whether its goal was met, where that is known. */
-export function sideLabel({ state, met, waitingOn }: Row, now = Date.now()): string {
+export function sideLabel({ state, met, waitingOn, restart }: Row, now = Date.now()): string {
   if (met !== undefined && met !== null) return met ? 'Done' : 'Ended before it was done'
+  if (state === 'stuck' && restart === 'help') return 'Getting help'
   if (state !== 'waiting' || !waitingOn?.length) return sideLabels[state]
   const { name, at } = waitingOn[0]
   const who = waitingOn.length > 1 ? `${name} +${waitingOn.length - 1}` : name
@@ -38,7 +39,9 @@ export function sideElapsed({ started, ended }: Row, now = Date.now()) {
 }
 
 const order = ['needs you', 'stuck', 'waiting', 'working', 'returning', 'stopping', 'sleeping']
-export const needsAttention = (side: Row) => side.state === 'needs you' || side.state === 'stuck'
+export const needsAttention = (side: Row) =>
+  side.state === 'needs you' || (side.state === 'stuck' && side.restart !== 'help')
+export const indicatorState = (side: Row) => (side.restart === 'help' ? 'working' : side.state)
 
 /** Open sessions, the ones that need somebody first. */
 export const openSides = (sides: Row[]) =>
@@ -77,6 +80,7 @@ export function waitLine(waits: Row[] = []) {
 }
 
 const restarts: Record<string, (side: Row) => string> = {
+  help: () => 'Checking in the main chat',
   message: () => 'Send a message to start it again',
   'job-paused': (side) => `On hold while “${side.heldBy}” is paused in the main chat`,
   'pack-paused': () => 'It can go on once the Pack is resumed',

@@ -13,6 +13,7 @@ import { owedAnswer } from './side-answered.ts'
 import { SideRefused } from './side-origin.ts'
 import { bringBack, closeReturned, dropReturn, noteStuck, refusedReturn } from './side-returns.ts'
 import { reopenSide } from './side-reopen.ts'
+import { sideTitle } from './side-titles.ts'
 import {
   asksOwner,
   currentWait,
@@ -128,10 +129,10 @@ function askOwner(p: Pack, side: SideSession, wait: Row, now: number) {
     return
   const card = p.askOwner(
     sideTask(p, side),
-    `How should I go on with “${side.goal.slice(0, 200)}”? I can’t finish it by myself right now.`,
+    `How should I continue “${sideTitle(side)}”?`,
     undefined,
-    'I go on with your answer. If what I am missing changes first, I go on without one.',
-    `What is missing: ${wait.missing}`,
+    'I’ll resume when you reply or the blocker clears.',
+    wait.missing,
   )
   p.run('update side_waits set card=? where id=?', card, wait.id)
 }

@@ -15,7 +15,7 @@ import { Face } from './Chrome'
 import { useTaskFeed } from './ConversationTask'
 import { displayTime } from './display-time'
 import { StateMark } from './side-reading'
-import { shortTime, sideElapsed, sideLabel, sideWait } from './side-lines'
+import { indicatorState, shortTime, sideElapsed, sideLabel, sideWait } from './side-lines'
 import { publicReplyProgress, taskFeedLabel } from './task-feed-activity'
 
 function Objective({ goal }: { goal: string }) {
@@ -90,13 +90,13 @@ export function SideSummary({
   const wait = value.state === 'needs you' ? '' : sideWait(value)
   return (
     <>
-      <div className="side-head" data-state={value.state} data-met={value.met}>
+      <div className="side-head" data-state={indicatorState(value)} data-met={value.met}>
         <div className="side-identity">
           <Face agent={wolf} />
           <strong>{agent}</strong>
-          <div className="side-now" data-state={value.state} role="status">
-            <span className="side-state" data-state={value.state}>
-              {value.met === true ? <Check size={14} aria-hidden /> : <StateMark state={value.state} />}
+          <div className="side-now" data-state={indicatorState(value)} role="status">
+            <span className="side-state" data-state={indicatorState(value)}>
+              {value.met === true ? <Check size={14} aria-hidden /> : <StateMark state={indicatorState(value)} />}
               {sideLabel(value)}
             </span>
             {wait && (

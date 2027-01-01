@@ -193,7 +193,7 @@ export function listSides(p: Pack, thread: string, chat = false) {
   return {
     ...(chat && { tools: chatTools(p, thread) }),
     on: sideSessionsOn(p),
-    sides: sideSummaries(p, thread, 40).map((summary) => {
+    sides: sideSummaries(p, thread, 40, true, chat).map((summary) => {
       const side = sideById(p, summary.id)!
       // Use timestamps from the same record as the detail panel, not the time the list was fetched.
       const { at } = p.one(

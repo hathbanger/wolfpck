@@ -6,7 +6,8 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { sideAttachments } from '../runtime/chat-uploads.ts'
-import { setSideSessions, startSide } from '../runtime/side-sessions.ts'
+import { bringBack, returnSide } from '../runtime/side-returns.ts'
+import { setSideSessions, sideById, startSide } from '../runtime/side-sessions.ts'
 import { ownerToSide } from '../runtime/side-work.ts'
 import { limits, Pack } from '../runtime/store.ts'
 import { launchDesktop, tempRoot } from './proof/desktop.ts'
@@ -72,7 +73,7 @@ try {
   const strip = page.getByRole('region', { name: 'Side quests' })
   const lines = strip.locator('.side-line')
   await page
-    .getByRole('region', { name: 'Packs' })
+    .getByRole('navigation', { name: 'Packs' })
     .getByRole('button', { name: 'Side quests proof' })
     .click({ timeout: 60_000 })
   await page.getByRole('button', { name: 'Chat with Bolt' }).first().click()
@@ -116,6 +117,24 @@ try {
   await page.keyboard.press('Escape')
   await expect(composer).toBeFocused()
 
+  const stations = sideById(p, (await start('Get readings from all four stations')).id)!
+  const readings = 'North **5 °C**, South **6 °C**, West **7 °C**, East **8 °C**.'
+  await composer.fill('A new question on another topic')
+  p.tx(() => {
+    const task = p.one('select * from tasks where root=?', stations.root)
+    returnSide(p, stations, { outcome: readings }, { met: true, missing: [] }, task)
+    bringBack(p, stations)
+  })
+  const answerRow = page.locator('.transcript .entry-outcome:has(> .quest-result)')
+  await expect(answerRow).toHaveCount(1, { timeout: 20_000 })
+  await expect(answerRow).toContainText('East 8 °C')
+  await expect(answerRow.locator('strong', { hasText: '8 °C' })).toBeVisible()
+  await expect(composer).toHaveValue('A new question on another topic')
+  await shot('result')
+  await answerRow.getByRole('button', { name: 'Open record' }).click()
+  await expect(page.getByRole('complementary', { name: 'Side quest' }).getByRole('log')).toContainText('East 8 °C')
+  await page.keyboard.press('Escape')
+  await composer.fill('')
   const questionSide = await start('Babysit PR #15202 through the staging merge')
   const lead = p.one('select * from tasks where root=?', questionSide.root)
   p.tx(() => {
@@ -257,7 +276,7 @@ try {
   await strip.getByRole('button', { name: '2 more' }).click()
   const all = page.getByRole('complementary', { name: 'Side quests' })
   await expect(all.locator('.side-line:visible')).toHaveCount(5)
-  await expect(all.locator('details .side-line')).toHaveCount(1)
+  await expect(all.locator('details .side-line')).toHaveCount(2)
   const parserRow = all.locator('.side-line').filter({ has: page.getByTitle(parser.goal, { exact: true }) })
   const lastEvent = p.one('select max(at) at from events where thread=?', parser.thread).at
   const lastWait = p.one('select max(max(at,coalesce(slept,at))) at from side_waits where side=?', parser.id).at
@@ -269,6 +288,7 @@ try {
   const stuckRow = all.locator('.side-line').filter({ hasText: stuck.goal })
   await expect(stuckRow.getByText('Stuck', { exact: true })).toBeVisible()
   await all.getByText('Ended', { exact: true }).click()
+  await expect(all.locator('details').getByText('Done', { exact: true })).toBeVisible()
   await expect(all.locator('details').getByText('Ended before it was done')).toBeVisible()
   await page.setViewportSize({ width: 620, height: 430 })
   const overflow = await all.locator('.side-list').evaluate((list) => {

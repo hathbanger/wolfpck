@@ -8,6 +8,24 @@ import { followUpTask, latestFollowUps } from '../ui/work-follow-ups.ts'
 const owner = (id: string, task: string | null, body: Record<string, unknown> = {}) =>
   ({ id, author: 'owner', kind: 'text', task, body: { text: id, ...body } })
 
+test('a queued DM update gets one indicator, with a fallback outside the live row window', async () => {
+  const { chatStatus } = await import('../ui/app/chatStatus.tsx')
+  const job = { id: 'my', origin: 'ask', state: 'queued', revision: 2, appliedRevision: 1 }
+  const status = (source: string) => chatStatus({
+    shell: {},
+    talk: {
+      tasks: [], events: [], conversationTurns: new Map(), liveWork: new Map([['my', job]]),
+      liveMessages: new Map([['slot', { source }]]),
+    },
+    work: { serialIssues: [] },
+    lineup: { ownerChat: true },
+    folding: { chatTimeline: [owner('ask', 'my'), { id: 'slot', kind: 'live_message' }, owner('edit', null, { steeredTask: 'my' })] },
+    lanes: { dockedWork: [], dockedTask: () => false },
+  } as unknown as Parameters<typeof chatStatus>[0]).followUps
+  assert.equal(status('task/my').size, 0)
+  assert.equal(status('task/different').get('edit'), job)
+})
+
 test('a follow-up added to open work gets the task’s status beside it, on the latest follow-up only', () => {
   const events = [
     owner('ask', 'w1'),

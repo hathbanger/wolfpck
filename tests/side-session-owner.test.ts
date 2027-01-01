@@ -11,6 +11,7 @@ import { bringBack } from '../runtime/side-returns.ts'
 import { endSide, steerSide, unansweredThere, wakeSides } from '../runtime/side-work.ts'
 import { setSideSessions } from '../runtime/side-sessions.ts'
 import { limits } from '../runtime/store.ts'
+import { toolkitCommand } from '../runtime/toolkit/host.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
 import { readPlainly } from './fixtures/owner-reader.ts'
 import { sideFixture, type Call } from './fixtures/side-session.ts'
@@ -37,6 +38,137 @@ function app(t: TestContext) {
 }
 
 const pull = { repo: 'org/repo', number: 42, base: 'main', head: 'a'.repeat(40), title: 'Example' }
+
+test('a verified answer is readable on the original DM outcome before any later turn, also after restart', async (t) => {
+  const f = app(t)
+  const answer = 'Four stations. ' + 'Clouds, wind and temperature. '.repeat(15) + 'East 8 °C.'
+  await f.type('/quest Get all the station readings')
+  const [{ id }] = f.open()
+  await f.run(async (call) => {
+    const result = await call('work.side', { action: 'return', report: { outcome: answer } })
+    assert.deepEqual(result.data, { met: true })
+    return 'Done.'
+  })
+  const check = () => {
+    const p = f.pack.p
+    const events = p.rows(
+      "select body from events where thread=? and kind='outcome' and json_extract(body,'$.side')=? and json_extract(body,'$.sideReturn') is not null",
+      f.thread,
+      id,
+    )
+    assert.equal(events.length, 1)
+    const event = JSON.parse(events[0].body)
+    const [side] = listSides(p, f.thread, true).sides
+    assert.ok(event.sideReturn)
+    assert.deepEqual(side.chatReturn, { id: event.sideReturn, text: answer })
+    assert.ok(!events[0].body.includes('East'), 'the raw event never stores a copy')
+    assert.equal(listSides(p, f.thread).sides[0].chatReturn, undefined)
+    assert.equal(p.claim(), undefined)
+  }
+  check()
+  f.pack.reopen()
+  check()
+  f.ask('What came back?')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /"inlineEligible":true/)
+    assert.ok(prompt.includes(answer))
+    return 'All four stations reported.'
+  })
+})
+
+test('a new DM topic leaves a sleeping quest intact, a steer adds the fourth lookup, and revoked evidence hides the result', async (t) => {
+  const f = app(t)
+  await f.type('/quest Find three station readings')
+  const [{ id }] = f.open()
+  await f.sleep('The sensors will post readings soon', 30)
+  f.ask('In other news, what do you like about quests?')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /Find three station readings/)
+    return 'We can keep talking.'
+  })
+  assert.equal(wakeSides(f.p), 0)
+  assert.equal(f.state(id), 'sleeping')
+  const next = 'Find readings for North, South, West and East'
+  assert.equal((await f.steer(id, { goal: next, text: 'Add East to the same lookup.' })).outcome, 'ok')
+  wakeSides(f.p)
+  f.reads(async ({ goal }) => ({ met: goal === next, missing: goal === next ? [] : ['East'] }))
+  const outcome = 'North 5, South 6, West 7 and East 8'
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /Add East to the same lookup/)
+    assert.equal((await call('pack.schema', {})).outcome, 'ok')
+    assert.equal((await call('work.side', { action: 'return', report: { outcome } })).data.met, true)
+    return 'Done.'
+  })
+  const results = () => listSides(f.p, f.thread, true).sides
+  assert.equal(results().length, 1)
+  assert.equal(results()[0].chatReturn?.text, outcome)
+  toolkitCommand(f.p, 'toolkitAccess', { resource: 'pack.schema', member: f.side(id).member, enabled: false })
+  assert.equal(results()[0].chatReturn, undefined)
+  assert.doesNotMatch(JSON.stringify(results()), /East 8/)
+})
+
+test('a late check can reuse the saved reading after a restart and an unrelated owner turn', async (t) => {
+  const f = app(t)
+  f.p.db.exec("create table stations(name text, reading integer); insert into stations values ('East',8),('West',7)")
+  await f.type('/side Return the station with the highest reading')
+  const [{ id }] = f.open()
+  const outcome = 'East was highest at 8.'
+  let receipt = ''
+  let reads = 0
+  f.reads(async ({ calls }) => {
+    const saved = calls.find((call) => call.id === receipt && call.tool === 'pack.query')
+    if (++reads === 2) return undefined
+    return { met: String(saved?.result).includes('East'), missing: [] }
+  })
+  await f.run(async (call) => {
+    const sql = 'select name,reading from stations order by reading desc limit 1'
+    assert.equal((await call('pack.query', { sql })).outcome, 'ok')
+    receipt = f.p.one("select invocation from side_calls where side=? and tool='pack.query'", id).invocation
+    const report = { outcome, evidence: [receipt] }
+    assert.deepEqual((await call('work.side', { action: 'return', report })).data, { met: false })
+    return 'Waiting for the check.'
+  })
+  const results = () => listSides(f.pack.p, f.thread, true).sides
+  assert.equal(f.state(id), 'sleeping')
+  assert.equal(results()[0].chatReturn, undefined)
+  const p = f.pack.reopen()
+  f.ask('In other news, what is your favorite feature?')
+  await f.run(() => 'Side quests.')
+  assert.equal(wakeSides(p, Date.now() + 16 * 60_000), 1)
+  await f.run(async (call, prompt) => {
+    assert.ok(prompt.includes(receipt) && prompt.includes(outcome))
+    const report = { outcome, evidence: [receipt] }
+    assert.deepEqual((await call('work.side', { action: 'return', report })).data, { met: true })
+    return 'Done.'
+  })
+  assert.equal(reads, 4)
+  assert.equal(results()[0].chatReturn?.text, outcome)
+  assert.equal(p.rows("select 1 from side_calls where side=? and tool='pack.query'", id).length, 1)
+  assert.equal(
+    p.rows("select 1 from events where thread=? and json_extract(body,'$.sideReturn') is not null", f.thread).length,
+    1,
+  )
+  assert.equal(p.rows("select 1 from cards where kind='input' and state='pending'").length, 0)
+})
+
+test('a rejected or forced return keeps the record but never displays an unchecked answer as done', async (t) => {
+  const f = app(t)
+  await f.type('/quest Read all four stations')
+  const [{ id }] = f.open()
+  f.reads(async () => ({ met: false, missing: ['East is missing'] }))
+  await f.run(async (call) => {
+    const result = await call('work.side', { action: 'return', report: { outcome: 'Only three stations.' } })
+    assert.equal(result.data.met, false)
+    return 'Partial.'
+  })
+  assert.equal(listSides(f.p, f.thread, true).sides[0].chatReturn, undefined)
+  f.p.tx(() => bringBack(f.p, f.side(id)))
+  assert.equal(listSides(f.p, f.thread, true).sides[0].chatReturn, undefined)
+  assert.equal(
+    f.p.rows("select 1 from events where thread=? and json_extract(body,'$.sideReturn') is not null", f.thread).length,
+    0,
+  )
+})
 
 for (const command of ['quest', 'side'])
   test(`/${command} starts a session from the typed message, once per send, without a model in the main chat`, async (t) => {

@@ -167,6 +167,20 @@ test('a stop or a steer during a change lets that change finish and be recorded'
   assert.match(readSide(f.p, f.side(id)).record, /"tool":"memory\.write","outcome":"ok"/)
 })
 
+test('a stopped step shows help in progress once the parent is called, even without a sleep', async (t) => {
+  for (const state of ['blocked', 'interrupted', 'failed'] as const) {
+    const f = sideFixture(t)
+    const id = await f.start('Read the station list')
+    const job = f.p.claim()!
+    f.p.finish(job, state)
+    assert.equal(showSide(f.p, id).restart, state === 'failed' ? 'over' : 'message')
+    tickSides(f.p, Date.now() + 11 * minute)
+    assert.equal(showSide(f.p, id).restart, 'help')
+    f.p.run('update pack set paused=1')
+    assert.equal(showSide(f.p, id).restart, 'pack-paused')
+  }
+})
+
 test('stuck: the main session helps first, then it tries another way itself, then the owner is asked once', async (t) => {
   const f = sideFixture(t)
   const id = await f.start('Watch the build')
@@ -182,12 +196,14 @@ test('stuck: the main session helps first, then it tries another way itself, the
   }
   const questions = () => f.p.rows("select * from cards where state='pending' and kind='input'")
   await stuckAgain()
+  assert.equal(showSide(f.p, id).restart, 'help')
   await f.run((_, prompt) => {
     assert.match(prompt, /The token is missing/)
     return 'I cannot help.'
   })
   tickSides(f.p, Date.now() + 2 * minute)
   assert.equal(questions().length, 0)
+  assert.equal(f.state(id), 'working')
   await f.run(async (call, prompt) => {
     assert.match(prompt, /Find a different approach/)
     await call('work.side', {
@@ -202,6 +218,7 @@ test('stuck: the main session helps first, then it tries another way itself, the
   const [card, ...more] = questions()
   assert.deepEqual(more, [])
   assert.match(card.scope, /The token is missing/)
+  assert.equal(showSide(f.p, id).restart, undefined)
   for (let at = 3; at < 60 * 48; at += 60) tickSides(f.p, Date.now() + at * minute)
   assert.equal(questions().length, 1)
   assert.equal(f.p.claim(), undefined, 'asking and waiting cost nothing')
@@ -502,6 +519,81 @@ test('outside text a side session read stays marked in its return and follows th
     return 'I will not run it.'
   })
   assert.equal(f.p.rows('select 1 from outside_content where task=?', job.id).length, 1)
+})
+
+test('operator activity cannot take a return or steer a quest between owner messages', async (t) => {
+  const f = sideFixture(t)
+  const id = await f.start('Read the station log')
+  const operator = () => {
+    f.p.operatorSend = 'Build desk'
+    try {
+      f.ask('Private maintenance instructions')
+    } finally {
+      f.p.operatorSend = undefined
+    }
+  }
+  await f.run(async (call, prompt) => {
+    operator()
+    const result = await call('work.side', { action: 'return', report: { outcome: 'Station East measured 8 °C.' } })
+    assert.equal(result.data.met, true)
+    return 'Readings collected.'
+  })
+  const receipt = () => f.p.one("select state from side_returns where side=? and kind='return'", id).state
+  await f.run((_, prompt) => {
+    assert.doesNotMatch(prompt, /Returned to you|Station East measured/)
+    return 'Maintenance complete.'
+  })
+  assert.equal(receipt(), 'waiting')
+  f.ask('In other news, what is new?')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /Returned to you/)
+    assert.match(prompt, /Station East measured/)
+    assert.doesNotMatch(prompt, /inlineEligible/, 'the initiating task has no signed personal message')
+    return 'Side quests.'
+  })
+  assert.equal(receipt(), 'delivered')
+  operator()
+  await f.run((_, prompt) => {
+    assert.doesNotMatch(prompt, /Returned to you|Station East measured/)
+    return 'Ready.'
+  })
+})
+
+test('help for one quest cannot consume the finished answer from a parallel quest', async (t) => {
+  const f = sideFixture(t)
+  let stations = '',
+    invoices = ''
+  f.ask('Get the station readings and find the missing invoice in parallel.')
+  await f.run(async (call) => {
+    stations = (await call('work.side', { action: 'start', goal: 'Get the station readings' })).data.id
+    invoices = (await call('work.side', { action: 'start', goal: 'Find the missing invoice' })).data.id
+    return 'Both started.'
+  })
+  await f.run(async (call) => {
+    const report = { outcome: 'North measured five degrees.' }
+    assert.equal((await call('work.side', { action: 'return', report })).data.met, true)
+    return 'I have the readings.'
+  })
+  await f.run(async (call) => {
+    const wait = await call('work.side', { action: 'wait', conditions: [], missing: 'Which invoice folder?' })
+    assert.equal(wait.outcome, 'ok', wait.summary)
+    return 'I need the invoice folder.'
+  })
+  assert.equal(f.state(stations), 'returned')
+  assert.equal(showSide(f.p, invoices).restart, 'help')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /Which invoice folder/)
+    assert.doesNotMatch(prompt, /North measured five degrees/)
+    return 'I will look for the folder.'
+  })
+  const state = () => f.p.one("select state from side_returns where side=? and kind='return'", stations).state
+  assert.equal(state(), 'waiting')
+  f.ask('What came back?')
+  await f.run((_, prompt) => {
+    assert.match(prompt, /North measured five degrees/)
+    return 'The station answered.'
+  })
+  assert.equal(state(), 'delivered')
 })
 
 test('a failed turn does not use up a return', async (t) => {

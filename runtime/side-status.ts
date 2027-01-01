@@ -24,8 +24,10 @@ function restart(p: Pack, side: SideSession) {
   const held = pausedBy(p, task.id)
   if (held) return { restart: 'job-paused', heldBy: held.title }
   if (p.one('select paused from pack').paused) return { restart: 'pack-paused' }
-  if (task.state === 'waiting_for_event') return { restart: 'message' }
-  if (!['blocked', 'interrupted'].includes(task.state)) return { restart: 'over' }
+  const wait = currentWait(p, side.id)
+  const helping = wait?.help && !wait.told && !wait.tried
+  if (task.state === 'waiting_for_event') return { restart: helping ? 'help' : 'message' }
+  if (!['blocked', 'interrupted'].includes(task.state)) return { restart: helping ? 'help' : 'over' }
   if (
     conversationHasUnconfirmedEffects(p, side.root) ||
     p.rows("select 1 from operations where task=? and state='unknown'", task.id).length
@@ -38,7 +40,7 @@ function restart(p: Pack, side: SideSession) {
     jobToolkitCalls(p, side.root, allowance) >= p.one('select budget from kit_settings').budget ||
     (root.request_limit !== null && root.requests >= root.budget_windows * root.request_limit) ||
     root.ms >= root.budget_windows * limits.computeMs
-  return { restart: spent ? 'allowance' : 'message' }
+  return { restart: spent ? 'allowance' : helping ? 'help' : 'message' }
 }
 
 type SideStatus = {
