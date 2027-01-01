@@ -112,11 +112,15 @@ try {
     await summary.click()
     await chat.locator('.sent-quote').last().click()
     await expect(summary).toHaveAttribute('aria-expanded','true')
-    await expect(drawer.locator(`[id="${final}"]`)).toBeFocused()
+    // Completed replies expose the event ID on a hidden anchor. The visible
+    // article containing that exact reply is the keyboard target.
+    const assignmentReply = drawer.locator(`article[data-completed-reply]:has(> span[id="${final}"])`)
+    await expect(assignmentReply).toBeFocused()
+    await expect(assignmentReply).toContainText('Release notes reviewed again.')
     await summary.click()
     await chat.locator('.sent-quote').first().click()
     await expect(folds).toHaveAttribute('aria-expanded', 'true')
-    await expect(page.locator(`[id="${result}"]`)).toBeFocused()
+    await expect(chat.locator(`article[data-completed-reply]:has(> span[id="${result}"])`)).toBeFocused()
     await expect(chat.locator('article p').getByText('Checklist verification completed.', { exact: true })).toBeVisible()
     await expect(chat.getByText('Operator: Build desk').first()).toBeVisible()
     await expect(retry).toBeVisible()

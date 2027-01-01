@@ -13,6 +13,7 @@ import { ownerReportPreference, saveOwnerReportPreference } from '../runtime/rep
 import { mobileNavigation } from '../runtime/command-center-home.ts'
 import { steerConversationWork, trackConversationWork } from '../runtime/conversation-work.ts'
 import { DeploymentSteering, ownerTasks } from '../runtime/deployment-steering.ts'
+import { wateringActivity } from '../ui/watering-activity.ts'
 
 const binding = { provider: 'ollama', model: 'fixture' } as const
 
@@ -26,6 +27,21 @@ function pack(t: { after: (fn: () => void) => void }) {
 }
 
 const operator = operatorLaneBody('Codex')
+
+test('a late Watering Hole reply stays grouped without hiding personal replies or a pending decision', () => {
+  // The original assignment has scrolled out of the loaded history.
+  const task = 'review'
+  const rows = [
+    { id: 'personal', task, kind: 'text', body: { text: 'Which change?' } },
+    { id: 'result', task, kind: 'text', body: { ...operator, text: 'Reviewed.' } },
+    { id: 'decision', task, kind: 'live_message' },
+  ]
+  const jobs = new Map([[task, { wateringHole: true, state: 'running', pendingInput: true }]])
+  const updates = new Map([['decision', { key: 'task/' + task, label: operator.operator }]])
+  const { groups, byEvent } = wateringActivity(rows, jobs, updates)
+  assert.deepEqual([...byEvent], [['result', 'watering/review']])
+  assert.equal(groups.get('watering/review')?.entries[0].index, 1)
+})
 
 test('owner banners, pushes and direct-answer alerts skip operator-lane events', t => {
   const { p, thread, member } = pack(t)
