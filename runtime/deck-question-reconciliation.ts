@@ -12,7 +12,7 @@ export function recordedQuestionAnswers(p: Pack, task: { id: string; thread: str
     and coalesce(json_extract(c.scope,'$.answers'),'[]')=?
     and coalesce(json_extract(c.scope,'$.answerLabels'),'[]')=?
     and e.author='owner' and e.kind='text' and json_extract(e.body,'$.request')=c.id
-    and json_extract(e.body,'$.text')=json_extract(c.answer,'$.answer')
+    and json_extract(e.body,'$.text')=json_extract(c.answer,'$.answer') and json_extract(c.answer,'$.lesson') is null
     and (e.thread=? or e.thread=json_extract(c.scope,'$.originThread'))
     and not exists(select 1 from hidden_messages h where h.event=e.id)
     and 1=(select count(*) from events r where r.task=e.task and r.kind='text' and r.author='owner'

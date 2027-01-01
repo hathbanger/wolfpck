@@ -22,6 +22,9 @@ export function OwnerHandoff({
   packMessageBody = false,
   signIn,
   notice,
+  proposed,
+  fromLesson = false,
+  teach,
   submit,
   stop,
 }: {
@@ -39,6 +42,10 @@ export function OwnerHandoff({
   packMessageBody?: boolean
   signIn?: { url: string; host: string }
   notice?: string
+  /** The answer this wolf would give from a lesson the owner corrected. */
+  proposed?: { text: string; answer: string }
+  fromLesson?: boolean
+  teach?: ReactNode
   submit: (value: string, typed?: boolean) => Promise<void>
   stop: () => Promise<void>
 }) {
@@ -66,6 +73,7 @@ export function OwnerHandoff({
             {notice && <p>{notice}</p>}
             {answerNotice && <p>{answerNotice}</p>}
           </div>
+          {proposed && <p className="handoff-next">You taught me: “{proposed.text}” Is the marked answer right?</p>}
           {signIn && (
             <Button variant="default" disabled={busy} onClick={() => void api.command('openDocumentLink', { url: signIn.url })
               .catch(() => window.open(signIn.url, '_blank', 'noopener,noreferrer'))}>
@@ -75,7 +83,7 @@ export function OwnerHandoff({
           {choices.length ? (
             <div className="handoff-choices" role="group" aria-label="Answers" aria-describedby={reason}>
               {choices.map((value, index) => (
-                <Button key={value} disabled={answerDisabled} aria-describedby={reason} onClick={() => void submit(value)}>
+                <Button key={value} variant={proposed?.answer === value ? 'default' : undefined} disabled={answerDisabled} aria-describedby={reason} onClick={() => void submit(value)}>
                   {labeled ? labels[index] : value}
                 </Button>
               ))}
@@ -126,7 +134,11 @@ export function OwnerHandoff({
           </details>
         </>
       ) : answer ? (
-        <p className="handoff-answer"><Check size={15} aria-hidden="true" /> <span className="sr-only">Your reply</span> {answer}</p>
+        <>
+          <p className="handoff-answer"><Check size={15} aria-hidden="true" /> <span className="sr-only">{fromLesson ? 'From your lesson' : 'Your reply'}</span> {answer}</p>
+          {fromLesson && <small>Answered from what you taught {name}</small>}
+          {teach}
+        </>
       ) : (
         <small>{state === 'cancelled' ? 'Assignment stopped' : 'Question closed'}</small>
       )}

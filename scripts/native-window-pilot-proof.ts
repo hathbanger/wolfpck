@@ -266,7 +266,7 @@ proof: try {
     }})
     const page = await app.firstWindow()
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].showInactive())
-    if (asChief) await page.getByRole('button',{name:'Chat with Chief',exact:true}).click()
+    if (asChief) await expect(page.getByPlaceholder('Message Chief…')).toBeVisible({timeout:20_000})
     else {
       const chat = page.getByRole('complementary',{name:'Pack sidebar'}).getByRole('button',{name:'Chat with Scout',exact:true})
       const openPack = page.getByRole('region',{name:'Packs',exact:true}).getByRole('button',{name:/Window pilot proof/})

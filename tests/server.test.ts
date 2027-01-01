@@ -378,6 +378,17 @@ test('wolfpackd enforces roles, remote access, lockdown, refresh rotation and th
   const phone = await (await call('/v1/pair', { code: (await (await call('/v1/pairing-codes', {})).json()).code, name: 'Phone' }, '')).json()
   assert.equal(phone.role, 'operator')
   assert.equal((await (await call('/v1/session', undefined, phone.access)).json()).device.role, 'operator')
+  const lesson = { action: 'taughtLesson', args: { connectedOwner: true, change: { do: 'remove', id: crypto.randomUUID() } } }
+  assert.deepEqual(await error(await call('/v1/command', lesson, phone.access)), [403, "This device's role (operator) cannot run taughtLesson"])
+  // A session on this computer holds the control credential too. Only the app, or the owner's paired device, counts as them.
+  const owned = await (await call('/v1/command', { action: 'createPack', args: { name: 'Lessons', starters: false } })).json()
+  const change = { action: 'taughtLesson', args: { pack: owned.result?.id ?? owned.result, signedInOwner: true, change: { do: 'remove', id: crypto.randomUUID() } } }
+  const own = await (await call('/v1/pair', { code: (await (await call('/v1/pairing-codes', { role: 'admin' })).json()).code, name: 'My iPhone' }, '')).json()
+  const app = { headers: { 'x-wolfpack-client': 'desktop' } }
+  assert.match((await error(await call('/v1/command', change))).join(' '), /Only the owner can teach/)
+  assert.equal((await call('/v1/command', change, token, app)).status, 200)
+  assert.equal((await call('/v1/command', change, own.access)).status, 200)
+  assert.match((await error(await call('/v1/command', { ...change, args: { ...change.args, operator: 'Codex' } }, token, app))).join(' '), /Only the owner can teach/)
   const workshop = await (await call('/v1/command', { action: 'workshopCreate', args: {} })).json()
   const dashboard = { action: 'workshopHome', args: { pack: workshop.result } }
   const feed = {action:'workshopDeliverables',args:{pack:workshop.result,connectedOwner:true}}

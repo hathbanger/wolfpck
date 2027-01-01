@@ -1,4 +1,5 @@
 import { commandCenterPack } from '../../runtime/command-center-id'
+import { knownChief } from '../command-center-access'
 import { isProjectShelf } from '../ChiefProjectPicker'
 import { type Row, api } from '../cards'
 import type { DesktopNavigation } from '../api'
@@ -156,6 +157,12 @@ export function useNavigation({
     void refresh(false, true)
   }
   function openCenterHome() {
+    const chief = currentCenterAccess.current.chief && knownChief()
+    if (chief) {
+      selectPack(chief.pack)
+      T(chief.thread)
+      return
+    }
     closeTools()
     resetPackNavigation('')
     Page('Command Center')

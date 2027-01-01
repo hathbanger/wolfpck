@@ -1,9 +1,11 @@
+import { noteInstructed } from '../taught-stops.ts'
 import { byOwner, recordStop } from '../watch-stops.ts'
 import { setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
 import { ownerToSide } from '../side-work.ts'
 import { SideRefused, isSideCommand, ownerEndsSide, ownerStartsSide, sideAlone, sideOnlyMessage } from '../side-owner.ts'
 import { ownerRetriesUnknownWrites } from '../unknown-writes.ts'
 import { answerable } from '../answerable.ts'
+import { pickedProposal } from '../taught-lessons.ts'
 import { setRecoveryPolicy } from '../subscription-recovery.ts'
 import { rootId } from '../deck.ts'
 import { setModelPlacementPolicy } from '../model-placement.ts'
@@ -143,6 +145,7 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
         const member = uid(a.member)
         p.one('select id from active_agents where id=?', member)
         selectInstructions(p, member, a.files)
+        noteInstructed(p, member)
         return true
       }
       case 'agent': {
@@ -220,8 +223,10 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           uid(a.id),
         )
         const name = rt.str(a.name, 60)
-        if (a.memory !== undefined && a.memory !== current.memory)
+        if (a.memory !== undefined && a.memory !== current.memory) {
           saveMemory(p, current.id, a.memoryBase, a.memory)
+          noteInstructed(p, current.id)
+        }
         if (current.name !== name) p.checkAgentName(name, current.id)
         if (['specialties','ownership','description','dayToDay'].some(field => a[field] !== undefined))
           saveTeammateProfile(p, current.id, a.specialties, a.ownership, a)
@@ -591,6 +596,7 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
             decision === 'accepted'
               ? 'Contribution accepted'
               : 'Revision requested',
+          ...(decision === 'revision' && a.feedback && { feedback: rt.str(a.feedback, 1000) }),
           artifact: { id: report.id, version: report.version },
         })
         if (decision === 'accepted')
@@ -611,7 +617,12 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           z.number().int().parse(a.version),
         )
         const answer = rt.str(a.answer, 2000)
-        if (JSON.parse(c.scope).assignmentQuestion) return p.answerAssignmentQuestion(c,answer,a.typed===true)
+        if (JSON.parse(c.scope).assignmentQuestion) {
+          const signedIn = a.signedInOwner === true && a.operator === undefined
+          p.answerAssignmentQuestion(c,answer,a.typed===true,{signedIn})
+          if (signedIn) pickedProposal(p,c,answer)
+          return
+        }
         const behaviorDecision = JSON.parse(c.scope).behaviorDecision === true
         const input = behaviorDecision ? resumeBehaviorDecision(p,c,answer) : 'Continue with this clarification: ' + answer
         p.run(

@@ -34,7 +34,7 @@ function desktopNotifications(profile, preferences, open, isViewing, renderer) {
     active.set(notice.id, notice)
     notice.once('click', () => {
       active.delete(notice.id)
-      open(pack === 'daily-howl' ? { page: 'Command Center' } : pack === 'owner-reply' ? { chiefRoute: thread } : pack && thread ? { pack, thread } : null)
+      open(pack === 'command-center' ? { page: 'Command Center' } : pack === 'owner-reply' ? { chiefRoute: thread } : pack && thread ? { pack, thread } : null)
     })
     notice.once('close', () => active.delete(notice.id))
     notice.once('failed', () => active.delete(notice.id))
@@ -43,7 +43,7 @@ function desktopNotifications(profile, preferences, open, isViewing, renderer) {
     return {
       title: message.title, body: message.body, silent: true,
       id: prefix + message.event,
-      groupId: prefix + (message.page === 'Command Center' ? 'daily-howl' : message.privateReply ? 'owner-reply/' + chiefRoute(message)
+      groupId: prefix + (message.page === 'Command Center' ? 'command-center' : message.privateReply ? 'owner-reply/' + chiefRoute(message)
         : message.pack ? message.pack + '/' + message.thread : 'test'),
     }
   }

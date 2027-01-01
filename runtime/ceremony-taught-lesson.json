@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "lesson": { "type": "string", "description": "One plain sentence in the agent's voice." }
+  },
+  "required": ["lesson"],
+  "additionalProperties": false
+}

@@ -1,3 +1,4 @@
+import { shownState } from './answerable.ts'
 import type { Pack } from './store.ts'
 
 export type MemberWorkload = {
@@ -25,7 +26,7 @@ const assignmentProjection = `with recursive paused_branch(id) as (
     select t.rowid ordinal,t.id task,t.thread,t.root,coalesce((select 'build:' || b.batch || ':' || b.url from builds b where b.task=t.id limit 1),'root:' || t.root) assignment,
       coalesce((select b.builder from builds b where b.task=t.id limit 1),t.owner) member,
       t.state,case when r.cancelled=0 and t.thread in (select id from active_threads) then
-        case when t.state='running' then 5
+        case when ${shownState()}='running' then 5
           when t.state in ('queued','awaiting_delivery') and t.id not in (select id from paused_branch) then 4
           when t.state in ('waiting_for_input','waiting_for_approval','review_pending') then 3
           when t.state in ('waiting_for_teammate','waiting_for_event') then 2

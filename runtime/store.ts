@@ -1,3 +1,4 @@
+import { heldForLesson } from './taught-lessons.ts'
 import { recordStop } from './watch-stops.ts'
 import { noteMessageStarts } from './message-starts.ts'
 import { heldRepairs } from './side-holds.ts'
@@ -2141,12 +2142,14 @@ export class Pack {
     const target = this.ownerQuestionTarget(t)
     return {question,...(context && {context}),...(nextStep && {nextStep}),...(answers && {answers:[...new Set(answers)]}),...(answerLabels && {answerLabels}),askedBy:target.name,assignmentQuestion:true,originThread:target.thread}
   }
-  announceQuestion(t: Row, id: string) {
+  // A wolf's lessons are read before the owner hears about a card. settleTaught calls this again with the outcome.
+  announceQuestion(t: Row, id: string, {checked=false,quiet=false}: {checked?:boolean; quiet?:boolean} = {}) {
+    if (!checked && heldForLesson(this,this.ownerQuestionTarget(t).author,id)) return
     const {question,originThread} = JSON.parse(this.one('select scope from cards where id=?',id).scope)
-    this.event(t.thread,t.id,t.owner,'card',{id,ownerQuestion:true,notifyOwner:t.thread===originThread,text:question})
+    this.event(t.thread,t.id,t.owner,'card',{id,ownerQuestion:true,notifyOwner:!quiet && t.thread===originThread,text:question})
     const target = this.ownerQuestionTarget(t)
     if (target.thread!==t.thread) this.event(target.thread,t.id,target.author,'card',{
-      id,ownerQuestion:true,notifyOwner:true,text:question,...(target.routedBuildQuestion && {routedBuildQuestion:true}),
+      id,ownerQuestion:true,notifyOwner:!quiet,text:question,...(target.routedBuildQuestion && {routedBuildQuestion:true}),
     })
   }
   private acknowledgeTeamMessages(thread:string, task:string, owner:string, recipients:number, interval:number) {
@@ -2154,7 +2157,7 @@ export class Pack {
       text:`Queued a message for ${recipients} ${recipients===1 ? 'teammate' : 'teammates'}, spaced at least ${interval/1000} seconds apart.`,
     })
   }
-  answerAssignmentQuestion(card:Row, answer:string, typed=false) {
+  answerAssignmentQuestion(card:Row, answer:string, typed=false, {lesson,signedIn}:{lesson?:string; signedIn?:boolean}={}) {
     const batch = this.rows("select * from team_message_batches where task=? and message=''",card.task)[0]
     const message = answer.trim()
     // Older clients can still show the generic continuation shortcut.
@@ -2165,9 +2168,9 @@ export class Pack {
     const overruled = this.rows("select 1 from cards where id=? and state='screened'",card.id).length > 0
     if (overruled) checkOverrule(this,card.task)
     if (!this.run(`update cards set state='submitted',answer=? where id=? and version=? and state=? and exists(select 1 from tasks t join roots r on r.id=t.root where t.id=cards.task
-      and (?='screened' or t.state not in ('completed','cancelled','failed')) and r.cancelled=0)`,JSON.stringify({answer,...(typed && {typed})}),card.id,card.version,overruled ? 'screened' : 'pending',overruled ? 'screened' : 'pending').changes)
+      and (?='screened' or t.state not in ('completed','cancelled','failed')) and r.cancelled=0)`,JSON.stringify({answer,...(typed && {typed}),...(lesson && {lesson}),...(signedIn && {signedIn})}),card.id,card.version,overruled ? 'screened' : 'pending',overruled ? 'screened' : 'pending').changes)
       throw Error('This question is already closed.')
-    this.event(card.thread,card.task,'owner','text',{text:answer,request:card.id})
+    this.event(card.thread,card.task,'owner','text',{text:answer,request:card.id,...(lesson && {lesson})})
     pressGrantCard(this,card.id,answer)
     if (batch) {
       this.run('update team_message_batches set message=? where task=?',message,card.task)

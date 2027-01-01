@@ -70,6 +70,7 @@ export function askToMerge(
           card.head === target.head &&
           card.base === target.base &&
           card.event &&
+          !card.lesson &&
           card.answered + decisionLifetime > Date.now(),
       )
     )

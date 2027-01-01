@@ -1,4 +1,4 @@
-import { answerable } from './answerable.ts'
+import { answerable, shownState } from './answerable.ts'
 import { createHash } from 'node:crypto'
 import type { Pack } from './store.ts'
 import { scrub } from './credential-redaction.ts'
@@ -224,7 +224,7 @@ export const jobProgress = (state: string) =>
 export function roomJobs(p: Pack, page: string, owner: boolean) {
   const jobs = new Map<string, Record<string, unknown>>()
   for (const row of p.rows(
-    `select j.*,t.state,a.name agent,(select json_extract(e.body,'$.text') from events e
+    `select j.*,${shownState()} state,a.name agent,(select json_extract(e.body,'$.text') from events e
         where e.task=j.task and e.thread=t.thread and e.author=t.owner and e.kind='text'
           and not exists(select 1 from hidden_messages m where m.event=e.id) order by e.rowid desc limit 1) reply
       from watering_jobs j join tasks t on t.id=j.task join agents a on a.id=t.owner where j.page=? order by j.rowid`,
@@ -251,7 +251,7 @@ export function roomJobs(p: Pack, page: string, owner: boolean) {
 /** The newest job started in this room. This projection is for the hosted owner view only. */
 export function currentRoomAssignment(p: Pack, page: string) {
   const job = p.rows(
-    `select t.id, t.thread, t.owner, t.state, a.name, w.revision, w.cancel_requested,
+    `select t.id, t.thread, t.owner, ${shownState()} state, a.name, w.revision, w.cancel_requested,
       exists(select 1 from task_pauses where task=t.id) paused,
       exists(select 1 from cards where task=t.id and state='pending') pendingCard,
       exists(select 1 from operations where task=t.id and state='pending') pendingApproval

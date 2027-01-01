@@ -62,7 +62,7 @@ import { previewDM } from '../workshop/dm-preview.ts'
 import { recentDMs, rateWolfReply, wolfReplies } from '../workshop/wolf-activity.ts'
 import { blueprintRoster, blueprintState, reviewBlueprint, saveBlueprint } from '../workshop/blueprint.ts'
 import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
-import { howlAct } from '../daily-howl.ts'
+import { ownerAct } from '../owner-actions.ts'
 import { commandCenterDeck } from '../command-center-home.ts'
 import { setCapacityHiringPolicy } from '../pack-capacity-hire.ts'
 import { acceptSentryPrReviewReceipt } from '../sentry-pr-reviews.ts'
@@ -349,7 +349,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     const key = uid(a.key)
     const act = z.record(z.string(), z.unknown()).parse(a.act)
     if (act.do === 'answer' || act.do === 'dismiss')
-      return howlAct(ledger, { ...act, pack: p.id }, key, (await commandCenterDeck([p])).items, [], rt.handleCommand)
+      return ownerAct(ledger, { ...act, pack: p.id }, key, (await commandCenterDeck([p])).items, rt.handleCommand)
     return workshopAct(p, sources, ledger, workshopAction.parse(act), key, rt.handleCommand)
   }
   if (action.startsWith('workshop')) {

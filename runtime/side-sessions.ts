@@ -1,3 +1,4 @@
+import { beingChecked } from './answerable.ts'
 import { randomUUID } from 'node:crypto'
 import { stopWatch } from './github-watches.ts'
 import { inheritOutside } from './outside-content.ts'
@@ -160,6 +161,7 @@ export function sideState(p: Pack, side: SideSession): SideState {
   if (side.stage !== 'open') return side.stage
   const { state } = sideTask(p, side)
   if (state === 'waiting_for_teammate') return 'waiting'
+  if (p.rows(`select 1 from tasks t where t.id=? and ${beingChecked()}`, sideTask(p, side).id).length) return 'working'
   if (state === 'waiting_for_event' && asksOwner(p, side)) return 'needs you'
   if (state === 'waiting_for_event') return currentWait(p, side.id)?.stuck ? 'stuck' : 'sleeping'
   if (state === 'waiting_for_input' || state === 'waiting_for_approval') return 'needs you'

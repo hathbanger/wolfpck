@@ -14,7 +14,7 @@ import { acceptConversationMessage } from '../runtime/fast-conversation.ts'
 import { asksTeammateToHandOn, consultation } from '../runtime/consultation.ts'
 import { chiefMessage, chiefStaff } from '../runtime/command-center.ts'
 import { approvesPlan } from '../runtime/toolkit/owner-chain.ts'
-import { howlBackground, howlClosing } from '../runtime/howl-background.ts'
+import { agentBackground, orderClosing } from '../runtime/order-background.ts'
 import { isWorkshopEngineer } from '../runtime/conversation-profile.ts'
 import { binding, fixture, recordFault } from './fixtures/workshop-permissions.ts'
 
@@ -904,9 +904,9 @@ for (const request of [
     ok(await chiefJob(t, 'Have Rook fix the settings check.', request))
   })
 
-test('blocked case: agents’ notes in a Daily Howl order are not the owner’s limits', async (t) => {
+test('blocked case: agents’ notes in a button’s order are not the owner’s limits', async (t) => {
   const notes =
-    '\n\n' + howlBackground + '\n\n- Widgets, Rook: "Read-only check. Nothing was changed; do not edit the lab."'
+    '\n\n' + agentBackground + '\n\n- Widgets, Rook: "Read-only check. Nothing was changed; do not edit the lab."'
   ok(await chiefJob(t, 'Have Rook fix the settings check.' + notes, 'Fix the settings check.'))
   refused(
     await chiefJob(
@@ -917,8 +917,8 @@ test('blocked case: agents’ notes in a Daily Howl order are not the owner’s 
   )
 })
 
-test('a Daily Howl order keeps its command line despite its closing line and a described state', async (t) => {
-  const order = (ask: string) => ask + '\n\n' + howlClosing
+test('a button’s order keeps its command line despite its closing line and a described state', async (t) => {
+  const order = (ask: string) => ask + '\n\n' + orderClosing
   ok(await chiefJob(t, order('Have Rook fix the settings check.'), 'Fix the settings check.'))
   ok(
     await chiefJob(

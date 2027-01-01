@@ -74,7 +74,7 @@ Owner commands, for the control token and admin devices only: `oracleSetting` (a
 |---|---|
 | Owner: control token or a device with the admin role | yes |
 | Other device roles, guests, Slack, Telegram, Watering Hole | no command reaches it |
-| The Pack's wolves, Workshop, Chief, Librarian, Daily Howl | hidden from their tools, search and lists |
+| The Pack's wolves, Workshop, Chief, Librarian | hidden from their tools, search and lists |
 | Cost | the amount for the last week, shown with the Oracle's setting; the Pack's own totals leave it out |
 | The owner's own backups | included |
 

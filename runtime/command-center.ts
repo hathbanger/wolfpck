@@ -1,3 +1,4 @@
+import { activityLines } from './activity-stream.ts'
 import { readOnlyText } from './lead-brief.ts'
 import { answerable } from './answerable.ts'
 import { deckQuestionReceipt, reconcileDeckQuestion, restoreDeckQuestion, type QuestionBinding } from './deck-question-reconciliation.ts'
@@ -1284,6 +1285,7 @@ export function chiefStaff(p: Pack, c: Principal, input: Row, connected?:Connect
   if (input.action==='brief') return {outcomes:routineOutcomes(packs).slice(0,12).map(({evidence,label,...row})=>({
     ...row,summary:column(evidence,500),
   }))}
+  if (input.action==='feed') return {feed:activityLines(packs,input.pack,input.limit)}
   if (input.action==='directory') {
     const directory = staffDirectory(p,packs,input)
     if (!input.tool) return {packs:directory}

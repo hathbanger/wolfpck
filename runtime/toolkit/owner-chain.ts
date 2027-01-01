@@ -40,13 +40,14 @@ export function handoffChain(p: Pack, id: string, resumed = false): { lead: stri
 }
 
 // What the owner answered on this task's own question cards, in order. Each answer must
-// still match both the submitted card and the owner's message in the same chat.
+// still match both the submitted card and the owner's message in the same chat. One a lesson gave is not theirs to pass on.
 export function ownerAnswers(p: Pack, task: string): string[] {
   return p
     .rows(
       `select json_extract(e.body,'$.text') text from cards c join tasks t on t.id=c.task
       join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
         and json_extract(e.body,'$.request')=c.id and json_extract(e.body,'$.text')=json_extract(c.answer,'$.answer')
+        and json_extract(e.body,'$.lesson') is null
       where t.id=? and c.kind='input' and c.state='submitted' and json_extract(c.scope,'$.assignmentQuestion')=1
         and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,
       task,
@@ -75,6 +76,7 @@ export function approvedPlans(p: Pack, id: string, hidden = false): { task: stri
       `select c.scope,json_extract(e.body,'$.text') answer from cards c join tasks t on t.id=c.task
       join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
         and json_extract(e.body,'$.request')=c.id and json_extract(e.body,'$.text')=json_extract(c.answer,'$.answer')
+        and json_extract(e.body,'$.lesson') is null
       where t.id=? and c.kind='input' and c.state='submitted' and json_extract(c.scope,'$.assignmentQuestion')=1
         and json_extract(c.scope,'$.originThread')=t.thread
         and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,

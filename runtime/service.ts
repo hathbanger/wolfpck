@@ -1,4 +1,6 @@
 import { accountReader, setQuestionReader } from './question-screen.ts'
+import { TaughtLessons } from './taught-catch.ts'
+import { checkLessons } from './taught-lessons.ts'
 import { accountIdeaReader, setRoutineIdeaReader } from './routine-ideas.ts'
 import { SideQuestTitles } from './side-titles.ts'
 import { RoutineTitles } from './routine-titles.ts'
@@ -37,8 +39,7 @@ import { syncImpactReports } from './workshop/impact-reports.ts'
 import { syncOwnerHandoffs } from './workshop/owner-handoffs.ts'
 import { WorkshopWords, recoverWorkshop } from './workshop/home.ts'
 import { SettledQuestions } from './settled-questions.ts'
-import { DailyHowl, settleHowlActions, type HowlNotice } from './daily-howl.ts'
-import { howlMoney } from './commands/global.ts'
+import { settleOwnerActions, type OwnerNotice } from './owner-actions.ts'
 import { resumeUnblockedJobs } from './workshop/permissions-cases.ts'
 import { escalateRepeatBlocks } from './workshop/repeat-blocks.ts'
 import { buildInfo } from './version.ts'
@@ -53,7 +54,7 @@ import { installSkillTables } from './workshop/skills.ts'
 import { setOnboardingHost } from './workshop/onboarding.ts'
 import { connectWorkshop, workshopOf, workshopPacks, } from './workshop/workspace.ts'
 import { bindAppLayout } from './apps/runtime.ts'
-import { sweepDeck } from './deck.ts'
+import { resumeStopped, sweepDeck } from './deck.ts'
 import { noteRestart, resumeAfterRestart } from './restart-recovery.ts'
 import { refreshMounts } from './toolkit/mount-identity.ts'
 import { syncChiefReleaseGoals } from './chief-release-goals.ts'
@@ -266,6 +267,17 @@ async function sweepDecks() {
     sweeping = false
   }
 }
+const resumeJobs = setInterval(() => {
+  if (draining()) return
+  for (const p of packs) {
+    try {
+      if (!p.one('select paused from pack').paused) resumeStopped(p, (task) => p.retry(task))
+    } catch (e) {
+      console.error('Automatic resume failed:', e instanceof Error ? e.message : e)
+    }
+  }
+}, 5 * 60_000)
+resumeJobs.unref()
 setTimeout(() => void sweepDecks(), 120_000).unref()
 setInterval(() => void sweepDecks(), 30 * 60_000).unref()
 const processActive = (pack: string, root: string) => {
@@ -747,6 +759,8 @@ const questNames = new SideQuestTitles()
 const summaryTimer = setInterval(() => {
   if (draining()) return
   for (const p of packs) {
+    void taughtLessons.settle(p)
+      .catch((error) => console.error('Lessons:', error instanceof Error ? error.message : 'unexpected error'))
     void questNames.refresh(p)
       .catch((error) => console.error('Side quest titles:', error instanceof Error ? error.message : 'unexpected error'))
     void routineNames.refresh(p)
@@ -759,22 +773,23 @@ const summaryTimer = setInterval(() => {
   }
 }, 1000)
 let nextLeadershipReportSync = 0
-const howl = new DailyHowl()
-let nextHowl = 0
+let nextOwnerActions = 0
 const settledQuestions = new SettledQuestions()
 setQuestionReader(accountReader)
+const taughtLessons = new TaughtLessons()
+checkLessons(true)
 setRoutineIdeaReader(accountIdeaReader)
 let nextSettled = 0
 const workshopWords = new WorkshopWords()
 let nextRecovery = 0
-function runDailyHowl(center: Pack) {
+function tellOwner(center: Pack, notices: OwnerNotice[]) {
   const chief = chiefChat(center)
-  if (!chief || Date.now() < nextHowl) return
-  nextHowl = Date.now() + 5_000
-  const tell = ({event,title,body}: HowlNotice) => host.chiefNotice?.({pack:center.id,thread:chief.thread,event,howl:{title,body}})
-  settleHowlActions(center,packs).forEach(tell)
-  void howl.refresh(center,packs,()=>howlMoney(rt)).then(notice=>{ if (notice) tell(notice) })
-    .catch(error=>console.error('Daily Howl:',error instanceof Error ? error.message : 'unexpected error'))
+  if (chief) for (const {event,title,body} of notices) host.chiefNotice?.({pack:center.id,thread:chief.thread,event,action:{title,body}})
+}
+function followOwnerActions(center: Pack) {
+  if (!chiefChat(center) || Date.now() < nextOwnerActions) return
+  nextOwnerActions = Date.now() + 5_000
+  tellOwner(center,settleOwnerActions(center,packs))
 }
 const indexTimer = setInterval(() => {
   if (draining()) return
@@ -800,11 +815,11 @@ const indexTimer = setInterval(() => {
     try { syncChiefReceipts(packs); syncChiefReleaseGoals(commandCenter,releaseProjectPacks()) }
     catch (error) { console.error('Command Center receipts:', error instanceof Error ? error.message : 'unexpected error') }
     for (const notice of chiefFeed.collect(commandCenter)) host.chiefNotice?.(notice)
-    try { runDailyHowl(commandCenter) }
-    catch (error) { console.error('Daily Howl:', error instanceof Error ? error.message : 'unexpected error') }
+    try { followOwnerActions(commandCenter) }
+    catch (error) { console.error('Owner actions:', error instanceof Error ? error.message : 'unexpected error') }
   }
   if (workshop) {
-    if (!commandCenter) settleHowlActions(workshop,[workshop])
+    if (!commandCenter) settleOwnerActions(workshop,[workshop])
     void workshopWords.refresh(workshop,packs)
       .catch(error=>console.error('Workshop wording:',error instanceof Error ? error.message : 'unexpected error'))
     try { syncOwnerHandoffs(workshop) }
@@ -816,9 +831,8 @@ const indexTimer = setInterval(() => {
     if (!draining() && Date.now() >= nextRecovery) {
       nextRecovery = Date.now() + 30_000
       const center = commandCenter
-      const chief = center && chiefChat(center)
       void recoverWorkshop(workshop, workshopPacks(workshop).filter(p => p !== center && p !== workshop), center ?? workshop, handleCommand)
-        .then(notices => { if (center && chief) for (const {event,title,body} of notices) host.chiefNotice?.({pack:center.id,thread:chief.thread,event,howl:{title,body}}) })
+        .then(notices => { if (center) tellOwner(center, notices) })
         .catch(error => console.error('Workshop recovery:', error instanceof Error ? error.message : 'unexpected error'))
     }
     try { dispatchMemoryReviews(workshop, packs) }

@@ -14,3 +14,9 @@ export function commandCenterAccess(connection: ConnectionStatus, verifyRole: bo
 }
 
 export const chiefAccessFeedback = 'Chief requires an administrator device. Check your device role in App Settings → General.'
+
+type ChiefChat = { pack: string; thread: string }
+let chiefChat: ChiefChat | undefined
+/** Where Chief’s chat is, once the Command Center has said so, so the next visit opens straight into it. */
+export const rememberChief = (chat: ChiefChat) => { chiefChat = chat }
+export const knownChief = () => chiefChat

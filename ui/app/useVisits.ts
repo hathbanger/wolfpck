@@ -40,6 +40,7 @@ export function useVisits({
     setDrawer,
     drawer,
     details,
+    centerAccess,
   } = shell
   const { enterCenter } = gate
   const { composer } = view
@@ -57,7 +58,8 @@ export function useVisits({
   const section = destination.page === page ? destination.section : ''
   const ready = !!data
   useLayoutEffect(() => {
-    if (page === 'Command Center' || (pack && ready && (page !== 'Chats' || ch)))
+    // With a Chief, this page only hands over to that chat, so going back must not stop at it.
+    if ((page === 'Command Center' && !centerAccess.chief) || (pack && ready && (page !== 'Chats' || ch)))
       visits.visit({ pack, page, thread, section, parents: previous.current.slice() })
   }, [visits, pack, ready, page, thread, section, !!ch])
   useEffect(() => {

@@ -6,10 +6,10 @@ import { externalConversations } from '../external-conversations.ts'
 import { peopleDirectory, peoplePending, createPersonInvite, rememberPerson, reviewFact, reviewPerson } from '../people.ts'
 import { slackForwardsInput } from '../slack-forwarding.ts'
 import { recordModelEvaluation } from '../workshop/model-evaluations.ts'
-import { commandCenterDeck, commandCenterHome, mobileActivityOutcomes, mobileChatActivity, mobileNavigation } from '../command-center-home.ts'
+import { commandCenterHome, mobileActivityOutcomes, mobileChatActivity, mobileNavigation } from '../command-center-home.ts'
 import { commandCenterPack } from '../command-center-id.ts'
 import { chiefChat, chiefConnectorMessage, chiefConnectorReplies, chiefTelegramAnswer, chiefMessage, commandCenterState, refreshCommandCenterBrief, routineOutcomes, setupCommandCenter } from '../command-center.ts'
-import { dailyHowlArchive, dailyHowlView, howlAct } from '../daily-howl.ts'
+import { activityPulse, activityStream, streamCursor } from '../activity-stream.ts'
 import { remotePathAllowed } from '../path-policy.ts'
 import { publicBase } from '../pages.ts'
 import { buildInfo } from '../version.ts'
@@ -60,9 +60,6 @@ import { extensionServiceCommand } from '../extensions/commands.ts'
 import { unhandled, type RuntimeContext } from './context.ts'
 import { countWorkshopUpdates } from '../pack-inbox.ts'
 import { listenTargets, wakeFromEvent } from '../watch-signals.ts'
-
-export const howlMoney = (rt: Pick<RuntimeContext, 'base' | 'workshop' | 'commandCenterCosts'>) =>
-  rt.commandCenterCosts.read(dirname(rt.base), rt.workshop).meter?.recommendation?.changes ?? []
 
 export async function globalCommands(rt: RuntimeContext, action: string, a: Record<string, any>): Promise<any> {
   if (action==='connectedMessageGuard') return connectedDeliveryAuthorized(rt.findPack(uid(a.authorization?.pack)),a)
@@ -154,12 +151,12 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
     if (!rt.workshop) throw Error('Workshop is unavailable.')
     return recordModelEvaluation(rt.workshop,uid(a.task),a.evaluation,z.string().regex(/^[0-9a-f]{48}$/).parse(a.report))
   }
-  if (action==='dailyHowlArchive') return rt.commandCenter ? dailyHowlArchive(rt.commandCenter) : []
-  if (action==='dailyHowlAct') {
-    if (a.connectedOwner!==true) throw Error('Only the owner can do this.')
-    if (!rt.commandCenter) throw Error('Set up Chief in Command Center.')
-    const deck = await commandCenterDeck([...rt.packs].filter(p=>p.id!==commandCenterPack))
-    return howlAct(rt.commandCenter,a.act,uid(a.key),deck.items,howlMoney(rt),rt.handleCommand,Date.now(),rt.packs)
+  if (action === 'activityStream') {
+    const cursor = streamCursor.optional().parse(a.cursor)
+    return { ...activityStream(rt.packs, cursor), now: Date.now(), ...(!cursor && {
+      pulse: activityPulse(rt.packs),
+      packs: [...rt.packs].map(p => ({ id: p.id, ...p.one('select name,icon from pack') })),
+    }) }
   }
   if (action==='commandCenterCost') return rt.commandCenterCosts.read(dirname(rt.base), rt.workshop)
   if (action==='commandCenterHome' || action==='commandCenter' && a.home===true) {
@@ -185,10 +182,6 @@ export async function globalCommands(rt: RuntimeContext, action: string, a: Reco
         verifiedOutcomes:mobileActivityOutcomes(projects),
         ...(action==='commandCenter' && a.recentReports===true && {recentReports:mobileReports(rt.packs,a.workLibrary===true)}),
         ...(a.workFeed===true && {mobileWork:mobileWork(projects,home.deck.items)}),
-      }),
-      ...(a.howl===true && action==='commandCenter' && rt.commandCenter && chiefChat(rt.commandCenter) && {
-        howl:dailyHowlView(rt.commandCenter,rt.packs,
-          [...home.deck.items,...(rt.workshop ? (await commandCenterDeck([rt.workshop])).items : [])],howlMoney(rt)),
       }),
       work:active?.work ?? home.work,
       ...(action==='commandCenter' && {externalConversations:true,peoplePending: peoplePending(dirname(rt.base),projects.map(p=>p.id)) }),

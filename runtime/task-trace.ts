@@ -1,3 +1,4 @@
+import { shownState } from './answerable.ts'
 import type { Pack } from './store.ts'
 import { scrub } from './toolkit/contracts.ts'
 import { toolCallActivity } from './toolkit/schema.ts'
@@ -125,7 +126,7 @@ export type TraceStep =
   | { kind: 'tool'; at: number; finished: number | null; tool: string; outcome: string }
 
 export function taskTrace(p: Pack, task: string) {
-  const t = p.rows('select id,state,started from tasks where id=?', task)[0]
+  const t = p.rows(`select t.id,${shownState()} state,t.started from tasks t where t.id=?`, task)[0]
   if (!t) throw Error('No such task')
   const thoughts = p.rows('select at,text from task_thoughts where task=? order by id desc limit ?', task, stepLimit + 1)
     .map(r => ({ kind: 'thought' as const, at: Number(r.at), text: String(r.text) }))

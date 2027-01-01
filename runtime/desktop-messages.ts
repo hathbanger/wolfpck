@@ -24,6 +24,7 @@ export function desktopMessages() {
        join active_agents a on a.id=e.author
        where e.rowid>? and e.rowid<=? and (
            (e.kind='text' and h.peer is null and (a.id=h.owner or exists(select 1 from groups g,json_each(g.members) m where g.id=h.id and m.value=a.id)))
+           or e.kind='taught_catch'
            or (e.kind='card' and coalesce(json_extract(e.body,'$.notifyOwner'), json_extract(e.body,'$.ownerQuestion')=1 and h.peer is null)=1))
          and json_type(e.body,'$.text')='text'
          and json_extract(e.body,'$.forwardedFrom') is null

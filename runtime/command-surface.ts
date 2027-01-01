@@ -10,6 +10,7 @@ export type CommandSpec = {
 }
 
 export const commands = {
+  activityStream: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   addRecommendedTeam: { surface: 'runtime', role: 'member' },
   advancePullRequests: { surface: 'runtime', role: 'member' },
   agent: { surface: 'runtime', role: 'member' },
@@ -99,8 +100,6 @@ export const commands = {
   councilWatchRevoke: { surface: 'runtime', role: 'member' },
   createDesignReview: { surface: 'runtime', role: 'member' },
   createPack: { surface: 'runtime', role: 'operator' },
-  dailyHowlAct: { surface: 'runtime', role: 'admin' },
-  dailyHowlArchive: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   decideDocument: { surface: 'runtime', role: 'operator' },
   deck: { surface: 'runtime', role: 'viewer', read: true },
   deckClear: { surface: 'runtime', role: 'member' },
@@ -320,6 +319,8 @@ export const commands = {
   taskFeedActivity: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
   taskHistory: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
   taskTrace: { surface: 'runtime', role: 'viewer', read: true },
+  taughtLesson: { surface: 'runtime', role: 'admin' },
+  taughtLessons: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   teamReview: { surface: 'runtime', role: 'member' },
   telegramOwnerReplies: { surface: 'internal', drainRead: true },
   tendLibrary: { surface: 'runtime', role: 'member' },

@@ -1,3 +1,4 @@
+import { beingChecked } from './answerable.ts'
 import { conversationModelSettings } from './fast-conversation.ts'
 
 import { activeBackups, recoveryPolicies } from './subscription-recovery.ts'
@@ -138,12 +139,17 @@ export function snapshotEventRows(p: Pack, scope: string, ...params: SQLInputVal
 
 // A repair of a watched pull request runs beside the other work of its chat.
 const followUp = 'exists(select 1 from watch_care_jobs c where c.task=t.id) as followUp'
+// A card that is still being read against the wolf's lessons is not the owner's yet, so its job shows as running.
+const checked = `${beingChecked()} as checked`
+type ReadTask = SnapshotTask & { checked: number }
+const shown = ({ checked, ...task }: ReadTask): SnapshotTask =>
+  checked && task.state === 'waiting_for_input' ? { ...task, state: 'running' } : task
 
 export function referencedTasks(p: Pack, events: Row[], open: boolean, workshop: boolean) {
   const ids = JSON.stringify([...new Set(events.map((event) => event.task).filter(Boolean))])
-  const tasks = rows<SnapshotTask>(
+  const tasks = rows<ReadTask>(
     p,
-    `select t.*,${followUp}${workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
+    `select t.*,${followUp},${checked}${workshop ? ',exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview' : ''} from tasks t
     where t.thread in (select id from active_threads) and not ${quietWatchCheck}
     and (${open ? `t.state not in ${finishedTask} or ` : ''}t.id in (select value from json_each(?1))
       or t.id in (select parent from tasks where id in (select value from json_each(?1)))
@@ -151,7 +157,7 @@ export function referencedTasks(p: Pack, events: Row[], open: boolean, workshop:
       or t.id in (select child from consultations where continuation in (select value from json_each(?1))))
     order by t.rowid`,
     ids,
-  )
+  ).map(shown)
   const roots = rows<SnapshotRoot>(
     p,
     'select * from roots where id in (select value from json_each(?))',
@@ -161,12 +167,12 @@ export function referencedTasks(p: Pack, events: Row[], open: boolean, workshop:
 }
 
 export function allTasks(p: Pack, workshop: boolean) {
-  const tasks = rows<SnapshotTask>(
+  const tasks = rows<ReadTask>(
     p,
     workshop
-      ? `select t.*,${followUp},exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
-      : `select t.*,${followUp} from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
-  )
+      ? `select t.*,${followUp},${checked},exists(select 1 from dexter_jobs j where j.task=t.id) as automaticReview from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`
+      : `select t.*,${followUp},${checked} from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck} order by t.rowid`,
+  ).map(shown)
   const roots = rows<SnapshotRoot>(
     p,
     `select * from roots where id in (select t.root from tasks t where t.thread in (select id from active_threads) and not ${quietWatchCheck})`,
@@ -378,7 +384,7 @@ export function buildPackSnapshot(
     }),
     cards: rows<StoredCard>(
       p,
-      'select * from cards where task in (select id from tasks where thread in (select id from active_threads))',
+      "select * from cards where json_extract(scope,'$.checking') is null and task in (select id from tasks where thread in (select id from active_threads))",
     ).map((c) => ({
       ...c,
       scope: JSON.parse(c.scope),

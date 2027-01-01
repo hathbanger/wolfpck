@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import {seedCloudUsage} from '../tests/fixtures/cloud-usage.ts'
@@ -6,8 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
 import { Pack } from '../runtime/store.ts'
-import { commandCenterDeck } from '../runtime/command-center-home.ts'
-import { dailyHowlView } from '../runtime/daily-howl.ts'
+import { trackOwnerAction } from '../runtime/owner-actions.ts'
 import { commandCenterPack } from '../runtime/command-center-id.ts'
 import { writeCostFile } from '../runtime/cost-ledger.ts'
 import { writePrices } from '../runtime/model-prices.ts'
@@ -18,7 +16,7 @@ import { registeredModelEvaluator, recordModelEvaluation } from '../runtime/work
 import { installModelAdvisor } from '../runtime/workshop/model-advisor.ts'
 import { publishNativeLiveMessage } from '../runtime/live-messages.ts'
 import { briefRenderings, workBriefSource } from '../runtime/work-brief.ts'
-import { chiefMessage, setupCommandCenter } from '../runtime/command-center.ts'
+import { setupCommandCenter } from '../runtime/command-center.ts'
 import { sentryRoutine, githubRoutine } from '../runtime/routine-kinds.ts'
 
 const profile = mkdtempSync(join(tmpdir(),'wolfpack-command-center-desktop-'))
@@ -51,40 +49,6 @@ const releaseThread = target.pack.agent('Relay','Checks release artifacts','R',{
 const queued = target.pack.message(releaseThread,'Can you check that the installer digest matches the registry?')
 const packs = new Set([target.pack,work.pack])
 const command = setupCommandCenter(join(profile,'packs'),packs)
-dailyHowlView(command,[target.pack,work.pack],(await commandCenterDeck([target.pack,work.pack])).items,[])
-const news = (pack: {id:string}, packName: string, headline: string, story: string, next: string[], numbers: number[]) => ({
-  id:randomUUID().slice(0,20),headline,story,next,
-  facts:numbers.map(number=>({id:`merged:acme/app#${number}`,kind:'merged',pack:pack.id,packName,at:now,text:headline,url:`https://github.com/acme/app/pull/${number}`,label:'#'+number})),
-})
-command.run('insert into howl_editions(id,at,basis,body) values(?,?,?,?)',randomUUID(),now,'proof',JSON.stringify({
-  lead:news(target.pack,'Acme CLI','Acme’s approved work is merged and waiting to ship','Porter reports that every change you approved is merged, and the main copy passed its tests at the last check. Automatic releases still need your go-ahead.',['finish','explain'],[28,29,31,32,38,39,40]),
-  stories:[
-    news(target.pack,'Acme CLI','Setup now fits on one screen','Merged work adds a copy button for code and easier pairing code entry.',['check'],[41]),
-    news(work.pack,'Widgets','People now see what to do next','Joining a room or creating an invite shows the next command.',['check'],[44]),
-  ],
-  trouble:[news(work.pack,'Widgets','The daily experience checks still can’t run','Three testers stopped at the same setup step, so no fix has been confirmed for users.',['fix'],[45])],
-  words:{},
-}))
-const chief = command.one('select thread from chief_identity where id=1').thread
-command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created,state,result,finished) values(?,'story','Finish it','Ship the new icon',?,?,?,?,'done','The new icon is live on the website and in the app. Porter checked both.',?)",
-  randomUUID(),commandCenterPack,chief,randomUUID(),now,now)
-for (const [title,result] of [['Publish the notes','Not done: an old attempt failed.'],['Publish the notes','Not done: GitHub refused the change.'],['Fix the preview','Not done: [the preview](https://github.com/acme/app/pull/45) stops between commands.']])
-  command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created,state,result,finished,notified) values(?,'story','Get it fixed',?,?,?,?,?,'stuck',?,?,'stuck')",
-    randomUUID(),title,commandCenterPack,chief,randomUUID(),now-60_000,result,now-60_000)
-const quietSince = now-40*60_000
-const quietThread = target.pack.agent('Tess','Checks installers','T',{provider:'ollama',model:'fixture'})
-const quietJob = target.pack.message(quietThread,'Check the digest')
-const quietKey = randomUUID()
-command.tx(()=>chiefMessage(command,chief,quietKey,'Check the installer digest',{ownerComposer:true}))
-const quietLead = command.one('select result from commands where id=?',quietKey).result
-command.run("update tasks set state='completed' where id=?",quietLead)
-command.run('update events set at=? where task=?',quietSince,quietLead)
-target.pack.run('update events set at=? where task=?',quietSince,quietJob)
-command.run('insert into chief_assignments(id,lead,pack,member,thread,request,criteria,created) values(?,?,?,?,?,?,?,?)',
-  target.pack.one('select root from tasks where id=?',quietJob).root,quietLead,target.pack.id,
-  target.pack.one('select owner from threads where id=?',quietThread).owner,quietThread,'Check the digest','It matches',quietSince)
-command.run("insert into howl_actions(id,kind,label,title,pack,thread,task,created) values(?,'story','Double-check it','Check the installer digest',?,?,?,?)",
-  randomUUID(),commandCenterPack,chief,quietLead,quietSince)
 const workshop=createWorkshop(join(profile,'packs'),packs,developmentCheckout)
 workshop.run('update pack set paused=1')
 installReviews(workshop)
@@ -109,6 +73,8 @@ await seedCloudUsage(profile,target.pack.id,{
     {scope:'trial',providerUsd:null,checked:null,machines:1,seconds:106,estimateUsd:0.0108,pending:1},
   ],
 })
+const fix=workshop.message(meter.thread,'Fix the caption.')
+trackOwnerAction(command,{key:randomUUID(),kind:'fix',label:'Fix it',title:'Check the caption',pack:workshop.id,thread:meter.thread,task:fix,source:''})
 for (const pack of packs) pack.db.close()
 const modelHome = process.env.WOLFPACK_CODEX_ACCOUNT_HOME
 const useModel = !!modelHome || process.env.WOLFPACK_PROOF_MODEL==='1'
@@ -125,9 +91,9 @@ try {
   const page = await app.firstWindow()
   await page.emulateMedia({reducedMotion:'reduce'})
   await app.evaluate(({Notification})=>{
-    const howls: Electron.Notification[] = []
-    Object.assign(globalThis,{howls})
-    Notification.prototype.show = function () { if (this.groupId.endsWith('/daily-howl')) howls.push(this) }
+    const notices: Electron.Notification[] = []
+    Object.assign(globalThis,{notices})
+    Notification.prototype.show = function () { if (this.groupId.endsWith('/command-center')) notices.push(this) }
   })
   const button = (name:string)=>page.getByRole('button',{name,exact:true})
   const center = page.getByRole('region',{name:'Command Center',exact:true})
@@ -157,15 +123,12 @@ try {
 
   await choosePack('Command Center').click()
   await expect(center).toBeVisible()
-  await expect(center.getByText('Loading Command Center…', { exact: true })).toBeHidden({ timeout: 25_000 })
-  await expect(center.getByRole('region', {name:'Packs',exact:true})).toBeVisible()
+  await expect(center.getByRole('region', {name:'Live activity',exact:true})).toBeVisible()
+  await expect(page.getByPlaceholder('Message Chief…')).toBeVisible({timeout:25_000})
   await checkSelected('Command Center')
-  await expect(packSidebar).toHaveCount(0)
-  for (const action of ['Pack menu', 'Workspace tools', 'Chat with Porter', 'Project library'])
-    await expect(button(action)).toHaveCount(0)
-  const [railBox, mainBox] = await Promise.all([packsRail.boundingBox(), page.getByRole('main').boundingBox()])
-  if (!railBox || !mainBox) throw Error('Primary navigation and Command Center must both occupy the window')
-  expect(Math.abs(mainBox.x - (railBox.x + railBox.width))).toBeLessThan(2)
+  const [feedBox, chatBox] = await Promise.all([center.boundingBox(), page.getByRole('main').boundingBox()])
+  if (!feedBox || !chatBox) throw Error('The live feed and Chief’s chat must share the window')
+  expect(Math.abs(chatBox.x - (feedBox.x + feedBox.width))).toBeLessThan(2)
   await captureNavigation('02-command-center')
 
   await choosePack('Widgets').click()
@@ -179,16 +142,14 @@ try {
   await choosePack('Acme CLI').click()
   await expect(draft).toHaveValue('Unsaved Pack A draft')
   await choosePack('Command Center').click()
-  console.log('Pack A → Command Center → Pack B: one selected destination, no reserved middle column, Pack B actions restored, and Pack A draft preserved')
+  console.log('Pack A → Command Center → Pack B: one selected destination, the feed beside Chief, Pack B actions restored, and Pack A draft preserved')
 
-  const costs=center.getByRole('region',{name:'Cost & efficiency'})
-  const openCosts = async () => {
-    await center.getByRole('button',{name:'Money',exact:true}).click()
-    await center.getByText('All the numbers',{exact:true}).click()
+  const costs=page.getByRole('region',{name:'Cost & efficiency'})
+  const openCosts=async()=>{
+    await button('Command Center').click()
+    await center.getByRole('button',{name:'Costs',exact:true}).click()
   }
-  await center.getByRole('button',{name:'Money',exact:true}).click()
-  await expect(center.getByRole('heading',{name:/^Your Packs cost about \$\d/})).toBeVisible()
-  await center.getByText('All the numbers',{exact:true}).click()
+  await openCosts()
   await expect(costs.getByText('Fly · Wolfpack org',{exact:true})).toBeVisible()
   await expect(costs.getByText('$0.0210',{exact:true})).toBeVisible()
   await expect(costs.getByText('2 Machines · 206 seconds',{exact:true})).toBeVisible()
@@ -200,7 +161,6 @@ try {
   await expect(costs.getByText('Cash savings unverified',{exact:true})).toBeVisible()
   await costs.getByRole('button',{name:'Open Gauge’s evidence'}).click()
   await expect(page.locator('.transcript').getByText('Matched intake evidence: one candidate failure.')).toBeVisible()
-  await button('Command Center').click()
   await openCosts()
   await costs.getByRole('button',{name:'Show cost details'}).click()
   await expect(costs.getByText('Fixture AI',{exact:false})).toBeVisible()
@@ -209,72 +169,13 @@ try {
   await costs.getByRole('button',{name:'Open Meter’s latest brief'}).click()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
   await expect(page.locator('.transcript').getByText('Trial Haiku for intake',{exact:true})).toBeVisible()
-  await button('Command Center').click()
   await openCosts()
   await costs.getByRole('button',{name:'Chat with Meter'}).click()
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',workshop.id)
   await expect(page.getByPlaceholder('Message Meter…')).toBeVisible()
   await button('Command Center').click()
   console.log('Command Center cost summary, reference usage, actual private-ledger entries, Meter brief and destination verified')
-  const active = center.getByRole('region',{name:'Active jobs'})
-  const release = active.getByRole('button',{name:/^Relay .*Acme CLI, waiting$/})
-  await expect(release).toContainText('Can you check that the installer digest matches the registry?')
-  await expect(center.getByRole('heading',{name:'Acme’s approved work is merged and waiting to ship'})).toBeVisible()
-  await expect(center.getByRole('heading',{name:'1 thing needs you'})).toBeVisible()
-  const following = center.getByRole('region',{name:'What you asked for'}).getByRole('button')
-  await expect(following).toContainText('Done: Ship the new icon')
-  const shot = process.env.WOLFPACK_PROOF_SCREENSHOT
-  if (shot) for (const [name,width,height,scheme,open] of [['front',1360,1000,'light',''],['dark',1360,1000,'dark',''],['narrow',720,1000,'light',''],['tracker',1360,1000,'dark','Tracker'],['tracker-narrow',720,1000,'light','Tracker'],['money',1360,900,'light','Money'],['back',1360,900,'light','Back issues']] as const) {
-    await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(size[0],size[1]),[width,height] as const)
-    await page.emulateMedia({reducedMotion:'reduce',colorScheme:scheme})
-    await center.getByRole('button',{name:open || 'Front page',exact:true}).click()
-    await page.waitForTimeout(500)
-    await page.screenshot({path:shot.replace(/\.png$/,`-${name}.png`),animations:'disabled'})
-    expect(await center.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1)
-  }
-  await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'})
-  await center.getByRole('button',{name:'Front page',exact:true}).click()
-  await center.getByRole('button',{name:'Back issues',exact:true}).click()
-  await center.getByRole('searchbox',{name:'Search every article'}).fill('experience checks')
-  await expect(center.getByRole('region',{name:'Back issues'}).getByRole('article')).toHaveCount(1)
-  await center.getByRole('button',{name:'Front page',exact:true}).click()
-  const askBox = center.getByRole('textbox',{name:'Ask or tell your Packs anything'})
-  const oneLine = (await askBox.boundingBox())!.height
-  await askBox.fill('Look at every release from this month and tell me which ones people noticed. '.repeat(4))
-  assert((await askBox.boundingBox())!.height > oneLine * 1.8, 'the box grows so the whole message is readable')
-  await askBox.fill('First line')
-  await askBox.press('Shift+Enter')
-  assert.equal(await askBox.inputValue(),'First line\n')
-  await center.getByRole('textbox',{name:'Ask or tell your Packs anything'}).fill('Which release is next?')
-  await askBox.press('Enter')
-  await expect(following).toContainText('Which release is next?')
-  await center.getByRole('button',{name:'Finish it',exact:true}).click()
-  await expect(following).toContainText('Acme’s approved work is merged and waiting to ship')
-  await following.click()
-  const tracker = center.getByRole('region',{name:'Tracker'})
-  await expect(tracker.getByRole('region',{name:'On it'}).getByRole('heading',{name:'Which release is next?'})).toBeVisible()
-  const quiet = tracker.getByRole('region',{name:'On it'}).getByRole('listitem').filter({hasText:'Check the installer digest'})
-  await expect(quiet.locator('[aria-current=step]')).toHaveText('Sent')
-  await expect(quiet).toContainText('Acme CLI is paused.')
-  await expect(quiet).toContainText('Tess hasn’t started yet.')
-  const failed = tracker.getByRole('region',{name:'Couldn’t finish'})
-  await expect(failed.getByRole('button',{name:'The preview',exact:true})).toBeVisible()
-  await failed.getByRole('button',{name:'Clear Publish the notes'}).click()
-  await expect(failed.getByRole('listitem')).toHaveCount(1)
-  await expect(failed.getByRole('button',{name:'Try again'})).toBeEnabled()
-  await failed.getByRole('textbox',{name:'Say how to finish Fix the preview'}).fill('Use the test account')
-  await expect(failed.getByRole('button',{name:'Try again'})).toHaveCount(0)
-  await failed.getByRole('button',{name:'Send'}).click()
-  await expect(failed).toHaveCount(0)
-  await expect(tracker.getByRole('region',{name:'On it'}).getByRole('heading',{name:'Fix the preview'})).toBeVisible()
-  await center.getByRole('button',{name:'Front page',exact:true}).click()
-  await expect(center.getByRole('button',{name:'Sort them all out'})).toBeEnabled()
-  const packTiles = center.getByRole('region',{name:'Packs'})
-  const packTile = packTiles.getByRole('button',{name:'Acme CLI',exact:true})
-  await expect(packTile.locator('img')).toHaveAttribute('src','./game-icons/-gi-rocket.svg')
-  await expect.poll(()=>packTile.locator('img').evaluate((image: HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(0)
-  await expect(center.getByRole('heading',{name:/Upcoming routines|Latest outcomes/})).toHaveCount(0)
-  await center.getByRole('button',{name:'Clear the deck',exact:true}).click()
+  await center.getByRole('button',{name:/Clear the deck\s*2/}).click()
   const deck = page.getByRole('dialog',{name:'Clear the deck'})
   await expect(deck.getByText('Should the rollout start on Thursday?')).toBeVisible()
   await expect(deck.getByText(/Acme CLI · Porter/)).toBeVisible()
@@ -290,26 +191,23 @@ try {
   await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',work.pack.id)
   await expect(page.locator('.transcript').getByText('Review the interrupted merchant check.')).toBeVisible()
   await button('Command Center').click()
-  await center.getByRole('button',{name:'Clear the deck',exact:true}).click()
+  await center.getByRole('button',{name:/Clear the deck\s*1/}).click()
   await deck.getByRole('button',{name:'Resume',exact:true}).click()
   await expect(deck.getByText('You’re caught up.')).toBeVisible()
   await deck.getByRole('button',{name:'Close',exact:true}).last().click()
-  await expect(center.getByText(/Raw release report|Raw backlog report|example.com|This answer belongs in the conversation/)).toHaveCount(0)
-  const howlTitles = () => app.evaluate(()=>(globalThis as unknown as {howls: Electron.Notification[]}).howls.map(notice=>notice.title))
-  await expect.poll(howlTitles,{timeout:40_000}).toContainEqual(expect.stringMatching(/^(Finished|Couldn’t finish): Which release is next\?$/))
+  if (process.env.WOLFPACK_PROOF_SCREENSHOT) await page.screenshot({path:process.env.WOLFPACK_PROOF_SCREENSHOT,animations:'disabled'})
+  const finished = new Pack(join(profile,'packs'),workshop.id)
+  try {
+    finished.event(meter.thread,fix,meter.member,'text',{text:'Done: the caption is right.'})
+    finished.run("update tasks set state='completed' where id=?",fix)
+  } finally { finished.db.close() }
+  const titles = () => app.evaluate(()=>(globalThis as unknown as {notices: Electron.Notification[]}).notices.map(notice=>notice.title))
+  await expect.poll(titles,{timeout:40_000}).toEqual(['Done: Check the caption'])
   await choosePack('Widgets').click()
   await expect(center).toHaveCount(0)
-  await app.evaluate(()=>{ (globalThis as unknown as {howls: Electron.Notification[]}).howls[0].emit('click') })
-  await expect(center.getByRole('heading',{name:'The Daily Howl'})).toBeVisible()
-  console.log('A finished button sent one Daily Howl notification, and clicking it opened the newspaper')
-  await release.click()
-  await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',target.pack.id)
-  await expect(page.locator('.transcript').getByText('Can you check that the installer digest matches the registry?')).toBeVisible()
-  await button('Command Center').click()
-  await packTile.click()
-  await expect(page.locator('#pack-toggle')).toHaveAttribute('data-pack',target.pack.id)
-  await button('Command Center').click()
-  await button('Chat with Chief').click()
+  await app.evaluate(()=>{ (globalThis as unknown as {notices: Electron.Notification[]}).notices[0].emit('click') })
+  await expect(center).toBeVisible()
+  console.log('A finished Workshop fix sent one notification, and clicking it opened Command Center')
   await expect(page.getByPlaceholder('Message Chief…')).toBeVisible()
   await expect(page.locator('.chief-portrait').first()).toBeVisible()
   const packToggle = page.locator('#pack-toggle')
@@ -352,7 +250,7 @@ try {
     try { expect(stored.one('select state from tasks where id=?',task).state).toBe(expected) }
     finally { stored.db.close() }
   }
-  console.log('Command Center opened first, answered, dropped, restored and resumed work across two Packs, opened work and Packs from Home, and opened Chief’s chat')
+  console.log('Command Center opened first, answered, dropped, restored and resumed work across two Packs, and kept Chief’s chat beside the feed')
 } finally {
   await app.close()
   rmSync(profile,{recursive:true,force:true})

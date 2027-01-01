@@ -1,3 +1,4 @@
+import { shownState } from './answerable.ts'
 import { homeChat, openedBy } from './side-origin.ts'
 import { randomUUID } from 'node:crypto'
 import { connectedScheduleIntent } from './connected-message.ts'
@@ -114,7 +115,7 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
     when r.next_at is not null then 'scheduled'
     when ${unfinished} then 'finishing' when w.routine is not null and w.status!='done' then 'watching'
     when last.state in ('blocked','cancelled','interrupted') then last.state else 'ended' end status,
-    last.state lastRun,w.title watchTitle,w.condition watchCondition,w.status watchStatus,
+    ${shownState('last')} lastRun,w.title watchTitle,w.condition watchCondition,w.status watchStatus,
     w.observation watchObservation,w.checked watchCheckedAt,w.evidence watchEvidence
     from chat_routines r join active_agents a on a.id=r.member
     left join chat_routine_controls c on c.routine=r.id

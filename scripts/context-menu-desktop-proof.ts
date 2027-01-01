@@ -254,7 +254,6 @@ try {
 
   await check('Arrow keys and Shift+F10 reach the menu of a reply that finished a task', async () => {
     await packs.getByRole('button', { name: 'Command Center' }).click()
-    await page.getByRole('button', { name: 'Chat with Chief' }).click()
     const entry = (text: string) => page.locator('article.entry', { hasText: text })
     await page.getByRole('textbox', { name: 'Message', exact: true }).press('ArrowUp')
     await expect(entry('Chief, please route this.').first()).toBeFocused()
@@ -271,7 +270,6 @@ try {
 
   await check('Chief’s Send to agent delivers its reply to the chosen Pack and agent once', async () => {
     await packs.getByRole('button', { name: 'Command Center' }).click()
-    await page.getByRole('button', { name: 'Chat with Chief' }).click()
     const reply = page.getByRole('main').getByText('Ask Dibs to check the New Issue button.')
     const dialog = page.getByRole('dialog', { name: 'Send to agent' })
     await reply.click({ button: 'right' })

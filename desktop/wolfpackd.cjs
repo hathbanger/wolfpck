@@ -86,7 +86,7 @@ function wolfpackd(o) {
 
   async function exchange(route, body, method = 'POST', retried = false) {
     const at = await ready()
-    const headers = { authorization: 'Bearer ' + at.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }
+    const headers = { authorization: 'Bearer ' + at.token, 'x-wolfpack-client': 'desktop', ...(body === undefined ? {} : { 'content-type': 'application/json' }) }
     let response
     try {
       response = await send(at, route, method, headers, body === undefined ? undefined : JSON.stringify(body))

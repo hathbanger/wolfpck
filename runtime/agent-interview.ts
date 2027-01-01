@@ -1,3 +1,4 @@
+import { noteInstructed } from './taught-stops.ts'
 import { awakeNow } from './awake-clock.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -169,6 +170,7 @@ export function applyInterview(
       p.run('update agents set role=? where id=?', draft.role, member)
     if (state.draft.memory !== draft.memory)
       saveMemory(p, member, notebook(p, member).id, draft.memory)
+    noteInstructed(p, member)
     return true
   })
 }

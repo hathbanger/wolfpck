@@ -39,7 +39,7 @@ export function PackSwitcher({
       refresh={refreshPackRail}
       resize={leftMenus.packs}
       create={canCreatePack ? () => M(newPackModal) : undefined}
-      commandCenterOpen={page === 'Command Center'}
+      commandCenterOpen={page === 'Command Center' || pack === commandCenterPack}
       openCommandCenter={() => void enterCenter(openCenterHome)}
       settingsOpen={page === 'Settings'}
       workshop={() => void openWorkshop().catch((e) => E(e.message))}

@@ -141,7 +141,10 @@ export function pullRequestBoard(p: Pack, now = Date.now()) {
     const { next, snapshot: s, checked, care, approval, repair, ask } = pullRequestNext(p, w, paused, underWay)
     const card =
       next.action === 'answer' &&
-      p.rows("select id,version,scope from cards where task=? and kind='input' and state='pending'", care!.task)[0]
+      p.rows(
+        "select id,version,scope from cards where task=? and kind='input' and state='pending' and json_extract(scope,'$.checking') is null",
+        care!.task,
+      )[0]
     const live = s.state === 'OPEN'
     return {
       id: w.id,

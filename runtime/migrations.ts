@@ -8,6 +8,7 @@ import { ownerDecisionSchema } from './authority/decide.ts'
 import { refusalSchema } from './authority/refusals.ts'
 import { retireBabysitting } from './apps/retired.ts'
 import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
+import { taughtSchema } from './taught-lessons.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
 export type Migration = {
@@ -386,6 +387,11 @@ export const migrations: Record<string, Migration> = {
   'source-birth-identity': {
     up(p) {
       p.db.exec('alter table kit_sources add column birth text')
+    },
+  },
+  'taught-lessons': {
+    up(p) {
+      p.db.exec(taughtSchema)
     },
   },
   // A document whose name was in the teammate list goes out of date with a new name, not with new text.

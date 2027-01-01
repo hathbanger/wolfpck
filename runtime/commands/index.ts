@@ -3,6 +3,7 @@ import { unhandled, type RuntimeContext } from './context.ts'
 import { globalCommands } from './global.ts'
 import { oracleCommands } from './oracle.ts'
 import { packCommands } from './pack.ts'
+import { taughtCommands } from './taught.ts'
 import { threadCommands } from './thread.ts'
 import { transactionCommands } from './transaction.ts'
 
@@ -15,6 +16,8 @@ export function commandHandler(rt: RuntimeContext) {
     const p = rt.findPack(uid(a.pack))
     const oracle = await oracleCommands(rt, p, action, a)
     if (oracle !== unhandled) return oracle
+    const taught = await taughtCommands(p, action, a)
+    if (taught !== unhandled) return taught
     const scoped = await packCommands(rt, p, action, a, attachmentSession)
     if (scoped !== unhandled) return scoped
     const threaded = await threadCommands(rt, p, action, a)

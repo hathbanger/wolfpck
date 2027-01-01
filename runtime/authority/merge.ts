@@ -1,5 +1,6 @@
 import type { Pack } from '../store.ts'
 import { KitError, scrub, type Principal, type Row } from '../toolkit/contracts.ts'
+import { mergeIsOwners, mergesStoppedSince } from '../taught-stops.ts'
 import { githubItemLink } from '../toolkit/evidence-url.ts'
 import { decide, recordDecision, recordEvidence, saidDigest, storedDecision, type Decision } from './decide.ts'
 import { leadOf, ownerRequest } from './owner-request.ts'
@@ -81,7 +82,7 @@ export type MergeAuthority =
 export const mergeCards = (p: Pack, root: string, target: PullTarget) =>
   p.rows(
     `select c.*,json_extract(c.scope,'$.merge.head') head,json_extract(c.scope,'$.merge.base') base,
-      e.id event,e.at answered from cards c join tasks t on t.id=c.task
+      e.id event,e.at answered,json_extract(c.answer,'$.lesson') lesson from cards c join tasks t on t.id=c.task
       left join events e on e.task=c.task and e.author='owner' and json_extract(e.body,'$.request')=c.id
         and not exists(select 1 from hidden_messages where event=e.id) where (t.root=?1 or t.root in
           (select s.root from side_sessions s join tasks o on o.id=s.origin where o.root=?1)) and c.kind='input'
@@ -112,6 +113,38 @@ function pressed(p: Pack, request: Request, action: ProposedAction, target: Pull
     'button',
     last,
   )
+}
+
+/**
+ * A lesson pressed Merge on the card for this exact commit. Unlike the owner's own press it says nothing about what they
+ * wrote, so it only counts once those words have been read and hold nothing back. It is worked out on every use and never
+ * saved, so taking back the lesson or its answer also ends this approval.
+ */
+function taughtPress(p: Pack, request: Request, target: PullTarget, read: Decision): Decision {
+  const open = read.decision === 'not_asked' || (!!read.expired && !read.waits_for.length)
+  if (!open || read.unread || !request.taught.length || mergeIsOwners(p, target.repo, target.number)) return read
+  const one = request.taught.findLast(({ id, text, at = 0 }) =>
+    mergeCards(p, request.lead.root, target).some(
+      (card) =>
+        card.event === id &&
+        text === mergeAnswer &&
+        card.state === 'submitted' &&
+        card.base === target.base &&
+        cardCommits(card).includes(target.head) &&
+        at + decisionLifetime > Date.now() &&
+        !mergesStoppedSince(p, at),
+    ),
+  )
+  if (!one) return read
+  return {
+    decision: 'approved',
+    quote: mergeAnswer,
+    quoted: one.id,
+    waits_for: [],
+    condition: '',
+    expires: one.at! + decisionLifetime,
+    source: 'button',
+  }
 }
 
 // A bare number belongs to the repository the Pack worked in when the owner wrote it. A link names its own.
@@ -260,7 +293,7 @@ export async function mergeAuthority(p: Pack, task: Row, target: PullTarget, sig
   const { root, owner } = request.lead
   const action = mergeAction(p, root, target)
   const scope = { root, member: owner, task: task.id }
-  const decision =
+  const read =
     pressed(p, request, action, target) ??
     (await decide(
       p,
@@ -275,6 +308,7 @@ export async function mergeAuthority(p: Pack, task: Row, target: PullTarget, sig
       },
       signal,
     ))
+  const decision = taughtPress(p, request, target, read)
   carryEvidence(p, request, action, decision)
   return { request, authority: outcome(p, task, request, decision, target) }
 }
@@ -283,8 +317,8 @@ export async function mergeAuthority(p: Pack, task: Row, target: PullTarget, sig
 export function recordedMergeAuthority(p: Pack, task: Row, target: PullTarget) {
   const request = ownerRequest(p, task, about(target))
   if (!request || request.readOnly) return
-  const decision = storedDecision(p, request.lead.root, request.said, mergeAction(p, request.lead.root, target))
-  return decision && outcome(p, task, request, decision, target)
+  const read = storedDecision(p, request.lead.root, request.said, mergeAction(p, request.lead.root, target))
+  return read && outcome(p, task, request, taughtPress(p, request, target, read), target)
 }
 
 /**

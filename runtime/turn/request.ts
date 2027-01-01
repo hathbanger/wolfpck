@@ -13,7 +13,7 @@ import {
   wantsQuestionDraft,
   type Teammate,
 } from '../consultation.ts'
-import { withoutHowlBackground } from '../howl-background.ts'
+import { withoutAgentBackground } from '../order-background.ts'
 import { workingHead } from '../working-note.ts'
 import { taskOperatorLane } from '../operator-lane.ts'
 import { sideGuidance } from '../side-prompt.ts'
@@ -85,7 +85,7 @@ export function readRequest(turn: Turn, plan: TurnSelection & TurnJob & TurnWork
       t.id,
       t.input,
     )[0]
-  const request = withoutHowlBackground(t.input)
+  const request = withoutAgentBackground(t.input)
   const named = ownerRequest ? namedTeammates(request, directory) : []
   const reviewLaunch = asksForAssignmentApproval(request)
   const sendQuestion = !reviewLaunch && indirectConsultation(request, named, agent.name)

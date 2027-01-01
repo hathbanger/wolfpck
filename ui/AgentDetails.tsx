@@ -4,6 +4,7 @@ import { ModelPlacementSetting } from './ModelPlacementSetting'
 import { ConversationModelSetting } from './ConversationModelSetting'
 import './agent-profile.css'
 import { SharedExamples, TeammateFields } from './TeammateProfile'
+import { TaughtLessons } from './TaughtLessons'
 import { AgentInterview } from './AgentInterview'
 import { AgentTherapy } from './AgentTherapy'
 import { FirstAssignment } from './FirstAssignment'
@@ -125,6 +126,7 @@ export function AgentDetails({
         <p className="profile-intro">{agent.description || `Get to know ${agent.name} through an interview.`}</p>
         {([['Ask me about', agent.specialties], ['What I look after', agent.ownership], ['A day in my life', agent.dayToDay]] as const).map(([title, text]) =>
           text?.trim() && <section className="profile-story" key={title}><h4>{title}</h4><ul>{text.split(/\n/).map((line: string) => line.trim()).filter(Boolean).map((line: string, i: number) => <li key={i}>{line}</li>)}</ul></section>)}
+        <TaughtLessons pack={pack} member={agent.id} name={agent.name} />
         <AgentInterview pack={pack} agent={agent} unsaved={unsavedRole}
           examples={data.events.filter((e: Row) => e.thread === personal?.id && e.author === agent.id && !e.hidden &&
             e.kind === 'text' && typeof e.body.text === 'string' && e.body.text.trim()).slice(-6).reverse()} />

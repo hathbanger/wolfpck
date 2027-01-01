@@ -59,13 +59,14 @@ export const openingRoot = (p: Pack, root: string): string => sideOfRoot(p, root
 
 /**
  * The owner's messages behind a job, oldest first: those on the job itself and, for a side session, those on the job that
- * started it. A goal, a steer and a teammate's answer are not among them, because the owner did not write those.
+ * started it. A goal, a steer, a teammate's answer and one a lesson gave are not among them, because the owner did not write those.
  */
 export function ownerMessages(p: Pack, task: Row): Row[] {
   const jobs = new Map([task, openedBy(p, task)].map((job) => [String(job.id), String(job.thread)]))
   return p.rows(
     `select e.id,e.task,e.thread,e.body from json_each(?) job join events e on e.task=job.key and e.thread=job.value
-      where e.author='owner' and e.kind='text' and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,
+      where e.author='owner' and e.kind='text' and json_extract(e.body,'$.lesson') is null
+        and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,
     JSON.stringify(Object.fromEntries(jobs)),
   )
 }

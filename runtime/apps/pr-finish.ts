@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { storedWorkspace } from '../pack-config.ts'
 import type { Pack } from '../store.ts'
+import { noteStop } from '../taught-stops.ts'
 import { checkoutRemotes } from '../team-evidence.ts'
 import { KitError, type Row } from '../toolkit/contracts.ts'
 import {
@@ -32,6 +33,7 @@ export async function setFinishPolicy(p: Pack, enabled: boolean, signal: AbortSi
       p.run(`delete from watch_merge where exists(select 1 from pr_finish_watches f
         where f.watch=watch_merge.watch and f.consent=watch_merge.consent)`)
       p.run('update pr_finish_watches set consent=null')
+      noteStop(p, 'merges')
     })
     return null
   }

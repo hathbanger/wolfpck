@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "reason": { "type": "string", "description": "One short sentence comparing the question with the closest lesson." },
+    "limit": { "type": "string", "description": "The person's later words that hold this back. Empty if there are none." },
+    "lesson": { "type": "integer", "description": "The number of the lesson that settles the question, or 0." },
+    "answer": { "type": "integer", "description": "The number of the offered answer the lesson gives, or 0." }
+  },
+  "required": ["reason", "limit", "lesson", "answer"],
+  "additionalProperties": false
+}

@@ -67,7 +67,7 @@ const authorized = `
     join events a on a.task=t.id and a.thread=t.thread and a.author='owner' and a.kind='text' and e.rowid<a.rowid
       and json_extract(a.body,'$.request')=c.id and json_extract(a.body,'$.text')=json_extract(c.answer,'$.answer')
     where t.state='completed' and q.event=e.id and q.task=t.id and q.source_text=json_extract(e.body,'$.text')
-      and json_extract(c.answer,'$.answer')=q.approved_answer
+      and json_extract(c.answer,'$.answer')=q.approved_answer and json_extract(c.answer,'$.lesson') is null
       and not exists(select 1 from hidden_messages where event=a.id)
   ))
   and not exists(select 1 from groups where id=h.id)

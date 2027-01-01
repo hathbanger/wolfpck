@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Inbox, Layers, MessagesSquare, UserRound } from 'lucide-react'
+import { ArrowUpRight, CircleDollarSign, Inbox, Layers, MessagesSquare, UserRound } from 'lucide-react'
 import { CommandCenterCost } from './CommandCenterCost'
 import { ExternalConversations } from './ExternalConversations'
 import { useExternalForwardAttempts } from './ServerConnection'
@@ -8,8 +8,8 @@ import { CommandCenterIcon, PackIcon } from './PackIcon'
 import { Button } from './Button'
 import { Dialog } from './Chrome'
 import { api } from './api'
-import { DailyHowl } from './DailyHowl'
-import type { DailyHowlView } from '../runtime/daily-howl'
+import { ActivityStream } from './ActivityStream'
+import { rememberChief } from './command-center-access'
 import { startVisibleInterval } from './visible-interval'
 import './command-center.css'
 
@@ -20,16 +20,19 @@ type ClearedItem = {pack: string; packName: string; root: string; ask: string; n
 type Work = ChatTarget & {id: string; packName: string; title: string; summary?: string; agent: string; state: string}
 type PackCard = {id: string; name: string; icon?: string | null}
 type Center = {peoplePending?: number; externalConversations?: boolean; chief?: ChatTarget;
-  deck: {items: DeckItem[]; cleared: ClearedItem[]}; packs: PackCard[]; work: Work[]; howl?: DailyHowlView}
+  deck: {items: DeckItem[]; cleared: ClearedItem[]}; packs: PackCard[]; work: Work[]}
 
-export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }: {
+/** Beside Chief’s chat this is the live column. On its own it is the whole page, for people who have no Chief yet. */
+export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief, chat }: {
   openChat: (target: ChatTarget) => void; openPack: (id: string) => void; canUseChief: boolean; canOpenChief: () => Promise<boolean>
+  chat?: {name: string; ask: (text: string) => void}
 }) {
   const [data,setData] = useState<Center>()
   const [showPeople,setShowPeople] = useState(false)
   const [showExternal,setShowExternal] = useState(false)
   const externalForwardAttempts = useExternalForwardAttempts()
   const [showDeck,setShowDeck] = useState(false)
+  const [showCost,setShowCost] = useState(false)
   const [showCleared,setShowCleared] = useState(false)
   const [deckError,setDeckError] = useState('')
   const [deckBusy,setDeckBusy] = useState(false)
@@ -43,8 +46,12 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
   const reload = useRef<() => Promise<void>>(async()=>{})
   useEffect(()=>{
     let live=true,reading:Promise<void>|undefined
-    const load=()=>reading ??= api.command(canUseChief?'commandCenter':'commandCenterHome',{home:true,workSummaries:true,howl:true}).then((result:Center)=>{
-      if(live){setData(result);setError('')}
+    const load=()=>reading ??= api.command(canUseChief?'commandCenter':'commandCenterHome',{home:true,workSummaries:!canUseChief}).then((result:Center)=>{
+      if(!live)return
+      setData(result)
+      setError('')
+      // With a Chief, the page is the feed and that chat together.
+      if(!chat && canUseChief && result.chief){rememberChief(result.chief);openChat(result.chief)}
     }).catch(error=>{
       if(live)setError(error.message)
     }).finally(()=>{reading=undefined})
@@ -76,31 +83,41 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
   }
 
   return (
-    <section className="command-center panel" aria-label="Command Center">
-      {data?.howl && canUseChief ? <>
-        {error && <p className="command-center-error" role="alert">{error} <button onClick={()=>void reload.current()}>Retry</button></p>}
-        <DailyHowl view={data.howl} packs={data.packs} reload={()=>reload.current()} openChat={openChat} openPack={openPack}
-          chief={<button type="button" className="howl-link" disabled={settingUpChief} onClick={()=>void chief()}>Chat with Chief</button>}
-          tools={<>
-            {data.peoplePending !== undefined && <button type="button" className="howl-link" onClick={()=>setShowPeople(true)}>{data.peoplePending ? `People, ${data.peoplePending} to review` : 'People'}</button>}
-            {data.externalConversations && <button type="button" className="howl-link" onClick={event=>{
+    <section className={canUseChief ? 'command-center command-center-live' : 'command-center panel'} aria-label="Command Center">
+      {canUseChief ? <>
+        <header className="center-bar">
+          <h1>Command Center</h1>
+          {data && !data.chief && <button className="command-center-primary" disabled={settingUpChief} onClick={()=>void chief()}>
+            <MessagesSquare size={17} aria-hidden="true"/>{settingUpChief ? 'Setting up…' : 'Set up Chief'}
+          </button>}
+          <div className="center-tools">
+            <button type="button" data-count={queue.length || undefined} onClick={()=>{setShowDeck(true);setShowCleared(false)}}>
+              <Layers size={15} aria-hidden="true"/> Clear the deck{queue.length>0 && <b>{queue.length}</b>}
+            </button>
+            {data?.peoplePending !== undefined && <button type="button" onClick={()=>setShowPeople(true)}>
+              <UserRound size={15} aria-hidden="true"/> People{!!data.peoplePending && <b>{data.peoplePending}</b>}
+            </button>}
+            {data?.externalConversations && <button type="button" onClick={event=>{
+              // macOS pointer activation may not focus the button. Give Dialog the actual opener.
               event.currentTarget.focus({preventScroll:true})
               setShowExternal(true)
-            }}>External conversations</button>}
-            <button type="button" className="howl-link" onClick={()=>{setShowDeck(true);setShowCleared(false)}}>Clear the deck</button>
-          </>}/>
+            }}><Inbox size={15} aria-hidden="true"/> External conversations</button>}
+            <button type="button" onClick={()=>setShowCost(true)}><CircleDollarSign size={15} aria-hidden="true"/> Costs</button>
+          </div>
+        </header>
+        {error && <p className="command-center-error" role="alert">{error} <button onClick={()=>void reload.current()}>Retry</button></p>}
+        <ActivityStream openChat={openChat} ask={chat?.ask} chief={chat?.name}/>
         {showExternal && externalForwardAttempts && <ExternalConversations attempts={externalForwardAttempts} close={()=>setShowExternal(false)}/>}
         {showPeople && <PeopleDirectory close={()=>{setShowPeople(false);void reload.current()}}/>}
+        {showCost && <Dialog label="Costs" close={()=>setShowCost(false)}>
+          <div className="modal center-cost-dialog"><CommandCenterCost openChat={target=>{setShowCost(false);openChat(target)}}/></div>
+        </Dialog>}
       </> : <>
       <header className="command-center-header">
         <div className="command-center-title">
           <span className="command-center-icon"><CommandCenterIcon size={32} /></span>
           <h1 id="command-center-title">Command Center</h1>
         </div>
-        {canUseChief && <button className="command-center-primary" disabled={!data || settingUpChief} onClick={()=>void chief()}>
-          <MessagesSquare size={17} aria-hidden="true"/>
-          {settingUpChief?'Setting up…':data?.chief?'Chat with Chief':'Set up Chief'}
-        </button>}
       </header>
       {error && <p className="command-center-error" role="alert">{error} <button onClick={()=>void reload.current()}>Retry</button></p>}
       {!data && !error && <p role="status">Loading Command Center…</p>}
@@ -111,24 +128,7 @@ export function CommandCenter({ openChat, openPack, canUseChief, canOpenChief }:
             <span><strong>Clear the deck</strong><small>{queue.length ? `${queue.length} need you` : 'You’re caught up'}</small></span>
             <ArrowUpRight size={18} aria-hidden="true"/>
           </button>
-          {canUseChief && data.peoplePending !== undefined && <button type="button" className="command-center-deck" onClick={()=>setShowPeople(true)}>
-            <span className="command-center-icon"><UserRound size={24} aria-hidden="true"/></span>
-            <span><strong>People</strong><small>{data.peoplePending ? `${data.peoplePending} to review` : 'Contacts and Pack access'}</small></span>
-            <ArrowUpRight size={18} aria-hidden="true"/>
-          </button>}
-          {canUseChief && data.externalConversations && <button type="button" className="command-center-deck" onClick={event=>{
-            // macOS pointer activation may not focus the button. Give Dialog the actual opener.
-            event.currentTarget.focus({preventScroll:true})
-            setShowExternal(true)
-          }}>
-            <span className="command-center-icon"><Inbox size={24} aria-hidden="true"/></span>
-            <span><strong>External conversations</strong><small>Read-only</small></span>
-            <ArrowUpRight size={18} aria-hidden="true"/>
-          </button>}
         </div>
-        {showExternal && canUseChief && externalForwardAttempts && <ExternalConversations attempts={externalForwardAttempts} close={()=>setShowExternal(false)}/>}
-        {showPeople && <PeopleDirectory close={()=>{setShowPeople(false);void reload.current()}}/>}
-        {canUseChief && <CommandCenterCost openChat={openChat}/>}
         <section className="command-center-packs" aria-labelledby="command-center-packs">
           <h2 id="command-center-packs">Packs</h2>
           {data.packs.length ? <ul>{data.packs.map(pack=><li key={pack.id}>

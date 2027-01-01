@@ -1,5 +1,5 @@
 import { workshopTerminalDenials } from '../runtime/workshop/terminal-denials.ts'
-import { howlBackground, howlClosing, withoutHowlBackground } from '../runtime/howl-background.ts'
+import { agentBackground, orderClosing, withoutAgentBackground } from '../runtime/order-background.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -25,7 +25,7 @@ import {
 import { escalateRepeatBlocks } from '../runtime/workshop/repeat-blocks.ts'
 import { installPermissionCases } from '../runtime/workshop/permissions-cases.ts'
 import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
-import { settleHowlActions } from '../runtime/daily-howl.ts'
+import { settleOwnerActions } from '../runtime/owner-actions.ts'
 import { commandCenterDeck } from '../runtime/command-center-home.ts'
 import { roleFor } from '../server/roles.ts'
 import { pendingNotificationItems } from '../runtime/pack-inbox.ts'
@@ -234,7 +234,7 @@ test('Fix it starts one real job, and its result comes back to the page', async 
   )
   w.run("update tasks set state='completed' where id=?", jobs[0].id)
   w.event(thread, jobs[0].id, dexter, 'text', { text: 'Done: Agents now open the page first.' })
-  const notices = settleHowlActions(center, [w, p])
+  const notices = settleOwnerActions(center, [w, p])
   assert.equal(notices.length, 1, 'the owner hears about it')
   const [fix] = home(w, [p], center).fixes
   assert.equal(fix.state, 'done')
@@ -249,7 +249,7 @@ test('without a Command Center the Workshop follows its own fixes', async (t) =>
   const task = w.one("select id from tasks where input like '%They skip the tests%'").id
   w.run("update tasks set state='completed' where id=?", task)
   w.event(thread, task, dexter, 'text', { text: 'Not done: I need access first.' })
-  settleHowlActions(w, [w])
+  settleOwnerActions(w, [w])
   assert.deepEqual([home(w, [p]).fixes[0].state, home(w, [p]).fixes[0].result], ['stuck', 'I need access first.'])
 })
 
@@ -260,8 +260,8 @@ test('Fix it on a failing habit names it once and shows it is being worked on', 
   assert.equal(slip.busy, false)
   await workshopAct(w, [p], center, { do: 'slip', id: slip.id }, randomUUID(), never)
   const order = String(w.one("select input from tasks where input like '%helping%'").input)
-  assert.ok(!withoutHowlBackground(order).includes(howlBackground))
-  assert.match(withoutHowlBackground(order), /Rewrite the habit/)
+  assert.ok(!withoutAgentBackground(order).includes(agentBackground))
+  assert.match(withoutAgentBackground(order), /Rewrite the habit/)
   const after = home(w, [p], center)
   assert.equal(after.slips[0].busy, true)
   assert.deepEqual(after.fixes, [], 'it is not listed twice')
@@ -441,12 +441,12 @@ test('approvals quoted from old cases are never read as the owner’s own words'
   const quoted = ['Yes, merge PR #36 into main.', 'Merge #26 into dev once legal is happy.']
   const order = [
     'Fix the cause of these refusals.',
-    howlClosing,
-    howlBackground,
+    orderClosing,
+    agentBackground,
     quoted.map((text) => '- ' + text).join('\n'),
   ]
-  assert.equal(withoutHowlBackground(order.join('\n\n')).trim(), order[0])
-  const own = withoutHowlBackground('Merge #41 into main.\n\n' + order.slice(1).join('\n\n'))
+  assert.equal(withoutAgentBackground(order.join('\n\n')).trim(), order[0])
+  const own = withoutAgentBackground('Merge #41 into main.\n\n' + order.slice(1).join('\n\n'))
   assert.match(own, /Merge #41/)
   assert.doesNotMatch(own, /#36|#26/)
 })
@@ -505,7 +505,7 @@ test('a failing habit is fixed without a press, goes to the engineer if it fails
   const finish = (task: string, where: string, who: string, text: string) => {
     w.run("update tasks set state='completed' where id=?", task)
     w.event(where, task, who, 'text', { text })
-    settleHowlActions(center, [w, p])
+    settleOwnerActions(center, [w, p])
   }
 
   assert.deepEqual(await recoverWorkshop(w, [p], center, never), [])

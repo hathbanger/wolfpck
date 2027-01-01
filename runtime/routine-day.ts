@@ -1,3 +1,4 @@
+import { shownState } from './answerable.ts'
 import type { Pack } from './store.ts'
 
 const schema = `
@@ -37,14 +38,14 @@ export function routineDay(p: Pack, from: number, to: number, now = Date.now()) 
   const open = live.map((state) => `'${state}'`).join(',')
   const runs = p.rows(
     `select * from (
-      select x.routine,x.task,t.thread,r.member,x.scheduled at,t.state,x.outcome,0 manual
+      select x.routine,x.task,t.thread,r.member,x.scheduled at,${shownState()} state,x.outcome,0 manual
         from routine_runs x join routines r on r.id=x.routine join tasks t on t.id=x.task
       union all
-      select x.routine,x.task,t.thread,r.member,coalesce(s.scheduled_at,t.started,r.first_at) at,t.state,null outcome,0 manual
+      select x.routine,x.task,t.thread,r.member,coalesce(s.scheduled_at,t.started,r.first_at) at,${shownState()} state,null outcome,0 manual
         from chat_routine_ticks x join chat_routines r on r.id=x.routine join tasks t on t.id=x.task
         left join chat_routine_tick_schedule s on s.task=x.task
       union all
-      select m.routine,m.task,t.thread,t.owner member,m.at,t.state,null outcome,1 manual
+      select m.routine,m.task,t.thread,t.owner member,m.at,${shownState()} state,null outcome,1 manual
         from routine_manual_runs m join tasks t on t.id=m.task
     ) where (at>=? and at<?) or state in (${open}) order by at limit 600`,
     from,

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { managedHomebase, resolveWorkspace, saveWorkspace } from '../runtime/pack-config.ts'
+import { removeLesson, teach } from '../runtime/taught-lessons.ts'
 import { Pack } from '../runtime/store.ts'
 import { GithubWriteRejected } from '../runtime/toolkit/github-repository.ts'
 import { Engine } from '../runtime/engine.ts'
@@ -109,6 +110,29 @@ test('one yes starts exactly the run on the card, once', async (t) => {
 
   assert.equal((await call({ approval: asked.card })).outcome, 'conflict')
   assert.equal(state.posts.length, 1)
+})
+
+test('a lesson’s yes ends with the lesson, and words written after it are read first', async (t) => {
+  for (const change of ['remove', 'write', 'none']) {
+    const { p, thread, task, state, call, ask } = fixture(t)
+    const taughtBy = await ask()
+    const row = (id: string) => p.one('select c.*,t.thread from cards c join tasks t on t.id=c.task where c.id=?', id)
+    p.tx(() => p.answerAssignmentQuestion(row(taughtBy.card), startAnswer, false, { signedIn: true }))
+    const lesson = teach(p, taughtBy.card, 'I can start the deploy.')
+    assert.equal((await call({ approval: taughtBy.card })).outcome, 'ok')
+    const { card } = await ask()
+    p.tx(() => p.answerAssignmentQuestion(row(card), startAnswer, false, { lesson }))
+    p.run(
+      `insert into taught_catches(id,lesson,card,question,answer,state,version,at) values('c',?,?,'','','open',1,1)`,
+      lesson,
+      card,
+    )
+    readPlainly(p, () => verdict('unclear'))
+    if (change === 'remove') removeLesson(p, lesson)
+    if (change === 'write') p.event(thread, task, 'owner', 'text', { text: 'Wait with that.' })
+    await call({ approval: card })
+    assert.equal(state.posts.length, change === 'none' ? 2 : 1, change)
+  }
 })
 
 test('a typed yes starts the run on the card once, read against that exact run', async (t) => {

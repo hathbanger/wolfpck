@@ -1,3 +1,4 @@
+import { shownState } from './answerable.ts'
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
@@ -117,7 +118,7 @@ export async function wateringFacts(p: Pack, question = '', now = Date.now()) {
     if (git?.repository && merge.number) titles.set(`${git.repository}#${merge.number}`.toLowerCase(), merge.title)
 
   const work = p.rows(
-    `select * from (select a.name,t.state,r.objective,(select max(at) from events where task=t.id) active
+    `select * from (select a.name,${shownState()} state,r.objective,(select max(at) from events where task=t.id) active
       from tasks t join roots r on r.id=t.root join active_agents a on a.id=t.owner where t.parent is null
         and t.state in ('running','queued','waiting_for_input','waiting_for_event','waiting_for_teammate','blocked','interrupted'))
     where state in ('running','queued','waiting_for_input') or active>?

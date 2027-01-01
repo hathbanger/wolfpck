@@ -1,3 +1,4 @@
+import { noteInstructed } from './taught-stops.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { askAgent, interviewContext, interviewState, type Broker } from './agent-interview.ts'
@@ -527,6 +528,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
     if (proposal.role !== current.draft.role) p.run('update agents set role=? where id=?', proposal.role, member)
     if (proposal.memory !== current.draft.memory) saveMemory(p, member, notebook(p, member).id, proposal.memory)
     writeProfile(p, member, proposal.profile)
+    noteInstructed(p, member)
     const version = p.run('insert into agent_role_versions(member,role,memory,profile,session,approved_by,reason,at) values(?,?,?,?,?,?,?,?)',
       member, proposal.role, proposal.memory, JSON.stringify(proposal.profile), s.id, approvedBy, proposal.reason ?? String(s.summary ?? 'therapy change'), now).lastInsertRowid
     const suggested = p.rows('select expect from therapy_proposals where id=?', proposal.id)[0]?.expect
@@ -572,6 +574,7 @@ export function rollbackRole(p: Pack, who: TherapyActor, input: { member: string
     const current = interviewState(p, member)
     if (target.role !== current.draft.role) p.run('update agents set role=? where id=?', target.role, member)
     if (target.memory !== current.draft.memory) saveMemory(p, member, notebook(p, member).id, String(target.memory))
+    noteInstructed(p, member)
     const targetProfile = JSON.parse(String(target.profile ?? '{}')) as Partial<ProfileFields>
     if (Object.keys(targetProfile).length) writeProfile(p, member, { ...profileFields(p, member), ...targetProfile })
     p.run("update therapy_sessions set state='closed', closed=? where member=? and state in ('open','proposed','awaiting_owner')", now, member)

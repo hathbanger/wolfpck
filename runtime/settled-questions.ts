@@ -1,4 +1,4 @@
-import { pullRequestsAsked } from './daily-howl.ts'
+import { pullRequestsAsked } from './pull-request-mentions.ts'
 import type { Pack } from './store.ts'
 import { githubRepositoryApi } from './toolkit/github-repository.ts'
 import { openQuestions, withdrawQuestion } from './unanswered-questions.ts'

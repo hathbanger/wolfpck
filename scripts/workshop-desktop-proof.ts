@@ -17,7 +17,7 @@ import {
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { installSkillScout, saveScoutExample } from '../runtime/workshop/skill-scout.ts'
 import { stageSkill } from '../runtime/workshop/skills.ts'
-import { settleHowlActions, trackHowlAction } from '../runtime/daily-howl.ts'
+import { settleOwnerActions, trackOwnerAction } from '../runtime/owner-actions.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'workshop-desktop-proof-')),
   base = join(dir, 'packs')
@@ -213,13 +213,13 @@ try {
       ['Check the image', 'The full explanation for the image fix.'],
     ]) {
       const report = w.message(info.thread, title)
-      trackHowlAction(w, {
+      trackOwnerAction(w, {
         key: randomUUID(), kind: 'fix', label: 'Fix it', title, pack: w.id, thread: info.thread, task: report, source: '',
       })
       w.event(info.thread, report, who.member, 'text', { text: `Done: ${detail}` })
       w.run("update tasks set state='completed' where id=?", report)
     }
-    settleHowlActions(w, [w])
+    settleOwnerActions(w, [w])
     w.run('update pack set paused=1')
   } finally {
     w.db.close()

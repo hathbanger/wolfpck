@@ -12,6 +12,8 @@ import { keepCardOpen, readTypedAnswer, wroteSince } from './authority/card-answ
 import { waitsEnd, type ProposedAction } from './authority/reader.ts'
 import { outsideAddress } from './oracle/site.ts'
 import { checkApprovalOpen } from './open-questions.ts'
+import { answerStands } from './taught-lessons.ts'
+import { standingTool } from './taught-stops.ts'
 import { withdrawQuestion } from './unanswered-questions.ts'
 import { digest as hashCodingInput } from './toolkit/coding/local.ts'
 import { messageRestrains } from './toolkit/owner-execution.ts'
@@ -80,6 +82,7 @@ type Question = {
   details: unknown
   host: string
   standing?: ConnectedTool
+  connects?: true
 }
 
 export const connectedAction = (what: string, host: string, details: unknown): ProposedAction => ({
@@ -118,10 +121,10 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
       c.root,
       action,
     )[0]
-    return row?.at ? row : undefined
+    return row?.at && answerStands(p, row.card) ? row : undefined
   }
   const answered = latest()
-  const { answer, typed } = JSON.parse(answered?.answer ?? '{}')
+  const { answer, typed, lesson } = JSON.parse(answered?.answer ?? '{}')
   // Slack has no buttons, so there the exact words of the choice are the only way to pick it.
   const chosen = [once, decline].includes(answer) || (answer === always && !!tool && (!typed || !!c.slackOwnerDM))
   // A yes can be taken back until the change goes out, so what they wrote after it is read too.
@@ -148,8 +151,9 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
     const yes = button() ? Date.now() - answered!.at < approvalLifetime : read?.state === 'approved' && read.current()
     if (yes) {
       p.run("update mcp_approvals set state='used' where card=?", answered!.card)
-      // What they wrote after choosing it was read for this one change only, so it can’t open the tool for good.
-      if (button() && answer === always && tool && !c.readOnlyTask)
+      // What they wrote after choosing it was read for this one change only, so it can’t open the tool for good. A lesson
+      // that says “always” also allows only this change, and is read again for the next one.
+      if (button() && !lesson && answer === always && tool && !c.readOnlyTask)
         p.run(
           'insert or replace into mcp_allowed values(?,?,?,?)',
           tool.connection,
@@ -171,6 +175,14 @@ async function approve({ p, c, signal, guard }: Call, ask: Question): Promise<{ 
       tool ? ['Do it once', 'Always allow', 'Don’t do it'] : ['Connect', 'Don’t connect'],
       true,
     )
+    // Connecting a service lasts, and everyone in the Pack can use it.
+    if (ask.connects) p.run("update cards set scope=json_set(scope,'$.standing',json('true')) where id=?", card)
+    if (tool)
+      p.run(
+        "update cards set scope=json_set(scope,'$.tool',?) where id=?",
+        standingTool(tool.connection, tool.tool.name),
+        card,
+      )
     p.run("insert into mcp_approvals values(?,?,?,'asked',?)", card, c.root, action, Date.now())
     p.finish(task, 'waiting_for_input')
     return { card }
@@ -251,6 +263,7 @@ export async function connectServer(call: Call, input: Row) {
         question: `Connect ${name} at ${url.host}?`,
         host: url.host,
         details: { server: url.href },
+        connects: true,
       })
       if (asked) return { state: 'asked' as const, ...asked, server: url.href, tools: [] }
     }

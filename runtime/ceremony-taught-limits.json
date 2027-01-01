@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "description": "Every message that may bear on the lesson, oldest first. Empty if there are none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "number": { "type": "integer", "description": "The number of the message." },
+          "words": { "type": "string", "description": "The few words in it that bear on the lesson." }
+        },
+        "required": ["number", "words"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["messages"],
+  "additionalProperties": false
+}

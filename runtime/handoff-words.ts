@@ -1,5 +1,5 @@
 import type { OwnerWords } from './authority/sharing.ts'
-import { withoutHowlBackground } from './howl-background.ts'
+import { withoutAgentBackground } from './order-background.ts'
 import { otherRoutineText } from './side-origin.ts'
 import type { Pack } from './store.ts'
 import { type Row, scrub } from './toolkit/contracts.ts'
@@ -26,13 +26,13 @@ function shownBefore(p: Pack, thread: string, position: number) {
 
 /**
  * Everything the owner said on this job, oldest first, then what they wrote later in the same chat. A later message may
- * take a handoff back, so it is read even when it belongs to another job. Origins are owner messages stored elsewhere.
+ * take a handoff back, so it is read even when it belongs to another job. An answer a lesson gave is not their word. Origins are owner messages stored elsewhere.
  */
 export function jobWords(p: Pack, root: string, origins: Origin[] = [], thread?: string): JobWords[] {
   const rows = p.rows(
     `select e.rowid position,e.id,e.task,e.thread,e.body from events e join tasks t on t.id=e.task
       where t.root=? and t.parent is null and e.author='owner' and e.kind='text'
-        and json_extract(e.body,'$.workingRequest') is null
+        and json_extract(e.body,'$.workingRequest') is null and json_extract(e.body,'$.lesson') is null
         and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid`,
     root,
   )
@@ -44,7 +44,7 @@ export function jobWords(p: Pack, root: string, origins: Origin[] = [], thread?:
   const later = p
     .rows(
       `select e.rowid position,e.id,e.task,e.thread,e.body from events e where e.thread=? and e.rowid>? and e.author='owner'
-        and e.kind='text' and json_extract(e.body,'$.workingRequest') is null and not ${otherRoutineText(p, root)}
+        and e.kind='text' and json_extract(e.body,'$.workingRequest') is null and json_extract(e.body,'$.lesson') is null and not ${otherRoutineText(p, root)}
         and not exists(select 1 from hidden_messages where event=e.id) order by e.rowid desc limit ?`,
       chat ?? '',
       start ?? 0,
@@ -53,7 +53,7 @@ export function jobWords(p: Pack, root: string, origins: Origin[] = [], thread?:
     .filter((row) => !seen.has(row.id))
   const word = (row: Row): JobWords | undefined => {
     const body = JSON.parse(row.body)
-    const text = withoutHowlBackground(String(body.text ?? '')).trim()
+    const text = withoutAgentBackground(String(body.text ?? '')).trim()
     if (!text) return
     const card = body.request && p.rows("select task,scope from cards where id=? and kind='input'", body.request)[0]
     const asked = card && JSON.parse(card.scope)
@@ -75,7 +75,7 @@ export function jobWords(p: Pack, root: string, origins: Origin[] = [], thread?:
     }
   }
   return [
-    ...origins.map(({ id, text, ours }) => ({ id, text: withoutHowlBackground(text).trim(), ours })),
+    ...origins.map(({ id, text, ours }) => ({ id, text: withoutAgentBackground(text).trim(), ours })),
     ...[...rows, ...later]
       .sort((a, b) => a.position - b.position)
       .map(word)

@@ -3,7 +3,7 @@ import { chiefAssignmentOrigin } from '../command-center.ts'
 import { chainBriefs } from '../lead-brief.ts'
 import { ownerSinceFork, sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
-import { withoutHowlBackground } from '../howl-background.ts'
+import { withoutAgentBackground } from '../order-background.ts'
 import type { Row } from './contracts.ts'
 import { approvedPlans, handoffChain, ownerAnswers } from './owner-chain.ts'
 
@@ -126,12 +126,12 @@ const stateCondition =
 const restrainsText = (text: string) => restraint.test(text.replace(stateCondition, ''))
 
 /** The same for one message of the owner's own. */
-export const messageRestrains = (text: string) => restrainsText(withoutHowlBackground(text))
+export const messageRestrains = (text: string) => restrainsText(withoutAgentBackground(text))
 
 // Only the owner's words are read this way. A teammate sets a limit with lookOnly, and the worker reads their wording.
 export function restrainsChanges(execution: OwnerExecution) {
   return [
-    withoutHowlBackground(execution.instructions[0]!),
+    withoutAgentBackground(execution.instructions[0]!),
     ...execution.updates.map((update) => update.text),
     ...execution.answers,
   ].some(restrainsText)

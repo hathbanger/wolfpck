@@ -1,3 +1,4 @@
+import { noteInstructed } from '../taught-stops.ts'
 import { signedIn } from '../mcp-connections.ts'
 import { setTaskTier } from '../model-usage.ts'
 import { decideAssignmentApproval } from '../assignment-approval.ts'
@@ -170,14 +171,16 @@ export async function threadCommands(rt: RuntimeContext, p: Pack, action: string
       a.version,
     )
   if (action === 'saveMemory')
-    return p.tx(() =>
-      (a.working === true ? editWorking : saveMemory)(
+    return p.tx(() => {
+      const saved = (a.working === true ? editWorking : saveMemory)(
         p,
         uid(a.id),
         a.base,
         a.text,
-      ),
-    )
+      )
+      noteInstructed(p, uid(a.id))
+      return saved
+    })
   if (action === 'shareMemory')
     return shareMemory(
       p,

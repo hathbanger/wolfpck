@@ -230,7 +230,11 @@ export function apiRoutes(d: Deps, secured: SecuredRoute[] = [], control: Route[
           input.ownerChatDirectory = device.role === 'admin' && (input.client === 'ios' || nativePhone)
         }
         if (action === 'ownerPageRead' || action === 'ownerPageAsk') input.ownerPageDeviceRead = !control
-        if (action === 'message' || action === 'chiefMessage' || action === 'answerInput' || action === 'routineCreate' || action === 'routineRewrite' || action === 'dailyHowlAct' || action === 'workshopHome' || action === 'workshopEvidence' || action === 'workshopBlueprintPreview' || action === 'workshopBlueprintReplies' || action === 'workshopFeedbackCases' || action === 'workshopFeedbackStep' || action === 'workshopDeliverables' || action === 'workshopDeliveryReview' || action === 'workshopAct' || action === 'startPullRequestWatch' || action === 'setPullRequestWatchPaused') input.connectedOwner = control || device.role==='admin'
+        if (action === 'message' || action === 'chiefMessage' || action === 'answerInput' || action === 'taughtLesson' || action === 'routineCreate' || action === 'routineRewrite' || action === 'workshopHome' || action === 'workshopBlueprintReplies' || action === 'workshopBlueprintPreview' || action === 'workshopEvidence' || action === 'workshopFeedbackCases' || action === 'workshopFeedbackStep' || action === 'workshopDeliverables' || action === 'workshopDeliveryReview' || action === 'workshopAct' || action === 'startPullRequestWatch' || action === 'setPullRequestWatchPaused') input.connectedOwner = control || device.role==='admin'
+        // Sessions and scripts on this computer hold the same control credential as the app, so it alone does not say the
+        // owner is there. The desktop app names itself. A paired device signs in with its own credential.
+        if (action === 'answerInput' || action === 'taughtLesson')
+          input.signedInOwner = control ? req.headers['x-wolfpack-client'] === 'desktop' : device.role === 'admin'
         if (action === 'librarianAsk') input.librarianTravels = control || device.role === 'admin'
         if (action === 'attachFiles') input.peopleOwner = control || device.role==='admin'
         // An operator send counts as passed on by the owner only from the computer that runs the server.

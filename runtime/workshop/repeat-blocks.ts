@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { trackConversationWork } from '../conversation-work.ts'
 import { scrub } from '../credential-redaction.ts'
-import { howlBackground } from '../howl-background.ts'
+import { agentBackground } from '../order-background.ts'
 import type { Pack } from '../store.ts'
 import { workshopEngineer } from './watch-engineering.ts'
 import { workshopTerminalDenials } from './terminal-denials.ts'
@@ -42,7 +42,7 @@ export function repeatBlockBrief(
     'If the blocks are correct, make the refusal say plainly what the agent should do instead. Do not widen anyone’s access or weaken an approval check.',
     'Reply with the shared cause, what you changed, how you checked it, and which kinds of case it will not stop.',
     closing,
-    howlBackground,
+    agentBackground,
     examples
       .map((row) => `- ${row.id}: ${JSON.stringify(scrub(String(row.request)).replace(/\s+/g, ' ').slice(0, 300))}`)
       .join('\n'),

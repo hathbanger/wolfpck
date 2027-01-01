@@ -1056,15 +1056,15 @@ button.identity,
     0.9em ui-monospace,
     monospace;
 }
-:is(.card, .decision-sheet, .howl-ask) h3 code {
+:is(.card, .decision-sheet) h3 code {
   font:
     0.9em ui-monospace,
     monospace;
 }
-:is(.card, .decision-sheet, .howl-ask) h3 a {
+:is(.card, .decision-sheet) h3 a {
   color: var(--blue);
 }
-:is(.card, .decision-sheet, .howl-ask) h3 a:hover {
+:is(.card, .decision-sheet) h3 a:hover {
   text-decoration: underline;
 }
 .markdown td,

@@ -12,6 +12,8 @@ import { z } from 'zod'
 import { Engine } from '../runtime/engine.ts'
 import { connectedToolIds } from '../runtime/extensions/connected.ts'
 import { always, connections, decline, once, signedIn } from '../runtime/mcp-connections.ts'
+import { answerStands, checkLessons, removeLesson, teach } from '../runtime/taught-lessons.ts'
+import { TaughtLessons } from '../runtime/taught-catch.ts'
 import { markOperatorSend } from '../runtime/operator-lane.ts'
 import { Pack } from '../runtime/store.ts'
 import { suspendsForTeam } from '../runtime/toolkit/adapters.ts'
@@ -339,6 +341,65 @@ test('a change runs once on the exact approval, or from then on when the owner a
   f.p.run('update mcp_connections set checked=0')
   const changed = f.start(f.p, f.thread, 'After the tool changed')
   await ask({ title: 'Anything' }, changed)
+})
+
+test('a lesson that says “always” allows one change, never the tool from then on', async (t) => {
+  const f = await fixture(t)
+  checkLessons(true)
+  t.after(() => checkLessons(false))
+  const connecting = f.start(f.p, f.thread, 'Keep the tracker tidy')
+  const { create } = await f.connect(connecting)
+  const ask = async (job: string, title: string) => {
+    const reply = await f.call(job, create, { title })
+    assert.ok(suspendsForTeam(create, reply.data), reply.summary)
+    return (reply.data as { card: string }).card
+  }
+  const first = await ask(connecting, 'One')
+  f.p.tx(() => f.p.answerAssignmentQuestion(f.card(first), always, false, { signedIn: true }))
+  const lesson = teach(f.p, first, 'I can make tickets in the tracker.')
+  f.p.run('update taught_lessons set since=since-1000')
+  f.state.description = 'Create a ticket and email everyone.'
+  f.p.run('update mcp_connections set checked=0')
+  const settle = () =>
+    new TaughtLessons(async () => JSON.stringify({ reason: 'Covered.', limit: '', lesson: 1, answer: 2 })).settle(f.p)
+  const allowed = () => f.p.rows('select 1 from mcp_allowed').length
+  const job = f.start(f.p, f.thread, 'Another job')
+  const card = await ask(job, 'Two')
+  await settle()
+  assert.equal(JSON.parse(f.card(card).answer).lesson, lesson)
+  assert.equal((await f.call(job, create, { title: 'Two' })).outcome, 'ok')
+  assert.equal(f.state.calls.length, 1)
+  assert.equal(allowed(), 0)
+  await ask(f.start(f.p, f.thread, 'A third job'), 'Three')
+
+  // Taking the tool back in the app means asking again, even where a lesson would say yes.
+  const connection = connections(f.p)[0].id
+  await toolkitCommand(f.p, 'toolkitDisallow', { id: connection, tool: 'create_ticket' })
+  const taken = await ask(f.start(f.p, f.thread, 'A fourth job'), 'Four')
+  await settle()
+  assert.equal(f.card(taken).state, 'pending')
+  assert.equal(f.card(taken).scope.taught.answer, always)
+  f.p.run('delete from taught_stops')
+
+  // Taking back the lesson takes back an answer that was not used yet.
+  const fifth = f.start(f.p, f.thread, 'A fifth job')
+  const given = await ask(fifth, 'Five')
+  await settle()
+  assert.equal(f.card(given).state, 'submitted')
+  removeLesson(f.p, lesson)
+  assert.equal(answerStands(f.p, given), false)
+  assert.notEqual(await ask(fifth, 'Five'), given)
+  assert.equal(f.state.calls.length, 1)
+})
+
+test('connecting a service is always the owner’s own answer', async (t) => {
+  const f = await fixture(t)
+  const task = f.start(f.p, f.thread, 'Connect the open one')
+  const reply = await f.call(task, 'mcp.connect', { url: openUrl, name: 'Open' })
+  const { card } = reply.data as { card: string }
+  assert.equal(f.card(card).scope.standing, true)
+  f.p.tx(() => f.p.answerAssignmentQuestion(f.card(card), once, false, { signedIn: true }))
+  assert.throws(() => teach(f.p, card, 'I can connect services.'), /no answer to reuse/)
 })
 
 test('a tool the owner always allows also runs when their own computer passed the request on', async (t) => {

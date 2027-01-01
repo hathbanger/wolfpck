@@ -16,6 +16,8 @@ import { feedbackReviewTarget, ownerRequestFor, publishedReviewTarget } from './
 import { bindingSchema, limits, type Pack } from './store.ts'
 import { approvedPlans, chainMembers, handoffChain, ownerAnswers } from './toolkit/owner-chain.ts'
 import { readSharing, type Sharing, wordsDigest } from './authority/sharing.ts'
+import { wroteSince } from './authority/card-answer.ts'
+import { answerStands, byLesson } from './taught-lessons.ts'
 import { requestFiles } from './request-files.ts'
 import { openedBy, ownerInSide, sideOfJob, typedSide } from './side-origin.ts'
 import { carriedWords, jobWords, type CarriedWords, type JobWords } from './handoff-words.ts'
@@ -25,7 +27,7 @@ import { assignableTools } from './extensions/registry.ts'
 import { explicitSharingLimit, consultationReplies, implementationIssue, recommendationIssue, permitsSharedEvidence, sentryHandoffIssue, workBrief } from './work-handoffs.ts'
 import { coordinationResources, mayPublishCoordination } from './job-coordination.ts'
 import { swarmCriteria } from './swarm-state.ts'
-import { withoutHowlBackground } from './howl-background.ts'
+import { withoutAgentBackground } from './order-background.ts'
 import { buildQuestions, dependencyQuestions } from './toolkit/assignment-options.ts'
 import { githubItemLink, githubIssueLinks } from './toolkit/evidence-url.ts'
 import { chiefAssignmentOrigin, chiefRequestsOwnerReport, chiefRequestsHostedReport } from './command-center.ts'
@@ -87,9 +89,9 @@ const usefulResult = {
 // The lead's own wording says what the work is, so its label must not turn it into a lookup or an edit.
 const askedResult = 'Do what the brief asks, check it, and return the result with its evidence, or say exactly what stopped it.'
 
-// The owner's request without its command prefix or the background The Daily Howl adds. Credentials never travel.
+// The owner's request without its command prefix or the agents' notes a button adds. Credentials never travel.
 export function consultationBrief(raw: string, agent: string) {
-  const text = scrub(ownerCommandText(withoutHowlBackground(raw), agent)).trim()
+  const text = scrub(ownerCommandText(withoutAgentBackground(raw), agent)).trim()
   // A bare “ok” is all prefix, and it is still what the owner said.
   return (swarmCriteria(text) ?? text.replace(/^\/goal\s+/iu, '')).trim() || scrub(raw).trim() || undefined
 }
@@ -101,7 +103,7 @@ export function handoffCandidates(
   roster: Teammate[],
   speaker: string,
 ) {
-  const raw = ownerCommandText(withoutHowlBackground(input), speaker)
+  const raw = ownerCommandText(withoutAgentBackground(input), speaker)
   if (scrub(raw) !== raw) return []
   const named = namedTeammates(raw, roster)
   return named.length === 1 ? named : []
@@ -554,9 +556,11 @@ export class SharingQuestion extends KitError {
 
 // Settled only by the exact choice shown on that exact question.
 function sharingAnswer(p: Pack, task: Row, names: string[]) {
-  const chosen = p.rows(`select json_extract(answer,'$.answer') answer from cards where task in (select value from json_each(?))
+  const card = p.rows(`select id,json_extract(answer,'$.answer') answer from cards where task in (select value from json_each(?))
     and kind='input' and state='submitted' and json_extract(scope,'$.question')=? order by rowid desc limit 1`,
-    JSON.stringify(task.asked ?? [task.id]), sharingQuestion(names))[0]?.answer
+    JSON.stringify(task.asked ?? [task.id]), sharingQuestion(names))[0]
+  // What they wrote after a lesson answered is read like any other limit.
+  const chosen = card && answerStands(p, card.id) && !(byLesson(p, card.id) && wroteSince(p, card.id)) ? card.answer : undefined
   return chosen === shareChoices[0] ? 'yes' : chosen === shareChoices[1] ? 'no' : undefined
 }
 

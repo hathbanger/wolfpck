@@ -188,7 +188,6 @@ try {
   assert.equal(uploadCount(0), 2)
 
   await page.getByRole('button', { name: 'Command Center', exact: true }).click()
-  await page.getByRole('button', { name: 'Chat with Chief', exact: true }).click()
   await expect(composer).toHaveAttribute('data-thread', chief.thread)
   const chiefAt = await start('Point & Chat')
   const packRail = page.getByRole('navigation', { name: 'Packs', exact: true })

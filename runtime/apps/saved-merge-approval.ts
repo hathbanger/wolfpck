@@ -92,7 +92,8 @@ export function savedMergeApprovalHold(p: Pack, w: Row, base: string, record: Ro
   // gate or renew the expiry. What newer messages mean is read just before GitHub is changed.
   const task = p.rows('select * from tasks where id=?', record.task)[0]
   const request = task && ownerRequest(p, task, { about: Number(w.number) })
-  if (!request || request.readOnly || !request.said.some((one) => one.id === record.owner_event && !one.limitsOnly))
+  const approvals = request ? [...request.said, ...request.taught] : []
+  if (!request || request.readOnly || !approvals.some((one) => one.id === record.owner_event && !one.limitsOnly))
     return withdrawn
 }
 

@@ -458,10 +458,10 @@ async function start() {
           !uuid(target?.event) || !uuid(target?.pack) || !uuid(target?.thread)) return
       await restoredNotices
       if (!await allowedChiefTarget(target)) return
-      const howl = target.howl
-      if (typeof howl?.title === 'string' && typeof howl?.body === 'string') {
+      const action = target.action
+      if (typeof action?.title === 'string' && typeof action?.body === 'string') {
         await notices.deliver({ event: target.event, page: 'Command Center',
-          title: howl.title.slice(0, 200), body: howl.body.slice(0, 700) })
+          title: action.title.slice(0, 200), body: action.body.slice(0, 700) })
         return
       }
       await notices.deliver({ pack: target.pack, thread: target.thread, event: target.event,

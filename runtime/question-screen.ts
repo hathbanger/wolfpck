@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { bindingSchema } from './binding.ts'
 import { claudeCodeReply } from './claude-code.ts'
 import { ceremonyTurn } from './codex-account.ts'
-import { withoutHowlBackground } from './howl-background.ts'
+import { withoutAgentBackground } from './order-background.ts'
 import { carriedOwnerWords } from './lead-brief.ts'
 import { metered } from './model-usage.ts'
 import { screenedQuestions, type Screened } from './open-questions.ts'
@@ -30,8 +30,8 @@ If you have any doubt, choose needs_them.
 Reply with only JSON: {"reason":"one short sentence: what would settle this, and who can supply it","quote":"...","decision":"..."}`
 
 export type OwnerWords = { text: string; answering?: string }
-export type Question = { question: string; context?: string; answers?: string[] }
-type Reader = (p: Pack, task: Row, system: string, prompt: string, signal: AbortSignal) => Promise<string>
+export type Question = { question: string; context?: string; answers?: string[]; answerLabels?: string[] }
+export type Reader = (p: Pack, task: Row, system: string, prompt: string, signal: AbortSignal) => Promise<string>
 
 const recentMessages = 14
 const screensPerTask = 3
@@ -84,7 +84,7 @@ export function ownerWords(p: Pack, task: Row, before = Number.MAX_SAFE_INTEGER)
         where e.rowid<?5 and e.author='owner' and e.kind='text' and json_type(e.body,'$.text')='text'
           and (e.thread=?1 or e.task=?2 or e.id in (select value from json_each(?3)))
           and json_extract(e.body,'$.ownerHandoff') is null and json_extract(e.body,'$.firstAssignment') is null
-          and json_extract(e.body,'$.composed') is null
+          and json_extract(e.body,'$.composed') is null and json_extract(e.body,'$.lesson') is null
           and (json_extract(e.body,'$.slackOwnerDM')=1 or not exists(select 1 from slack_conversations where thread=e.thread))
           and not exists(select 1 from hidden_messages where event=e.id)
           and (e.task is null or not context_expired(e.task))
@@ -99,7 +99,7 @@ export function ownerWords(p: Pack, task: Row, before = Number.MAX_SAFE_INTEGER)
       (row) =>
         row.thread === task.thread ||
         row.task === task.id ||
-        received?.some((text) => text.includes(scrub(withoutHowlBackground(String(row.text))).trim())),
+        received?.some((text) => text.includes(scrub(withoutAgentBackground(String(row.text))).trim())),
     )
     .reverse()
     .map(({ text, answering }) => ({
@@ -109,7 +109,17 @@ export function ownerWords(p: Pack, task: Row, before = Number.MAX_SAFE_INTEGER)
 }
 
 // The owner's messages stay with the account that already runs this agent. Other providers are not screened.
-export const accountReader: Reader = async (p, task, system, prompt, signal) => {
+export async function accountRead(
+  p: Pack,
+  task: Row,
+  {
+    schema,
+    timeout,
+  }: { schema: 'question-screen' | 'taught-catch' | 'taught-lesson' | 'taught-limits'; timeout: number },
+  system: string,
+  prompt: string,
+  signal: AbortSignal,
+) {
   const { provider } = bindingSchema.parse(
     JSON.parse(p.one('select binding from roster_agents where id=?', task.owner).binding),
   )
@@ -117,14 +127,14 @@ export const accountReader: Reader = async (p, task, system, prompt, signal) => 
   const model = provider === 'claude-code' ? 'sonnet' : 'gpt-6.2-astra'
   const { text } = await metered(
     p,
-    { member: task.owner, task: task.id, root: task.root, surface: 'question-screen', provider, model, tier: 'light' },
+    { member: task.owner, task: task.id, root: task.root, surface: schema, provider, model, tier: 'light' },
     async (): Promise<{ text: string }> =>
       provider === 'claude-code'
-        ? claudeCodeReply({ model, system, prompt, signal, schema: 'question-screen' })
+        ? claudeCodeReply({ model, system, prompt, signal, schema })
         : ceremonyTurn({
-            ceremony: 'question-screen',
+            ceremony: schema,
             packDir: p.dir,
-            owner: task.owner + '-question-screen',
+            owner: task.owner + '-' + schema,
             thread: crypto.randomUUID(),
             ephemeral: true,
             model,
@@ -132,13 +142,15 @@ export const accountReader: Reader = async (p, task, system, prompt, signal) => 
             system,
             prompt,
             signal,
-            deadline: performance.now() + screenTimeout,
+            deadline: performance.now() + timeout,
             reserve: () => signal.throwIfAborted(),
             opened: () => {},
           }),
   )
   return text
 }
+export const accountReader: Reader = (p, task, system, prompt, signal) =>
+  accountRead(p, task, { schema: 'question-screen', timeout: screenTimeout }, system, prompt, signal)
 
 let reader: Reader | undefined
 /** The server installs a reader. Without one, every question goes to the owner. */

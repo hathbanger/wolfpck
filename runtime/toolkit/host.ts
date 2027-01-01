@@ -1,3 +1,4 @@
+import { standingTool, noteStop } from '../taught-stops.ts'
 import { endTurn } from '../side-turns.ts'
 import { isIdeaJob, sideRole } from '../side-sessions.ts'
 import { helpedBy, limitsRoot, openingRoot, inOwnChat, openedBy, ownerMessages, passedOnMessages, signedMessages, typedSide } from '../side-origin.ts'
@@ -1650,7 +1651,11 @@ export async function toolkitCommand(p: Pack, action: string, a: Row):Promise<an
     return connections(p)
   }
   if (action === 'toolkitDisallow') {
-    p.run('delete from mcp_allowed where connection=? and tool=?',z.uuid().parse(a.id),z.string().max(200).parse(a.tool))
+    const id=z.uuid().parse(a.id),tool=z.string().max(200).parse(a.tool)
+    p.tx(()=>{
+      p.run('delete from mcp_allowed where connection=? and tool=?',id,tool)
+      noteStop(p,standingTool(id,tool))
+    })
     return connections(p)
   }
   if (action === 'toolkitConnectGoogle') {

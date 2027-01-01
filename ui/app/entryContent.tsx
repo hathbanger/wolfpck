@@ -8,6 +8,7 @@ import { ChatReply } from '../ChatReply'
 import { Face } from '../Chrome'
 import { ArrowUpRight } from 'lucide-react'
 import { DossierUpdate } from '../DossierUpdate'
+import { TaughtNote } from '../TaughtNote'
 import { RoutineNotice } from '../RoutineNotice'
 import type { ShellState } from './useShell'
 import type { CouncilRoomState } from './useCouncilRoom'
@@ -208,6 +209,14 @@ export function entryContent({
         </button>
       )
     })()
+  ) : e.kind === 'taught_catch' ? (
+    <TaughtNote
+      pack={pack}
+      id={e.body.catch}
+      text={e.body.text}
+      name={member(e.author)?.name ?? 'Your wolf'}
+      onError={E}
+    />
   ) : e.kind === 'dossier' ? (
     <DossierUpdate body={e.body} />
   ) : e.kind === 'text' && e.body.routine && data?.routineChat?.notices[e.task!] ? (

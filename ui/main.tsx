@@ -83,6 +83,8 @@ const PackIconPicker = React.lazy(()=>import('./PackIconPicker'))
 
 function App() {
   const shell = useShell()
+  // Which half a narrow window shows. A wide one shows both.
+  const [centerView, setCenterView] = React.useState<'feed' | 'chat'>('feed')
   const root = useAppRoot()
   const gate = useCenterGate({ shell })
   const builders = useAgentBuilders({ shell })
@@ -146,6 +148,8 @@ function App() {
   const { messageActions } = forwarding
   const { dropping, fileTarget } = attachments
   const { droppingToChat } = drafting
+  // Chief’s chat and the live feed share the page.
+  const feedBeside = pack === commandCenterPack && centerAccess.chief && page === 'Chats' && !!agent && !!ch && !ch.peer && !group
   return (
     <>
     {connecting && <ConnectModel model={onboard?.stage === 'connect' ? onboard.model : undefined} recheck={() => setOnboardCheck(value => value + 1)} />}
@@ -154,7 +158,7 @@ function App() {
       style={{...(onboard?.stage === 'alpha' ? {} : leftMenus.style), ...packColorStyle(packColor), ...(packChat ? packChatStyle(packColor) : {})}} inert={connecting}>
       {phoneMenu.open && <button type="button" className="mobile-nav-backdrop" aria-label="Close navigation" onClick={phoneMenu.close} />}
       <PackSwitcher shell={shell} gate={gate} menus={menus} navigation={navigation} links={links} packList={packList} />
-    <div className={page === 'Command Center' ? 'app command-center-home' : details || shell.sidePanel || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : 'app'} ref={appRoot}>
+    <div className={page === 'Command Center' ? 'app command-center-home' : details || shell.sidePanel || councilPanelOpen || groupPanelOpen || apps.current?.placement==='side' ? 'app with-details' : feedBeside ? 'app with-feed' : 'app'} data-center={feedBeside ? centerView : undefined} ref={appRoot}>
       {page !== 'Command Center' && <PackRail shell={shell} pins={pins} issues={issues} overlays={overlays} menus={menus} navigation={navigation} wolfChat={wolfChat} attachments={attachments} commands={commands} actions={actions} paging={paging} />}
       {drawer && <WorkspaceDrawer mode={drawer} page={page} pack={pack} admin={canAdminister}
         current={data?.pack ?? packs.find(p => p.id === pack)}
@@ -164,6 +168,14 @@ function App() {
           if(active.current!==pickerPack)return false
           const saved=await act('packIcon',{pack:pickerPack,icon});if(saved)await directory();return !!saved
         }}/></LoadGuard>}
+      {feedBeside && <>
+        <CommandCenter openChat={openCenterChat} canOpenChief={()=>checkCenterAccess(true)} openPack={id=>selectPack(id,'switcher')} canUseChief
+          chat={{name: agent.name, ask: text => { setCenterView('chat'); compose.addPreviewToDraft(text) }}}/>
+        <div className="center-switch" role="group" aria-label="Command Center view">
+          <button type="button" aria-pressed={centerView==='feed'} onClick={()=>setCenterView('feed')}>Live</button>
+          <button type="button" aria-pressed={centerView==='chat'} onClick={()=>setCenterView('chat')}>{agent.name}</button>
+        </div>
+      </>}
       <main>
         <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} phoneMenu={phoneMenu} />
         <CouncilHeader shell={shell} overlays={overlays} compose={compose} navigation={navigation} actions={actions} sittings={sittings} />

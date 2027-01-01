@@ -3,15 +3,15 @@ import { z } from 'zod'
 import { trackConversationWork } from '../conversation-work.ts'
 import { scrub } from '../credential-redaction.ts'
 import {
-  type HowlItem,
   groupQuestions,
-  howlWords,
-  mergedPullRequests,
   packActions,
-  trackHowlAction,
-  type HowlNotice,
-} from '../daily-howl.ts'
-import { howlBackground, howlClosing } from '../howl-background.ts'
+  savedQuestionWords,
+  trackOwnerAction,
+  type OwnerItem,
+  type OwnerNotice,
+} from '../owner-actions.ts'
+import { mergedPullRequests } from '../pull-request-mentions.ts'
+import { agentBackground, orderClosing } from '../order-background.ts'
 import { helperTurn } from '../helper-turn.ts'
 import type { Pack } from '../store.ts'
 import { awakeNow } from '../awake-clock.ts'
@@ -483,7 +483,7 @@ const plural = (count: number, one: string, many = one + 's') => `${count.toLoca
 export function workshopHome(
   w: Pack,
   packs: Iterable<Pack>,
-  items: HowlItem[],
+  items: OwnerItem[],
   ledger: Pack,
   options: { all?: boolean; days?: number; routines?: boolean } = {},
   now = Date.now(),
@@ -555,7 +555,7 @@ export function workshopHome(
       .filter((group) => !group.settled)
       .map(({ item }) => {
         const question = item.question!
-        const told = howlWords(ledger, `question:${question.card}:${question.version}`)
+        const told = savedQuestionWords(ledger, question.card, question.version)
         const choices = (question.choices ?? []).slice(0, 4)
         return {
           root: item.root,
@@ -594,7 +594,7 @@ export function workshopHome(
         ...(step.last && { last: { result: short(step.last.result, 600), thread: step.last.thread } }),
         // Each try so far, oldest first, so the owner can watch a problem move from one agent to the next.
         trail: step.recent.map((row) => {
-          const now = row.state === 'working' || row.state === 'waiting' ? live.get(row.id)?.steps?.[0] : undefined
+          const now = row.state === 'working' || row.state === 'waiting' ? live.get(row.id)?.progress : undefined
           return {
             who: String(
               w.rows('select a.name from tasks t join agents a on a.id=t.owner where t.id=?', row.task)[0]?.name ?? '',
@@ -660,7 +660,7 @@ export async function workshopAct(
       trackConversationWork(w, thread, task, title)
       w.run('insert into commands values(?,?)', key, task)
       after?.(task)
-      trackHowlAction(ledger, { key, kind: 'fix', label: 'Fix it', title, pack: w.id, thread, task, source }, now)
+      trackOwnerAction(ledger, { key, kind: 'fix', label: 'Fix it', title, pack: w.id, thread, task, source }, now)
       return true
     })
   const dexter = workshopIdentity(w)?.thread
@@ -672,7 +672,7 @@ export async function workshopAct(
       [
         'My agents are getting this wrong:\n' + act.text,
         'Find out why from what they actually did, then fix the cause: change how they work, or have the right person on the crew change Wolfpack. Check that the fix really works.',
-        howlClosing,
+        orderClosing,
       ].join('\n\n'),
       '',
     )
@@ -705,7 +705,7 @@ function startSlip(
       trackConversationWork(w, thread, task, title)
       w.run('insert into commands values(?,?)', key, task)
       after?.(task)
-      trackHowlAction(
+      trackOwnerAction(
         ledger,
         { key, kind: 'fix', label: 'Fix it', title, pack: w.id, thread, task, source: 'slip:' + slip.id },
         now,
@@ -721,7 +721,7 @@ function startSlip(
         slip.subject,
         slip.count,
         now,
-        howlClosing,
+        orderClosing,
         Math.max(now - 7 * day, lastFixed(ledger, w).get(slip.id) ?? 0),
       ),
       (task) =>
@@ -740,8 +740,8 @@ function startSlip(
       [
         `The habit “${slip.subject}” isn’t helping. ${failed}`,
         'Look at what happened each time it failed. Rewrite the habit so it works, or retire it if it should not exist. Then check the new version against those same cases.',
-        howlClosing,
-        howlBackground,
+        orderClosing,
+        agentBackground,
         background,
       ].join('\n\n'),
     )
@@ -750,8 +750,8 @@ function startSlip(
     [
       `The habit “${slip.subject}” is still going wrong after the Workshop looked at it. ${failed}`,
       'The habit itself may be fine. Find what in Wolfpack keeps causing these failures, such as a permission, a missing tool or a check that cannot pass, and fix that cause. Then check it against the same failed cases.',
-      howlClosing,
-      howlBackground,
+      orderClosing,
+      agentBackground,
       background,
     ].join('\n\n'),
   )
@@ -768,7 +768,7 @@ export async function recoverWorkshop(
   ledger: Pack,
   run: (action: string, args: Record<string, unknown>) => Promise<unknown>,
   now = Date.now(),
-): Promise<HowlNotice[]> {
+): Promise<OwnerNotice[]> {
   if (w.one('select paused from pack').paused || !workshopIdentity(w)) return []
   prepare(w)
   for (const row of stalled(w, new Map([w, ...packs].map((p) => [p.id, p])), now).slice(0, restartLimit)) {
@@ -794,7 +794,7 @@ export async function recoverWorkshop(
   )
   const busy = ({ slip, step }: (typeof found)[number]) => step.open || digging.has(slip.subject)
   let running = found.filter(busy).length
-  const notices: HowlNotice[] = []
+  const notices: OwnerNotice[] = []
   for (const row of found) {
     if (busy(row)) continue
     const { slip, step } = row

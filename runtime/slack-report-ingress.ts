@@ -88,7 +88,7 @@ export function recoverSlackReportRequest(p: Pack, pin: LegacyPin) {
     join events e on e.task=t.id and e.thread=t.thread and e.author='owner' and e.kind='text'
     join cards c on c.task=t.id and c.kind='input' and c.state='submitted' and c.version=1
     join events a on a.task=t.id and a.thread=t.thread and a.author='owner' and a.kind='text'
-      and json_extract(a.body,'$.request')=c.id and json_extract(a.body,'$.text')=json_extract(c.answer,'$.answer')
+      and json_extract(a.body,'$.request')=c.id and json_extract(a.body,'$.text')=json_extract(c.answer,'$.answer') and json_extract(c.answer,'$.lesson') is null
     where t.id=? and t.parent is null and t.state='completed' and e.rowid<a.rowid
     and e.id=? and c.id=?
     and not exists(select 1 from hidden_messages where event in (e.id,a.id))`,pin.task,pin.event,pin.card)

@@ -57,6 +57,15 @@ export const offWatch = (p: Pack, repo: string, number: number): Row | undefined
 /** One stop. Without a time, the run of the watch it ended tells it from others. */
 export type Stop = { watch: string; generation: number; at: number | null }
 
+/** The owner stopped watching this pull request and has not taken that back. An unknown author counts as them. */
+export const ownerStopped = (p: Pack, repo: string, number: number) =>
+  p.rows(
+    `select 1 from watch_stops s join github_watches w on w.id=s.watch
+      where w.number=? and w.repository=? collate nocase and s.by in ('owner','unknown') limit 1`,
+    number,
+    repo,
+  ).length > 0
+
 /** The card that asked the owner about this stop. */
 export const restartCard = (p: Pack, { watch, generation, at }: Stop): Row | undefined =>
   p.rows(
@@ -84,7 +93,8 @@ function approvedKnowing(p: Pack, stop: Stop, approval: string) {
 
 /**
  * The stop that still stands against an approval given in the owner's message or answer `approval`. A stop with no recorded author counts as the
- * owner's, and so does an agent's in other work, because the owner may have asked for it there.
+ * owner's, and so does an agent's in other work, because the owner may have asked for it there. An answer a lesson gave takes back
+ * no stop, whenever that was.
  */
 export function standingStop(
   p: Pack,
@@ -93,8 +103,9 @@ export function standingStop(
   approval: string,
   roots: string[] = [],
 ): Stop | undefined {
-  const { at: approved } = p.one('select at from events where id=?', approval)
-  const open = (stop: Stop) => (approvedKnowing(p, stop, approval) ? undefined : stop)
+  const given = p.one("select at,json_extract(body,'$.lesson') lesson from events where id=?", approval)
+  const approved = given.lesson ? 0 : given.at
+  const open = (stop: Stop) => (!given.lesson && approvedKnowing(p, stop, approval) ? undefined : stop)
   const off = offWatch(p, repo, number)
   const stops = p.rows(
     `select s.watch,s.generation,s.by,s.root,s.at from watch_stops s join github_watches w on w.id=s.watch where w.number=? and w.repository=? collate nocase

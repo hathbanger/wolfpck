@@ -1,0 +1,123 @@
+/* The feed and Chief's chat share the window. A side panel or a drawer needs the feed's room. */
+.app.with-feed { grid-template-columns: var(--rail-width) minmax(0, 1.08fr) minmax(0, 1fr); }
+.app.with-feed:has(> .workspace-drawer) > .command-center { display: none; }
+.app.with-details > .command-center { display: none; }
+.app.with-feed > main { border-left: 1px solid var(--line); }
+.center-switch { display: none; }
+
+.command-center-live {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+  container: center / inline-size;
+}
+main > .command-center-live { flex: 1; }
+.center-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 18px 4px; }
+.center-bar h1 { font-size: 15px; letter-spacing: -.01em; font-weight: 650; line-height: 1.3; }
+.center-tools { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.center-tools button {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 9px;
+  border: 0; border-radius: 8px; background: none; color: var(--quiet); font-size: 12.5px;
+}
+.center-tools button:hover { background: var(--hover); color: var(--ink); }
+.center-tools b { min-width: 18px; padding: 0 5px; border-radius: 9px; background: oklch(.66 .16 70); color: oklch(.2 .04 70); font-size: 11px; line-height: 18px; text-align: center; }
+.command-center-live > .command-center-error { padding: 6px 18px; }
+.center-cost-dialog { width: min(920px, 92vw); max-height: 84vh; overflow: auto; }
+.center-cost-dialog .center-cost { margin: 0; border: 0; padding: 0; }
+
+.stream { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.stream-head {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; column-gap: 22px;
+  padding: 6px 18px 12px;
+}
+.stream-rate { margin: 0; color: var(--quiet); font-size: 12.5px; line-height: 1.2; white-space: nowrap; }
+.stream-rate strong { display: block; color: var(--ink); font-size: clamp(44px, 11cqi, 76px); font-weight: 700; line-height: .92; letter-spacing: -.055em; font-variant-numeric: tabular-nums; animation: stream-tick .5s cubic-bezier(.16, 1, .3, 1); }
+.stream-busy { grid-column: 1 / -1; grid-row: 2; margin: 8px 0 0; font-size: 13px; }
+.stream-pulse { display: flex; align-items: end; gap: 2px; height: clamp(54px, 12cqi, 84px); }
+.stream-pulse span { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column-reverse; border-bottom: 2px solid var(--line); }
+.stream-pulse i { display: block; flex: none; }
+.stream-pulse span > i:last-child { border-radius: 2px 2px 0 0; }
+
+.stream-filters { display: flex; gap: 4px; padding: 0 18px 10px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
+.stream-filters button {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 28px; padding: 0 10px;
+  border: 0; border-radius: 14px; background: var(--hover); color: var(--ink); font-size: 12.5px;
+}
+.stream-filters button[aria-pressed='true'] { background: var(--ink); color: var(--canvas); }
+.stream-filters button[aria-pressed='true'] img { filter: invert(1); }
+.stream-error { margin: 0; padding: 8px 18px; color: var(--danger, #b34937); font-size: 13px; }
+
+.stream-body { position: relative; flex: 1; min-height: 0; }
+.stream-waiting {
+  position: absolute; z-index: 2; top: 10px; left: 50%; translate: -50% 0;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 14px;
+  border: 0; border-radius: 16px; background: oklch(.5 .22 264); color: oklch(.99 .01 264); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.stream-list { height: 100%; margin: 0; padding: 8px 10px 40px; overflow-y: auto; list-style: none; overflow-anchor: none; }
+.stream-empty { padding: 24px 10px; color: var(--quiet); }
+
+.stream-row { display: grid; grid-template-rows: 1fr; margin-bottom: 3px; border-radius: 11px; animation: stream-arrive .42s cubic-bezier(.16, 1, .3, 1); }
+.stream-line {
+  min-height: 0; width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 11px;
+  padding: 5px 9px 5px 6px; border: 0; border-radius: 11px; background: color-mix(in oklab, var(--brand) 9%, transparent);
+  color: var(--ink); text-align: left; font-size: 13.5px; line-height: 1.35;
+}
+.stream-line:hover, .stream-row[data-open] .stream-line { background: color-mix(in oklab, var(--brand) 20%, transparent); }
+.stream-tile {
+  position: relative; display: grid; place-content: center; width: 34px; height: 34px; border-radius: 9px;
+  background: var(--brand); color: oklch(.99 .005 260); animation: stream-beat .5s cubic-bezier(.16, 1, .3, 1);
+}
+.stream-tile[data-going]::after {
+  content: ''; position: absolute; inset: 3px; border-radius: 50%; border: 2px solid transparent; border-top-color: oklch(.99 .005 260); border-right-color: oklch(.99 .005 260 / .45);
+  animation: stream-spin .9s linear infinite;
+}
+.stream-tile[data-going] svg { scale: .7; }
+.stream-words { min-width: 0; }
+.stream-words > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.stream-words strong { color: color-mix(in oklab, var(--brand) 62%, var(--ink)); font-weight: 700; }
+.stream-words q { quotes: '“' '”'; }
+.stream-words small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: color-mix(in oklab, var(--brand) 28%, var(--quiet)); }
+.stream-times { display: inline-block; margin-left: 7px; color: color-mix(in oklab, var(--brand) 62%, var(--ink)); font-variant-numeric: tabular-nums; animation: stream-tick .4s cubic-bezier(.16, 1, .3, 1); }
+.stream-from { display: flex; align-items: center; gap: 8px; }
+.stream-from time { min-width: 26px; text-align: right; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stream-row[data-wrong] .stream-tile { box-shadow: 0 0 0 2.5px var(--canvas), 0 0 0 4.5px oklch(.58 .21 28); }
+
+/* Big moments are solid colour, so they stand out from the steady run of tool calls. */
+.stream-row[data-loud] { margin-block: 5px 8px; }
+.stream-row[data-loud] .stream-line { padding-block: 10px; background: var(--brand); color: oklch(.99 .005 260); font-size: 14.5px; font-weight: 550; }
+.stream-row[data-loud] .stream-line:hover, .stream-row[data-loud][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 88%, black); }
+.stream-row[data-loud] .stream-tile { background: oklch(.99 .005 260); color: var(--brand); }
+.stream-row[data-loud] :is(strong, small, time) { color: inherit; }
+.stream-row[data-loud] .stream-from img { filter: brightness(0) invert(1); }
+
+.stream-more { padding: 8px 9px 12px 51px; font-size: 13px; }
+.stream-more p { margin: 0 0 9px; color: var(--quiet); }
+.stream-more .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; justify-content: flex-start; }
+
+@keyframes stream-arrive { from { grid-template-rows: 0fr; opacity: 0; transform: translateY(-14px) scale(.985); } }
+@keyframes stream-beat { from { transform: scale(1.22); filter: brightness(1.5); } }
+@keyframes stream-tick { from { transform: translateY(-.22em); opacity: .25; } }
+@keyframes stream-spin { to { transform: rotate(1turn); } }
+
+/* Too narrow for both halves: a switch picks one. */
+@media (max-width: 1080px) {
+  .app.with-feed { grid-template-columns: var(--rail-width) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .app.with-feed > .rail, .app.with-feed > .rail-wide { grid-row: 1 / -1; }
+  .center-switch { display: flex; gap: 4px; grid-column: 2; grid-row: 1; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--canvas); }
+  .center-switch button { flex: 1; min-height: 32px; border: 0; border-radius: 8px; background: var(--hover); color: var(--ink); font-size: 13px; }
+  .center-switch button[aria-pressed='true'] { background: var(--ink); color: var(--canvas); }
+  .app.with-feed > .command-center, .app.with-feed > main { grid-column: 2; grid-row: 2; border-left: 0; }
+  .app.with-feed[data-center='feed'] > main, .app.with-feed[data-center='chat'] > .command-center { display: none; }
+}
+@media (max-width: 640px) {
+  .pack-shell > .app.with-feed { grid-template-columns: minmax(0, 1fr); }
+  .app.with-feed > :is(.center-switch, .command-center, main) { grid-column: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-row, .stream-tile, .stream-times, .stream-rate strong { animation: none; }
+  .stream-tile[data-going]::after { animation-duration: 4s; }
+}

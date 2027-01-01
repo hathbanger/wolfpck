@@ -1,6 +1,7 @@
-import { keepCardOpen, readTypedAnswer, type TypedAnswer } from '../authority/card-answer.ts'
+import { keepCardOpen, readTypedAnswer, wroteSince, type TypedAnswer } from '../authority/card-answer.ts'
 import { waitsEnd, type ProposedAction } from '../authority/reader.ts'
 import type { Pack } from '../store.ts'
+import { answerStands, byLesson } from '../taught-lessons.ts'
 import { checkApprovalOpen } from '../open-questions.ts'
 import { KitError, scrub, type Principal, type Row } from './contracts.ts'
 import { GithubWriteRejected, repository, repositoryProvider, type RepositoryProvider } from './github-repository.ts'
@@ -160,7 +161,12 @@ async function startApproved(
           ? 'This approval was already used for run ' + row.run + '.'
           : 'This approval was already used. Check the workflow’s runs before asking again.',
       )
-    if (row.card_state !== 'submitted' || !row.answered || JSON.parse(row.answer ?? '{}').answer === declineAnswer)
+    if (
+      row.card_state !== 'submitted' ||
+      !row.answered ||
+      !answerStands(p, row.card) ||
+      JSON.parse(row.answer ?? '{}').answer === declineAnswer
+    )
       throw new KitError('denied', refused)
     return row
   }
@@ -174,7 +180,7 @@ async function startApproved(
       target.branch + ' has moved to ' + target.head.slice(0, 12) + ' since the owner approved this run. Ask again.',
     )
   const read: TypedAnswer | undefined =
-    JSON.parse(row.answer).answer === startAnswer
+    JSON.parse(row.answer).answer === startAnswer && !(byLesson(p, row.card) && wroteSince(p, row.card))
       ? undefined
       : await readTypedAnswer(
           p,

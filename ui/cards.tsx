@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { OwnerHandoff } from './OwnerHandoff'
+import { TeachThis } from './TeachThis'
 import { SettledQuestion } from './SettledQuestion'
 import { ChatReply } from './ChatReply'
 import { InlineText } from './InlineText'
@@ -184,7 +185,9 @@ export function Card({ card: c, pack, packName, agent, resume, maintenance, answ
       context={s.context && <ChatReply text={s.context} before={null} agentReply initiallyExpanded full
         pack={pack} sharedOnly onError={fail} />}
       choices={s.answers || []} labels={s.answerLabels} state={c.state} answer={c.answer?.answer} busy={busy} packMessageBody={s.packMessageBody === true}
-      signIn={s.signIn} notice={s.notice}
+      signIn={s.signIn} notice={s.notice} proposed={s.taught} fromLesson={!!c.answer?.lesson}
+      teach={c.state === 'submitted' && c.answer?.signedIn && !c.answer.lesson && !s.signIn && !s.packMessageBody && !s.sourceBlocker && !s.grant && !s.standing &&
+        <TeachThis pack={pack} card={c.id} name={agent} onError={fail} />}
       maintenance={maintenance} answerNotice={answerNotice} submit={submitAnswer} stop={() => resolveInput('cancelCard')} />
   if (c.kind === 'input')
     return (

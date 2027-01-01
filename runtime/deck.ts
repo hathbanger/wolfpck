@@ -1,3 +1,4 @@
+import { beingChecked } from './answerable.ts'
 import { z } from 'zod'
 import { conversationHasUnconfirmedEffects, settleClearedConversationWork } from './conversation-work.ts'
 import { taskExpired } from './source-context.ts'
@@ -126,7 +127,7 @@ function candidates(p: Pack, forOwner = false) {
         and not exists(select 1 from tasks x where x.root=t.root and x.state in (${busy.map(() => '?').join(',')}))
         and not exists(select 1 from councils c join councils s on s.id=coalesce(json_extract(c.config,'$.series'),c.id)
           where c.id=t.thread and json_extract(s.config,'$.archivedAt') is not null)
-        ${forOwner ? `and not exists(${repairTakenOver}) and not exists(${neverBegan})` : ''}
+        ${forOwner ? `and not ${beingChecked()} and not exists(${repairTakenOver}) and not exists(${neverBegan})` : ''}
       order by t.depth, t.rowid`,
     ...stuck,
     ...busy,
@@ -307,7 +308,7 @@ function supersededWatchCheck(p: Pack, root: string) {
 /** Jobs people start use UUIDs. Jobs Wolfpack starts itself use a digest. */
 export const rootId = z.string().regex(/^[\w-]{8,128}$/)
 
-export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => void = (task) => p.retry(task)) {
+export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => void = (task) => p.retry(task), byItself = false) {
   const id = rootId.parse(root)
   const item = candidates(p).find((r) => r.root === id)
   if (!item) throw Error('This work is no longer waiting on you.')
@@ -323,8 +324,9 @@ export function resumeDeckItem(p: Pack, root: string, retry: (task: string) => v
   retry(item.id)
   p.run("delete from deck_actions where root=? and action='restored'", id)
   p.event(item.thread, item.id, 'system', 'outcome', {
-    text: 'Resumed from Clear the deck.',
+    text: byItself ? 'This job stopped, so Wolfpack started it again.' : 'Resumed from Clear the deck.',
     deckResumed: id,
+    ...(byItself && { resumedItself: true }),
   })
   return true
 }
@@ -398,21 +400,54 @@ export async function sweepDeck(p: Pack, retry: (task: string) => void, linkStat
 const rechecksPerSweep = 2
 const settleFor = 10 * 60_000
 
+const autoResumes = 2
+const resumesPerSweep = 3
+const resumeWithin = 2 * 86_400_000
+
+/**
+ * Presses Resume for the owner on jobs that just stopped. Each job gets two goes; after that it waits in Clear the
+ * deck. Everything that makes the button refuse, such as an open question or an unconfirmed action, holds it back here.
+ */
+export function resumeStopped(p: Pack, retry: (task: string) => void, now = Date.now()) {
+  let resumed = 0
+  for (const job of candidates(p, true)) {
+    if (resumed >= resumesPerSweep) break
+    const root = String(job.root)
+    if (!restartable(p, root, job) || unconfirmed(p, root).length || hasPendingDecision(p, root)) continue
+    const { last, goes } = p.one(
+      `select max(e.at) last,coalesce(sum(json_extract(e.body,'$.resumedItself') is not null),0) goes
+        from events e join tasks t on t.id=e.task where t.root=?`,
+      root,
+    )
+    if (goes >= autoResumes || now - Number(last) > resumeWithin) continue
+    try {
+      resumeDeckItem(p, root, retry, true)
+      resumed++
+    } catch (error) {
+      console.error('Automatic resume:', error instanceof Error ? error.message : 'unexpected error')
+    }
+  }
+  return resumed
+}
+
 /**
  * Resumes stopped jobs whose pull requests have all finished, so the agent can close them or
  * carry on. An earlier denied tool call does not hold one back: the agent sees the same
  * grants as before. Unconfirmed actions, open questions, pauses and spent budgets do.
  */
+/** A stopped job that may start again without its owner, or nothing. */
+function restartable(p: Pack, root: string, job = candidates(p).find((r) => r.root === root)) {
+  const stop = latestStop(p, root)
+  return job && job.depth === 0 && job.state !== 'waiting_for_input' && !automationBlocked(p, root) && !ambiguousDispatch(stop) &&
+    !missingPrerequisite(p, root, stop, false) && !eventBody(stop?.body ?? null).budgetLimit && retryBudgetAvailable(p, root) && toolCallsLeft(p, root) &&
+    !p.rows("select 1 from deck_actions where root=? and action='restored'", root).length &&
+    !p.rows(`select 1 from tasks t where t.id=? and exists(${ideaOf('t')})`, job.id).length &&
+    !p.rows('select 1 from events e join tasks t on t.id=e.task where t.root=? and e.at>? limit 1', root, Date.now() - settleFor).length
+    ? { root, task: String(job.id), thread: String(job.thread) } : undefined
+}
+
 async function recheckMerged(p: Pack, retry: (task: string) => void, linkStates: LinkStates) {
-  const ready = (root: string, job = candidates(p).find((r) => r.root === root)) => {
-    const stop = latestStop(p, root)
-    return job && job.depth === 0 && job.state !== 'waiting_for_input' && !automationBlocked(p, root) && !ambiguousDispatch(stop) &&
-      !missingPrerequisite(p, root, stop, false) && !eventBody(stop?.body ?? null).budgetLimit && retryBudgetAvailable(p, root) && toolCallsLeft(p, root) &&
-      !p.rows("select 1 from deck_actions where root=? and action='restored'", root).length &&
-      !p.rows(`select 1 from tasks t where t.id=? and exists(${ideaOf('t')})`, job.id).length &&
-      !p.rows('select 1 from events e join tasks t on t.id=e.task where t.root=? and e.at>? limit 1', root, Date.now() - settleFor).length
-      ? { root, task: String(job.id), thread: String(job.thread) } : undefined
-  }
+  const ready = (root: string, job?: ReturnType<typeof candidates>[number]) => restartable(p, root, job)
   const jobs = candidates(p).flatMap((r) => {
     if (!ready(r.root, r)) return []
     const pulls = refsIn(pullSources(p, r.root)).filter((ref) => ref.label.startsWith('PR '))

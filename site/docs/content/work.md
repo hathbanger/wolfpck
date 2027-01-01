@@ -25,6 +25,8 @@ Type `/goal` and your brief, or choose **+ → Assign a goal**. The lead can ask
 
 An agent that needs a decision from you keeps going with everything else. Answer whenever you like: it picks up your answer mid-task, or resumes when you reply.
 
+If you'd always give the same answer, choose **Teach this** on the question you answered. That agent uses your answer next time and tells you when it does. **That's it** confirms it, and **Not quite** lets you correct it. Every lesson is in the agent's details, under **Library**.
+
 If you already said the answer, or it's a small choice that's easy to change, the agent doesn't ask. You'll see **Settled without you** in the chat with your own words or the choice it made. Choose **Change this** to overrule it.
 
 ## Asking is approving
@@ -44,4 +46,4 @@ A runbook is a Markdown procedure with typed inputs. Fill in the form, choose an
 ## Keep up without reading everything
 
 - **Pack inbox** (⌘K, then "morning") collects decisions and updates.
-- **Command Center** covers every Pack. Tell **Chief** what you need and it goes to the right team.
+- **Command Center** covers every Pack. Tell **Chief** what you need and it goes to the right team. Beside that chat, a live feed shows what every agent is doing. Select a row to ask Chief about it.

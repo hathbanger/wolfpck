@@ -1,7 +1,8 @@
-import { withoutHowlBackground } from '../howl-background.ts'
+import { withoutAgentBackground } from '../order-background.ts'
 import { chainBriefs, readingLimitedBy } from '../lead-brief.ts'
 import { otherRoutineText, sideOfJob } from '../side-origin.ts'
 import type { Pack } from '../store.ts'
+import { answerStands } from '../taught-lessons.ts'
 import { telegramTaskScope } from '../telegram-owner.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import { decisionLifetime, type OwnerSaid, type ShownCard } from './reader.ts'
@@ -16,7 +17,7 @@ const typed = `json_extract(e.body,'$.ownerHandoff') is null and ${written}`
 // Wolfpack for Chrome adds the page the owner shared, title included, after this marker. It is always last,
 // and a website's words can neither approve an action nor hold one.
 const sharedPage = /^(?:The text between these markers[^\n]*\n)?--- shared from Chrome [\w-]+ ---$/m
-const ownText = (text: string) => withoutHowlBackground(text.split(sharedPage)[0]).trim()
+export const ownText = (text: string) => withoutAgentBackground(text.split(sharedPage)[0]).trim()
 
 const shownLength = 1500
 const elsewhereLength = 30_000
@@ -100,6 +101,8 @@ type Asked = {
   /** The teammate who set that limit. */
   limitedBy?: string
   said: OwnerSaid[]
+  /** Answers a lesson gave and still stands behind. Each counts only for the action on its own card, so nothing that reads `said` sees them. */
+  taught: OwnerSaid[]
 }
 
 /**
@@ -146,7 +149,7 @@ export function ownerRequest(
     )[0]
   const begun = opening ? Number(opening.position) : openedByWolfpack(p, current, composed)
   if (begun === undefined) return
-  const added = p.rows(
+  const addedOrTaught = p.rows(
     `select e.id,e.rowid position,e.at,e.body,e.thread,null card,null version,null scope from conversation_instructions i join events e on e.id=i.event
         where i.task=? and ? and e.author='owner' and not exists(select 1 from hidden_messages where event=e.id)
       union all select e.id,e.rowid,e.at,e.body,e.thread,c.id,c.version,c.scope
@@ -165,6 +168,8 @@ export function ownerRequest(
     JSON.stringify(sides),
   )
 
+  const byLesson = (row: Row) => typeof JSON.parse(row.body).lesson === 'string'
+  const added = addedOrTaught.filter((row) => !byLesson(row))
   const own = new Set([...(opening ? [opening.id] : []), ...added.map((row) => row.id)])
   // Hiding a message takes its permission away. It does not take back a hold, so these include hidden ones.
   const later = p
@@ -178,7 +183,7 @@ export function ownerRequest(
       begun,
       current.thread,
     )
-    .filter((row) => !own.has(row.id))
+    .filter((row) => !own.has(row.id) && !byLesson(row))
   const elsewhere = later.filter((row) => row.thread !== current.thread)
   const names = new RegExp(`(?<!\\d)${about ?? ''}(?!\\d)`)
   let room = elsewhereLength
@@ -242,6 +247,7 @@ export function ownerRequest(
     readOnly: !!limitedBy,
     limitedBy,
     said,
+    taught: addedOrTaught.filter((row) => byLesson(row) && answerStands(p, row.card)).map((row) => message(row).one),
   }
 }
 

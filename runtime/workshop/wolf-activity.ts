@@ -1,3 +1,4 @@
+import { shownState } from '../answerable.ts'
 import { z } from 'zod'
 import { digest, type Pack } from '../store.ts'
 import { scrub } from '../credential-redaction.ts'
@@ -67,10 +68,10 @@ export function wolfActivity(p: Pick<Pack, 'one' | 'rows'>, now: number) {
   }
   for (const r of p.rows(`with recursive paused_branch(id) as (
      select task from task_pauses union select t.id from tasks t join paused_branch b on t.parent=b.id
-   ) select t.owner,t.state,t.id in (select id from paused_branch) held,count(*) total
+   ) select t.owner,${shownState()} state,t.id in (select id from paused_branch) held,count(*) total
    from tasks t join roots r on r.id=t.root join active_threads h on h.id=t.thread
    where r.cancelled=0 and t.state in ('running','queued','awaiting_delivery','waiting_for_input','waiting_for_approval','review_pending','waiting_for_teammate','waiting_for_event')
-   group by t.owner,t.state,held`)) {
+   group by 1,2,3`)) {
     const s = get(r.owner)
     if (r.state === 'running') s.running += r.total
     else if (r.held) s.paused += r.total

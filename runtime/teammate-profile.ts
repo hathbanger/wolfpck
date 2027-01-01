@@ -4,6 +4,7 @@ import type { Pack } from './store.ts'
 import { scrub, type Principal } from './toolkit/contracts.ts'
 import { recordAccess } from './toolkit/access.ts'
 import { listedSource, rememberSources } from './source-context.ts'
+import { noteInstructed } from './taught-stops.ts'
 
 const profileText = z
   .string()
@@ -31,15 +32,22 @@ export function saveTeammateProfile(
 ) {
   p.one('select id from active_agents where id=?', member)
   const current = p.rows('select * from teammate_profiles where member=?', member)[0]
+  const next = {
+    specialties: profileText.parse(specialties ?? current?.specialties ?? ''),
+    ownership: profileText.parse(ownership ?? current?.ownership ?? ''),
+    description: profileText.parse(details.description ?? current?.description ?? ''),
+    dayToDay: profileText.parse(details.dayToDay ?? current?.dayToDay ?? ''),
+  }
+  if (Object.entries(next).some(([field, text]) => text !== (current?.[field] ?? ''))) noteInstructed(p, member)
   p.run(
     `insert into teammate_profiles(member,specialties,ownership,description,dayToDay) values(?,?,?,?,?)
      on conflict(member) do update set specialties=excluded.specialties,ownership=excluded.ownership,
        description=excluded.description,dayToDay=excluded.dayToDay`,
     member,
-    profileText.parse(specialties ?? current?.specialties ?? ''),
-    profileText.parse(ownership ?? current?.ownership ?? ''),
-    profileText.parse(details.description ?? current?.description ?? ''),
-    profileText.parse(details.dayToDay ?? current?.dayToDay ?? ''),
+    next.specialties,
+    next.ownership,
+    next.description,
+    next.dayToDay,
   )
 }
 

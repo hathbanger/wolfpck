@@ -4,6 +4,7 @@ import { allowedSources } from './toolkit/sources.ts'
 import { KitError, type Principal, type Row } from './toolkit/contracts.ts'
 import { explainRefusal, type PressRefusal } from './pr-refusals.ts'
 import type { Pack } from './store.ts'
+import { endStop, noteStop, repairOf } from './taught-stops.ts'
 import { careRecord, observeCare, setCare } from './apps/watch-care.ts'
 import { heldRepairNeed, noteAsked } from './apps/repair-restarts.ts'
 import { ownerSetsMerge } from './apps/pr-finish.ts'
@@ -43,6 +44,7 @@ export function startPullRequestCare(p: Pack, id: string, revision: string) {
     if (snapshot.kind !== 'pull_request' || snapshot.state !== 'OPEN') return false
     watchOwner(p, watch)
     setCare(p, watch, snapshot, true)
+    endStop(p, repairOf(id))
     noteAsked(p, watch.url)
     return true
   })
@@ -55,6 +57,7 @@ export function stopPullRequestCare(p: Pack, id: string, revision: string) {
     const care = careRecord(p, id)
     if (!watch || watch.status !== 'watching' || !care || watchControlRevision(watch) !== revision) return false
     setCare(p, watch, watchObservation(p, watch).snapshot, false)
+    noteStop(p, repairOf(id))
     if (watch.consent) {
       ownerSetsMerge(p, id, false)
       recordMergeDecision(p, id)

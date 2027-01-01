@@ -32,6 +32,8 @@ export function chatEvents({ shell, compose }: { shell: ShellState; compose: Com
         !(e.kind === 'upload' && e.body.captionEvent) &&
         !forwardedIds.has(e.id) &&
         !e.body.heldReceipt &&
+        // The card shows this answer, and the owner didn't type it.
+        !e.body.lesson &&
         !(e.body.draft && e.sent_task) &&
         !editedRequests.has(e.id) &&
         !((e.kind === 'report' || (e.kind === 'outcome' && e.body.pair)) && consultTasks.has(e.task)),

@@ -14,6 +14,7 @@ import { userInfo } from 'node:os'
 import { basename, dirname, extname, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import type { Pack } from './store.ts'
+import { notePackInstructed } from './taught-stops.ts'
 
 const modes = z.enum(['none', 'inline', 'file'])
 export type PackWorkspace = {
@@ -233,6 +234,9 @@ export function resolveWorkspace(raw: unknown, packsDir: string, managed?: { pat
 
 export function saveWorkspace(p: Pack, name: string, settings: PackWorkspace, creation?: string) {
   p.tx(() => {
+    const before = storedWorkspace(p)
+    const told = (workspace: PackWorkspace) => JSON.stringify(Object.values(instructionFields(workspace)))
+    if (told(before) !== told(settings)) notePackInstructed(p)
     p.run('UPDATE pack SET name=?', name)
     p.run(
       'UPDATE pack_workspace SET homebase=?,instructionMode=?,instructionText=?,instructionFile=?,location=?,repository=? WHERE id=1',
