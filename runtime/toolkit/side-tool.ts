@@ -1,3 +1,5 @@
+import { checksOn } from '../side-checks.ts'
+import { requestSideCheck } from './side-check.ts'
 import { feedbackNote, remindFeedback } from '../apps/merge-queue.ts'
 import { sharedBy, sharedName, takeTurn, type Shared } from '../side-turns.ts'
 import { pausedBy } from '../paused-jobs.ts'
@@ -24,6 +26,13 @@ const minute = 60_000
 /** Before a call changes anything: what a side session has not read yet, and whose turn it is. Only a turn takes time. */
 export function holdForSide(inv: InvokeState): boolean | Promise<boolean> {
   const { p, c, tool, a, key } = inv
+  if (
+    c.side === 'side' &&
+    !c.sideCheckRequest &&
+    tool === 'computer.run' &&
+    p.rows("select 1 from side_checks where run=? and state='pending'", c.run).length
+  )
+    throw new KitError('conflict', 'A check is already scheduled. End this step before running another command.')
   const held = holdChange(p, c, tool, a, key)
   if (held) Object.assign(inv.result, held)
   if (held) return true
@@ -218,8 +227,26 @@ function fromMain(inv: InvokeState): [Row, string] {
         'This job has its own fixed assignment, so it cannot start a side session.',
         'context',
       )
-    const { side, existing } = startSide(p, currentTask(inv) as never, {
-      goal: need(a.goal, 'goal'),
+    const origin = currentTask(inv)
+    const goal = need(a.goal, 'goal')
+    // A provider can repeat a tool call when its first response is lost. Subject deduplication
+    // already covers named work. Also protect an unnamed goal from the same chat request.
+    if (!a.subject && checksOn(p, c.member)) {
+      const known = p.rows(
+        "select * from side_sessions where origin=? and parent=? and member=? and kind='work' and goal=? and subject is null order by created desc limit 1",
+        origin.id,
+        c.session,
+        c.member,
+        goal,
+      )[0] as SideSession | undefined
+      if (known)
+        return [
+          { ...brief(inv, known), existing: true },
+          'This request already has a quest for that goal. Read its record.',
+        ]
+    }
+    const { side, existing } = startSide(p, origin as never, {
+      goal,
       subject: a.subject,
       brief: a.brief,
     })
@@ -288,6 +315,9 @@ async function fromSide(inv: InvokeState): Promise<[Row, string]> {
   const { p, c, a } = inv
   const side = sideOfThread(p, c.session)!
   const task = sideTask(p, side)
+  if (a.action === 'check') return requestSideCheck(inv, side)
+  if (p.rows('select 1 from side_checks where run=?', c.run).length)
+    throw new KitError('conflict', 'A check is already scheduled. End this step to receive its result.')
   if (a.action === 'wait') {
     const missing = need(a.missing, 'missing')
     const wanted = conditionsOf(need(a.conditions as Row[] | undefined, 'conditions'))
@@ -315,6 +345,8 @@ async function fromSide(inv: InvokeState): Promise<[Row, string]> {
 }
 
 export async function sideTool(inv: InvokeState) {
+  if (inv.a.check !== undefined && inv.a.action !== 'check')
+    throw new KitError('failed', 'Use check only with action check.')
   const [data, summary] = inv.c.side === 'side' ? await fromSide(inv) : fromMain(inv)
   inv.result.data = data
   inv.result.summary = summary

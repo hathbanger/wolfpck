@@ -1,3 +1,4 @@
+import { sideCheckSchema } from './side-checks.ts'
 import { sideAnswerSchema } from './side-answers.ts'
 import { messageStartSchema } from './message-starts.ts'
 import { sideGoalSchema, sideKindSchema, sideSchema } from './side-sessions.ts'
@@ -356,6 +357,12 @@ export const migrations: Record<string, Migration> = {
   'side-answers': {
     up(p) {
       p.db.exec(sideAnswerSchema)
+    },
+  },
+  'side-checks': {
+    after: ['side-sessions'],
+    up(p) {
+      p.db.exec(sideCheckSchema)
     },
   },
   'side-quest-reports': {

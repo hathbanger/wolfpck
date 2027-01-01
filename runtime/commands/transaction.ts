@@ -1,3 +1,4 @@
+import { checkMember, setCheckMember } from '../side-checks.ts'
 import { noteInstructed } from '../taught-stops.ts'
 import { byOwner, recordStop } from '../watch-stops.ts'
 import { setSideSessions, sideOfThread, sideSessionsOn } from '../side-sessions.ts'
@@ -207,7 +208,9 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
         return ownerEndsSide(p, uid(a.id), z.enum(['bring_back', 'stop']).parse(a.how))
       case 'sideSessions':
         setSideSessions(p, z.boolean().parse(a.on))
-        return { on: sideSessionsOn(p) }
+        if (a.checkMember !== undefined) setCheckMember(p, z.uuid().nullable().parse(a.checkMember))
+        if (!a.on) setCheckMember(p, null)
+        return { on: sideSessionsOn(p), checkMember: checkMember(p) }
       case 'agentColor':
         p.one('select id from active_agents where id=?', uid(a.id))
         return p.run(

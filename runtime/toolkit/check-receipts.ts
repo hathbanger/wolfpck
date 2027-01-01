@@ -5,6 +5,11 @@ import { gitDirectories, runCommand, type CommandWorkspace } from './computer.ts
 import { scrub, type Row } from './contracts.ts'
 import { webkitBlocker } from './webkit-check.ts'
 
+// Invoke the compiler directly. A successful package script called "check" might only print a message.
+export const typecheckArgs = ['--noEmit', '--noCheck', 'false', '--extendedDiagnostics'] as const
+const compilerCheck = (command: string, args: string[]) =>
+  command === 'tsc' && args.length === typecheckArgs.length && typecheckArgs.every((arg, i) => args[i] === arg)
+
 const runners = new Set([
   'pytest',
   'tox',
@@ -93,6 +98,9 @@ export function recordCheck(
   ].join(' ')
   if (scrub(command) !== command) return
   const ranNothing = /^(?:ℹ|#) tests 0\s*$|\bno tests? (?:ran|found|files found)\b/im.test(check.output)
+  const compilerRan =
+    !compilerCheck(check.command, check.args) ||
+    (/^Files:\s+[1-9]\d*\s*$/m.test(check.output) && /^Check time:\s+[0-9.]+s\s*$/m.test(check.output))
   const settled = check.before && check.before === check.after
   p.run(
     'insert or ignore into check_receipts(invocation,command,project,result,files) values(?,?,?,?,?)',
@@ -103,7 +111,7 @@ export function recordCheck(
       ? 'unverified'
       : check.exitCode !== 0
         ? 'failed'
-        : settled && !ranNothing
+        : settled && !ranNothing && compilerRan
           ? 'passed'
           : 'unverified',
     settled ? check.after! : null,

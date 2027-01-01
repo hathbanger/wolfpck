@@ -145,3 +145,26 @@ test('current advice follows the review queue even when the selected period stil
   assert.equal(current.feedbackQueue.reviewable, 1)
   assert.match(render(current, journal), /Review a repeated problem/)
 })
+
+test('side quests compare goals separately from checks and keep early stops visible', (t) => {
+  const { week, html } = sample(t)
+  Object.assign(week.quests[0], {
+    started: 4,
+    met: 1,
+    unmet: 1,
+    stopped: 1,
+    open: 1,
+    checks: 2,
+    passed: 1,
+    unverified: 1,
+    overlapping: 1,
+    answered: 1,
+  })
+  Object.assign(week.quests[1], { started: 2, met: 1, stopped: 1 })
+  const page = html()
+  assert.match(page, /1 of 4 quests met the goal/)
+  assert.match(page, /Stopped<\/th><td>1<\/td><td>1/)
+  assert.match(page, /Unverified<\/th><td>1<\/td><td>0/)
+  assert.match(page, /Cited in a verified return<\/th><td>0/)
+  assert.match(page, /A reply followed before the command ended in 1 of those cases/)
+})

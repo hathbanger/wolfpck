@@ -1,3 +1,5 @@
+import { unreadBeforeCheck } from '../../side-news.ts'
+import { sideOfThread } from '../../side-sessions.ts'
 import { turnOf } from '../side-tool.ts'
 import { takeTurn } from '../../side-turns.ts'
 import type { ToolHandler } from './index.ts'
@@ -8,7 +10,7 @@ import { verifyDesktop } from '../desktop-proof.ts'
 import { homeSource } from '../coding/local.ts'
 import { checkProjectDirectoryScope, inspectRepository } from '../github-repository.ts'
 import { ownWorktree } from '../../own-worktree.ts'
-import { forgetWorktree,giveWorktree,otherHolders } from '../../worktree-jobs.ts'
+import { forgetWorktree,giveWorktree,hasOwnWorktree,otherHolders } from '../../worktree-jobs.ts'
 import { watchInnerRepositories } from '../inner-repositories.ts'
 import { finishedElsewhere,gitDirectories,runCommand,type CommandWorkspace } from '../computer.ts'
 import { remoteCheck } from '../../extensions/registry.ts'
@@ -483,11 +485,13 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
           const mayWrite = !held && canEditWorkspace(inv.p,inv.c)
           if (patch && !mayWrite) deny()
           // While another chat of this agent has the homebase, a side session's command can read it and not write.
-          reading = !patch && mayWrite ? await takeTurn(turnOf(inv,'homebase',true),'homebase') : undefined
+          reading = !patch && (mayWrite || inv.c.sideCheckRequest) ? await takeTurn(turnOf(inv,'homebase',true),'homebase') : undefined
+          if (reading && inv.c.sideCheckRequest)
+            throw new KitError('stale','Another chat holds the checkout. Wait for the homebase before checking it.')
           access(inv.p,inv.c,t)
           const writable = mayWrite && !reading
           // Path limits on this agent cannot be enforced without the sandbox, so they keep it on.
-          const full = !patch && writable && !excluded.length && fullAccessRun(inv.p,inv.c)
+          const full = !inv.c.sideCheckRequest && !patch && writable && !excluded.length && fullAccessRun(inv.p,inv.c)
           workspace = {root,excluded,readOnly:!writable,...(writable && {gitDirs:await gitDirectories(root)}),...(full && {full})}
         } else {
           for (const file of inv.a.files) {
@@ -555,9 +559,19 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
       }) : ''
       const check = !patch && !commandHeld(inv.p,inv.c.root) && inv.c.actor === 'agent' && workspace && isCheck(inv.a.command,inv.a.args ?? []) ? workspace : undefined
       const before = check && await projectFiles(check,inv.signal)
-      const elsewhere = check && !inv.a.stdin && !workspace?.full
+      const elsewhere = check && !inv.c.sideCheckRequest && !inv.a.stdin && !workspace?.full
         ? await remoteCheck(inv.p,{root:check.root,command:inv.a.command,args:inv.a.args ?? [],excluded:check.excluded.length>0},inv.signal)
         : undefined
+      // Keep the homebase turn through command exit. Recheck synchronously after async setup, right at spawn.
+      const beforeSpawn = inv.c.sideCheckRequest ? () => {
+        inv.signal.throwIfAborted()
+        access(inv.p,inv.c,'computer.run')
+        const side = sideOfThread(inv.p,inv.c.session)
+        if (!workspace || hasOwnWorktree(inv.p,inv.c.member,workspace.root))
+          throw new KitError('stale','The checkout changed before launch. Inspect the intended worktree first.')
+        if (!side || side.stage !== 'open' || unreadBeforeCheck(inv.p,side))
+          throw new KitError('stale','The quest changed before launch. Read the new instructions first.')
+      } : undefined
       const inner = workspace && !workspace.readOnly && !workspace.full && !elsewhere && !miss
         ? await watchInnerRepositories(workspace.root,workspace.gitDirs) : undefined
       if (inner) workspace!.inner = inner.found
@@ -566,7 +580,7 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         ? {command:'git',stdout:'',stderr:scrub(miss.hint!),exitCode:1,truncated:false,log:undefined}
         : patch
         ? await runCommand('git',['apply','--recount','--whitespace=nowarn','-'],diff,inv.signal,[],workspace)
-        : await runCommand(inv.a.command,inv.a.args ?? [],inv.a.stdin ?? '',inv.signal,files,workspace,buildOutput(inv.p,inv.c.run)))().finally(async () => { innerNote = await inner?.finish() ?? '' })
+        : await runCommand(inv.a.command,inv.a.args ?? [],inv.a.stdin ?? '',inv.signal,files,workspace,buildOutput(inv.p,inv.c.run),beforeSpawn))().finally(async () => { innerNote = await inner?.finish() ?? '' })
       if (source) {
         access(inv.p,inv.c,'source.read')
         getSource(inv.p,inv.c,source.id,true)
@@ -595,6 +609,11 @@ export async function computerRunTool(inv: InvokeState): Promise<void> {
         +(workspace && data.exitCode!==0 ? githubSignInHint(inv.a.command,output,data.exitCode,inv.a.args) : '')
         +(patch || webkit || elsewhere || workspace?.full || noMatches ? '' : worktreeHint(output)
           || (data.exitCode!==0 ? commandPermissionHint(data.log?.stderr ?? data.stderr) : ''))
+      if (inv.c.sideCheckRequest && inv.result.outcome==='ok' &&
+        !inv.p.rows("select 1 from check_receipts where invocation=? and result='passed'",inv.key).length) {
+        inv.result.outcome='partial'
+        inv.result.summary += '. Check unverified. Confirm tests ran and the same project files were present before and after.'
+      }
       inv.result.summary += innerNote
       if (reading) inv.result.summary += `. ${reading} is using the homebase checkout, so this could not write there. To write, wait for {"on":"turn","what":"homebase"} with work.side.`
       inv.result.provenance = workspace && source ? [source.id] : inv.a.files?.map((f:Row)=>inv.a.source+'/'+f.path+'#'+f.hash) ??

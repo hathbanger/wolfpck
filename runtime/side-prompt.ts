@@ -1,3 +1,4 @@
+import { checkNotice, checksOn } from './side-checks.ts'
 import { bodyOfReturn, canShowAnswer, changedBy, lastWords, returnsPrompt } from './side-returns.ts'
 import { runRevoked, toolRevoked } from './side-calls.ts'
 import { teamUpdate } from './side-teammates.ts'
@@ -39,6 +40,7 @@ function memory(p: Pack, side: SideSession) {
   )[0]
   const { outcome, learned, failed, open, refused } = report ? JSON.parse(report.body) : {}
   return {
+    lastCheck: checkNotice(p, side),
     ...(report && {
       lastReport: {
         outcome: clip(outcome, 1000),
@@ -167,5 +169,8 @@ const starting =
 export const sideGuidance = (p: Pack, thread: string) =>
   sideSessionsOn(p) && !sideOfThread(p, thread) && p.rows('select 1 from app_threads where id=?', thread).length
     ? starting +
+      (checksOn(p, p.one('select owner from app_threads where id=?', thread).owner)
+        ? '\nKeep short and interactive commands here. For an independent build or test that would block this conversation, use work.side start once with a stable subject, goal, acceptance criteria and limits. Reuse an existing quest for that work. Leave the chat available while it runs, and report the verified result here.'
+        : '') +
       ' A verified return can appear directly in this chat. Put the actual work and limits in the goal. Do not add a separate requirement to prove delivery back here or schedule a poll just to collect it. Preserve any explicit request to verify delivery.'
     : ''

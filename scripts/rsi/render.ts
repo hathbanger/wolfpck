@@ -200,6 +200,41 @@ function usage(s: Period['score']) {
     : coverage
 }
 
+function quests({ quests: [now, prior], days }: Period) {
+  const summary = now.started ? `${n(now.met)} of ${count(now.started, 'quest')} met the goal` : 'No new work quests'
+  const rows = [
+    ['Work quests started', now.started, prior.started],
+    ['Goal met', now.met, prior.met],
+    ['Returned short of the goal', now.unmet, prior.unmet],
+    ['Returned without a grade', now.ungraded, prior.ungraded],
+    ['Stopped', now.stopped, prior.stopped],
+    ['Still open', now.open, prior.open],
+  ]
+  const checks = [
+    ['Requested', now.checks, prior.checks],
+    ['Passed on unchanged files', now.passed, prior.passed],
+    ['Cited in a verified return', now.cited, prior.cited],
+    ['Failed', now.failed, prior.failed],
+    ['Unverified', now.unverified, prior.unverified],
+    ['Skipped before launch', now.skipped, prior.skipped],
+    ['Cancelled', now.cancelled, prior.cancelled],
+    ['Outcome unknown', now.unknown, prior.unknown],
+    ['Pending or running', now.active, prior.active],
+  ]
+  const table = (title: string, items: (string | number)[][]) =>
+    `<table><thead><tr><th>${title}</th><th>Now</th><th>Previous</th></tr></thead><tbody>${items.map(([label, a, b]) => `<tr><th scope="row">${label}</th><td>${n(Number(a))}</td><td>${n(Number(b))}</td></tr>`).join('')}</tbody></table>`
+  return `<details class="fold" data-panel="quests">
+    <summary><span>Side quests <small>Last ${windowLabel(days)}</small></span><span>${summary}</span></summary>
+    <div class="inside">
+      <p>Each work quest counts once, when it started. An early recall can leave the goal unmet. Ideas are excluded.</p>
+      ${table('Quest outcomes', rows)}
+      <h3>Managed checks</h3>
+      ${now.checks || prior.checks ? `<p>Each request counts once, even if it never ran. A passing check earns a citation only when a verified return names its command receipt.</p>${table('Check outcomes', checks)}` : '<p>No managed checks requested in either period.</p>'}
+      ${now.overlapping ? `<p>During ${count(now.overlapping, 'finished command')}, you wrote in the main DM. A reply followed before the command ended in ${n(now.answered)} of those cases.</p>` : ''}
+    </div>
+  </details>`
+}
+
 function repairs({ days, score: s, previous: b, queue, predictions: f, conflictHolds }: Period) {
   return `<details class="fold" data-panel="repairs">
     <summary><span>GitHub repairs <small>Last ${windowLabel(days)}</small></span><span>${s.jobs ? `${n(s.actions)} of ${count(s.jobs, 'round')} changed GitHub` : 'No repair rounds recorded'}</span></summary>
@@ -308,7 +343,7 @@ export function render(report: Evaluation, j: Journal) {
       ${jobs(p)}
       <div class="pair">${feedbackPanel(p.feedback, report.sources, report.feedbackQueue)}${repeatPanel(p, report.sources)}</div>
       <div class="caption">Compared with the previous ${windowLabel(p.days)}. Counts can change as jobs finish.</div>
-      <h2 class="more">More detail</h2>${repairs(p)}
+      <h2 class="more">More detail</h2>${quests(p)}${repairs(p)}
     </section>`,
       )
       .join('')}

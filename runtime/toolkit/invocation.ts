@@ -127,6 +127,13 @@ export function beginInvocation(start: InvocationStart, allowance: ReturnType<ty
     'queued',
     allowance,
   )
+  if (c.sideCheckRequest && t === 'computer.run')
+    p.run(
+      "update side_checks set invocation=? where request=? and run=? and state='running'",
+      key,
+      c.sideCheckRequest,
+      c.run,
+    )
   recordInvocationScope(p, c, t, input, key)
   const saveCommandLog = (log: CommandLog | undefined) => {
     if (!log || c.actor !== 'agent') return {}

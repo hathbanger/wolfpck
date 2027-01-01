@@ -1,3 +1,4 @@
+import { finishInterruptedChecks } from './side-checks.ts'
 import { noteRestart } from './restart-recovery.ts'
 import { defaultPackColor } from './pack-colors.ts'
 import { recoverSwarmWaits } from './swarm-state.ts'
@@ -9,6 +10,7 @@ import { join } from 'node:path'
 import type { Pack } from './store.ts'
 
 export function recoverInterruptedWork(p: Pack, name?: string) {
+  finishInterruptedChecks(p)
   p.run("update kit_coding set state='check connection' where state='starting'")
   p.run("update kit_activity set outcome='cancelled',finished=? where outcome='queued'", Date.now())
   p.run("update kit_receipts set result='unknown' where kind='browser.verify' and result='running'")

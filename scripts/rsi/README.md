@@ -60,3 +60,23 @@ Historical replay uses only checks available before assignment, approximated by 
 The server-side trial is separate from the local evaluator. An eligible automated repair or behavior review gets a stable half split by repository and PR. The treatment adds a short prerequisite reminder. Owner requests, Workshop verification and escalation strategies never receive advice or initiate enrollment. Existing permissions, checks and review rules apply in both arms. Every later repair round on an enrolled PR stays in its arm for accounting, including escalations and retests, even if warnings turn off or the revision changes. Every new round retains an observation signature. The server records the commit it actually pushed. Two complete green observations at least 24 hours apart on that commit, with zero open threads and no newer repair, count as sustained evidence. A quickly merged PR may lack that evidence.
 
 Incomplete usage holds new assignments to the experiment. After ten distinct PRs per arm per Pack, the server stops this trial version if either action rate or sustained verification falls by more than ten percentage points, or measured uncached input per PR with an action rises by more than 25%. These are provisional harm limits. There is no automatic promotion. Review paired evals, independent PR counts, cost coverage, later regressions and Workshop verification before expanding a trial.
+
+## Side quests and managed checks
+
+Open **More detail → Side quests**. The first table groups work quests by when they started. Each one counts once, with its current outcome. A quest brought back early may be short of its goal. Only a verified return counts as met. Ideas stay out of these counts.
+
+The second table groups managed checks by request time. A pass requires exit zero and a passing project receipt with matching file fingerprints before and after the command. **Cited in a verified return** counts the passing checks whose invocation IDs appear in the evidence of a verified quest report. A reply during a check measures whether the main chat responded before the command finished. It says nothing about whether the reply solved the problem. Inspect failed and unverified checks in the quest record before adding a regression case.
+
+### Enable a pilot
+
+Pick one member of a Pack where side quests are already on. An admin can use the member ID from `wolfpackctl agent list --pack PACK` and the existing side session command.
+
+```sh
+wolfpackctl run sideSessions --pack PACK --json-args '{"on":true,"checkMember":"MEMBER_UUID"}'
+```
+
+To stop the pilot while leaving side quests enabled, send the same command with `"checkMember":null`. Turning off side quests clears the selection. This setting grants no tools.
+
+The selected wolf can split an independent goal into a work quest with `work.side`. For a long check it can end a quest step with `{"action":"check","check":"typecheck"}` for Wolfpack’s independent TypeScript compiler with `--noEmit --noCheck false --extendedDiagnostics` or `{"action":"check","check":{"tests":["tests/example.test.ts"]}}` for up to eight named Node test files. The pilot allows one check per step and three per quest. Typechecking needs the native TypeScript 7 package in the Wolfpack host installation, outside the project. Its version may differ from the project’s own compiler. Without that independent installation, the check reports a setup problem. Routines, idea sessions, read-only tasks and wolves with a separate assigned worktree are excluded.
+
+After the model yields, the host uses the quest's existing tool budget, command timeout and local workspace sandbox. The command occupies the quest's worker slot. The main conversation remains available. Steering before launch skips the command. Steering during a run arrives with its receipt in the next step. Stop cancels a running check. An interrupted launch with no receipt remains unknown. Inspect the work before any retry. The quest cannot start another managed check after an unknown outcome.

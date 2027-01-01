@@ -23,6 +23,8 @@ export type Principal = {
   toolQuery?: string
   resident?: boolean
   side?: 'main' | 'side'
+  /** Host-only link to a single check requested by this side session. */
+  sideCheckRequest?: string
   /** Its own job in a side session that only answers and rests. */
   idea?: boolean
   /** Set for every job in an Oracle's store. It decides alone what that job may use. */

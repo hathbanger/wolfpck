@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { runRevoked } from './side-calls.ts'
+import { runRevoked, toolRevoked } from './side-calls.ts'
 import type { GoalCheck } from './side-goal.ts'
 import { chatMessage } from './side-origin.ts'
 import { currentWait, endedAs, followed, sideState, sideTask, type SideSession } from './side-sessions.ts'
@@ -82,9 +82,18 @@ function save(
 /** Before the check: what it names as evidence has to be its own. */
 export function checkEvidence(p: Pack, side: SideSession, report: SideReport) {
   if (side.closed) throw new KitError('stale', 'This side session has ended.')
-  const proven = named(p, side, report.evidence ?? [])
-  const unproven =
-    report.evidence?.filter((id) => !proven.some((call) => call.id === id && call.outcome === 'ok')) ?? []
+  // Scheduling work is not evidence that the command succeeded.
+  const proven = report.evidence?.length
+    ? p.rows(
+        `select a.id from side_calls c join kit_activity a on a.id=c.invocation
+      where c.side=? and c.invocation in (select value from json_each(?)) and c.outcome='ok'
+        and not exists(select 1 from side_checks j where j.request=c.invocation)
+        and not (${runRevoked('a.run')} or ${toolRevoked('a.tool', 'a.member')})`,
+        side.id,
+        JSON.stringify(report.evidence),
+      )
+    : []
+  const unproven = report.evidence?.filter((id) => !proven.some((call) => call.id === id)) ?? []
   if (unproven.length)
     throw new KitError(
       'failed',

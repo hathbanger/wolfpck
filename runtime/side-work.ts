@@ -1,3 +1,4 @@
+import { cancelSideCheck, checkOfStep } from './side-checks.ts'
 import { noteTold, passFeedback } from './apps/merge-queue.ts'
 import { continueWithQuestions } from './side-teammates.ts'
 import { continuesItself } from './run-stops.ts'
@@ -234,6 +235,10 @@ export function settleSide(p: Pack, side: SideSession, t: Row, text: string, now
     p.finish(t, unread ? 'queued' : 'completed')
     if (!unread) rest(p, current, now)
   } else if (current.stage === 'returning') closeReturned(p, current, t, text, now)
+  else if (checkOfStep(p, t)) {
+    // A check uses the current step's grants and tool budget. Resume once, with its receipt and any steering together.
+    p.finish(t, 'queued')
+  }
   // Something arrived after its last look. It goes on instead of closing over an unread message.
   else if (reported && !hasNews(p, current)) closeReturned(p, current, t, text, now)
   else {
@@ -590,8 +595,10 @@ export function steerSide(p: Pack, side: SideSession, author: string, steer: Ste
 /** The main session stops it. A running step may be in the middle of a change, so that ends first and is recorded. */
 export function endSide(p: Pack, side: SideSession, now = Date.now()) {
   if (side.closed) return
-  if (sideTask(p, side).state === 'running') p.run("update side_sessions set stage='stopping' where id=?", side.id)
-  else stopSide(p, side, stopped, now)
+  if (sideTask(p, side).state === 'running') {
+    p.run("update side_sessions set stage='stopping' where id=?", side.id)
+    cancelSideCheck(p, side.id)
+  } else stopSide(p, side, stopped, now)
 }
 
 const answerWithin = 10 * 60_000

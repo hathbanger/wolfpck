@@ -1,6 +1,6 @@
 import { sideOfThread, type SideSession } from './side-sessions.ts'
 import { chatMessage, openedSide, otherRoutineText, ownerUpdate } from './side-origin.ts'
-import { messageToSide } from './side-waits.ts'
+import { messageToSide, unopenedFiles } from './side-waits.ts'
 import type { Pack } from './store.ts'
 import type { Principal, Row } from './toolkit/contracts.ts'
 
@@ -43,6 +43,15 @@ function fitting(rows: Row[], room: number) {
   let used = 0
   const over = rows.findIndex((row, at) => (used += String(row.text ?? '').length) > room && at > 0)
   return over < 0 ? rows : rows.slice(0, over)
+}
+
+// A host action after the provider exits must not mark new steering as read.
+export function unreadBeforeCheck(p: Pack, side: SideSession) {
+  return (
+    fromOwner(p, side, side.seen_owner).length > 0 ||
+    unreadMessages(p, side).length > 0 ||
+    unopenedFiles(p, side.thread)
+  )
 }
 
 /** Everything it has not read, or with onlyNew what this run was not given either. */

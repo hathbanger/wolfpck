@@ -12,6 +12,7 @@ import {
   type Check,
 } from '../../runtime/apps/repair-learning.ts'
 import { collect, type Evidence } from './ledger.ts'
+import { countQuests, questCounts } from './side-quests.ts'
 import { countSignals, signalCounts } from './session-signals.ts'
 import { repairRounds, score, compareTrial, hasTrialSchema, type Round } from '../../runtime/apps/repair-outcomes.ts'
 
@@ -171,6 +172,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
   const windows = [1, 7].map((days) => ({
     days,
     conflictHolds: null as number | null,
+    quests: [questCounts(), questCounts()],
     sessions: [signalCounts(), signalCounts()],
     feedback: [replyCounts(), replyCounts()],
     owners: [
@@ -223,6 +225,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
         for (const [i, total] of owners.entries()) {
           const to = now - i * days * day
           if (replies) countReplies(db, replies, to - days * day, to, window.feedback[i])
+          countQuests(db, to - days * day, to, window.quests[i])
           countSignals(db, to - days * day, to, window.sessions[i])
           const row = ownerJobs(db, to - days * day, to)
           total.jobs += row.jobs
@@ -236,7 +239,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
     }
   }
   if (!sources) throw Error('No Pack databases found.')
-  const periods = windows.map(({ days, owners, conflictHolds, sessions, feedback }) => {
+  const periods = windows.map(({ days, owners, conflictHolds, sessions, feedback, quests }) => {
     const start = now - days * day,
       active = all.filter((r) => r.at >= start)
     const eligible = baseline.filter((x) => x.at >= start)
@@ -250,6 +253,7 @@ export function evaluate(packs: string, now = Date.now(), evidence?: Evidence) {
       owners,
       conflictHolds,
       sessions,
+      quests,
       feedback,
       score: score(active),
       previous: score(all.filter((r) => r.at >= start - days * day && r.at < start)),

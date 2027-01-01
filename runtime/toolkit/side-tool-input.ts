@@ -24,8 +24,29 @@ export type WakeOn = z.infer<typeof wakeOnInput>
 
 const line = z.string().trim().min(1).max(1000)
 
+// The host supplies the executable and flags. No shell, environment, globs or working directory from the model.
+export const sideCheck = z.union([
+  z.literal('typecheck'),
+  z.strictObject({
+    tests: z
+      .array(
+        z
+          .string()
+          .max(220)
+          .regex(/^tests\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.test\.ts$/),
+      )
+      .min(1)
+      .max(8),
+  }),
+])
+
 export const sideInput = {
-  action: z.enum(['start', 'list', 'read', 'message', 'wait', 'return']),
+  action: z.enum(['start', 'list', 'read', 'message', 'wait', 'check', 'return']),
+  check: sideCheck
+    .optional()
+    .describe(
+      'Only in an enabled work quest. Use action check for the host TypeScript compiler or named Node tests. End this step and inspect the receipt on wake.',
+    ),
   id: z.uuid().optional().describe('The side session'),
   goal: line
     .optional()

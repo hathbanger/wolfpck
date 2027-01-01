@@ -76,6 +76,13 @@ const kept = (value: unknown, limit: number) => {
   return { text: text.slice(0, limit), cut: text.length > limit }
 }
 
+function checkState(outcome: string, exit: unknown) {
+  if (outcome === 'ok' && exit === 0) return 'passed'
+  if (outcome === 'stale' || outcome === 'denied') return 'skipped'
+  if (outcome === 'cancelled' || outcome === 'unknown') return outcome
+  return outcome === 'partial' ? 'unverified' : 'failed'
+}
+
 export function recordSideCall(
   p: Pack,
   c: Principal,
@@ -92,20 +99,34 @@ export function recordSideCall(
   if (!task) return
   const input = kept(call.input, inputLimit)
   const result = kept(call.result.data, resultLimit)
-  p.run(
-    'insert or ignore into side_calls(invocation,side,task,tool,effect,input,result,cut,outcome,summary,at) values(?,?,?,?,?,?,?,?,?,?,?)',
-    call.id,
-    side.id,
-    task,
-    call.tool,
-    changes(call.tool, (call.input ?? {}) as Row) ?? null,
-    input.text,
-    result.text,
-    Number(input.cut) + 2 * Number(result.cut),
-    call.result.outcome,
-    scrubSource(call.result.summary),
-    call.at,
-  )
+  p.tx(() => {
+    p.run(
+      'insert or ignore into side_calls(invocation,side,task,tool,effect,input,result,cut,outcome,summary,at) values(?,?,?,?,?,?,?,?,?,?,?)',
+      call.id,
+      side.id,
+      task,
+      call.tool,
+      changes(call.tool, (call.input ?? {}) as Row) ?? null,
+      input.text,
+      result.text,
+      Number(input.cut) + 2 * Number(result.cut),
+      call.result.outcome,
+      scrubSource(call.result.summary),
+      call.at,
+    )
+    if (c.sideCheckRequest && call.tool === 'computer.run') {
+      const exit = (call.result.data as Row | null)?.exitCode
+      const state = checkState(call.result.outcome, exit)
+      p.run(
+        "update side_checks set finished=?,state=?,exit_code=? where request=? and invocation=? and state='running'",
+        call.at,
+        state,
+        Number.isInteger(exit) ? exit : null,
+        c.sideCheckRequest,
+        call.id,
+      )
+    }
+  })
 }
 
 /** After it closes, inputs and results go when the toolkit's other results do. What was called stays. */

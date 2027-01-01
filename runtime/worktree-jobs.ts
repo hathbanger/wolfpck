@@ -22,6 +22,10 @@ const open = (p: Pack, member: string, root: string) =>
         !['completed', 'cancelled', 'failed', 'blocked', 'interrupted'].includes(state) || continuesItself(p, id),
     )
 
+// A homebase-only check cannot prove the contents of a checkout given to this agent.
+export const hasOwnWorktree = (p: Pack, member: string, homebase: string) =>
+  p.rows(given + ' limit 1', member, homebase).length > 0
+
 /** How many other open jobs of this agent were given its worktree. */
 export const otherHolders = (p: Pack, at: Holder) =>
   new Set(

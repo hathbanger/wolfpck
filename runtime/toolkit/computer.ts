@@ -1,3 +1,4 @@
+import { stageCompiler } from './side-compiler.ts'
 import { yieldToServer } from '../agent-priority.ts'
 import { browserCache, commandPolicy, run, type LinuxPolicy } from '../sandbox.ts'
 import { watchBuildOutput, type BuildOutput } from '../issue-builder-view.ts'
@@ -129,6 +130,7 @@ export async function runCommand(
   files: { path: string; body: string }[] = [],
   workspace?: CommandWorkspace,
   output?: BuildOutput,
+  beforeManagedCheck?: () => void,
 ) {
   signal.throwIfAborted()
   const setup = commandSetupError(!!workspace)
@@ -139,14 +141,15 @@ export async function runCommand(
       'Choose an executable by name from computer.tools.',
     )
   const linux = process.platform === 'linux'
+  const compiler = beforeManagedCheck && command === 'tsc' ? workspace : undefined
   let file = linux ? linuxExecutable(command) : undefined
-  if (!linux) {
+  if (!linux && !compiler) {
     for (const dir of [...directories(), ...(workspace?.full ? ownerDirectories() : [])]) {
       file = await executable(dir, command)
       if (file) break
     }
   }
-  if (!file)
+  if (!file && !compiler)
     throw new KitError(
       'setup_required',
       command + (linux ? ' was not found on the trusted Linux system PATH.' : ' was not found on the desktop host PATH.'),
@@ -156,6 +159,7 @@ export async function runCommand(
     await fs.mkdtemp(join(tmpdir(), 'wolfpack-command-')),
   )
   try {
+    const executableFile = compiler ? await stageCompiler(scratch, compiler.root) : file!
     if (!linux && existsSync('/usr/bin/mktemp')) {
       await fs.mkdir(join(scratch, '.wolfpack-bin'))
       await fs.writeFile(join(scratch, '.wolfpack-bin', 'mktemp'), '#!/bin/sh\nexec /usr/bin/mktemp -p "$TMPDIR" "$@"\n', { mode: 0o500 })
@@ -176,7 +180,7 @@ export async function runCommand(
     const full = !linux && !!workspace?.full
     const policy: string | LinuxPolicy = linux
       ? { backend: 'bubblewrap', workspace: scratch, access: 'write', network: 'offline' }
-      : full ? '' : commandPolicy(file, scratch, workspace, true)
+      : full ? '' : commandPolicy(executableFile, scratch, workspace, true)
     return await new Promise<{
       command: string
       stdout: string
@@ -213,7 +217,8 @@ export async function runCommand(
           detached: true,
           stdio: 'pipe',
       })
-      const child = full ? launch(file!, args) : run(policy, { argv: [file!, ...args], launch })
+      beforeManagedCheck?.()
+      const child = full ? launch(executableFile, args) : run(policy, { argv: [executableFile, ...args], launch })
       yieldToServer(child)
       const stdout: Buffer[] = [],
         stderr: Buffer[] = []
