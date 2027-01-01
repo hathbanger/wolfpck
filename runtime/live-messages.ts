@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { externalEvidenceUrl } from './toolkit/evidence-url.ts'
 import { z } from 'zod'
 import { storedWorkspace } from './pack-config.ts'
+import { alphaProofAnchor } from './proof-source.ts'
 import type { Pack } from './store.ts'
 import {
   layout,
@@ -362,7 +363,11 @@ export function liveMessageView(p: Pack, ids?: string[], since: Record<string, n
     : ids
     ? p.rows(access + ' and (m.id in (select value from json_each(?)) or m.updated>=coalesce((select value from json_each(?) where key=m.thread),0)) order by m.rowid', JSON.stringify(ids), JSON.stringify(since))
     : p.rows(access + ' order by m.rowid')
-  return rows.map((row) => project(p, row, 'desktop'))
+  return rows.map((row) => {
+    if (!row.anchor && row.writer === 'native' && row.app === 'Verification' && row.source?.startsWith('work-proof/'))
+      row.anchor = alphaProofAnchor(p, row) ?? null
+    return project(p, row, 'desktop')
+  })
 }
 function validateActions(p: Pack, body: LiveMessageBody) {
   for (const item of body.actions ?? []) {

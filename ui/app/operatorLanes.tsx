@@ -35,7 +35,7 @@ export function useOperatorLanes({
         }),
       )
     : undefined
-  const watering = wateringActivity(chatTimeline, liveWork, operatorUpdates)
+  const watering = wateringActivity(chatTimeline, liveWork, operatorUpdates, liveMessages, visibleEvents)
   for (const id of watering.byEvent.keys()) operatorUpdates?.delete(id)
   const operatorRuns = operatorLanes(
     chatTimeline,
@@ -81,7 +81,10 @@ export function useOperatorLanes({
     )
   }
   const dockedTask = (task: Row) =>
-    task.state === 'running' && !(task.result && visibleEvents.has(task.result)) && !operatorTasks.has(task.id)
+    task.state === 'running' &&
+    !(task.result && visibleEvents.has(task.result)) &&
+    !operatorTasks.has(task.id) &&
+    !watering.groupedTasks.has(task.id)
   const dockedWork = chatTimeline.flatMap((slot: Row) => {
     const live = slot.kind === 'live_message' ? liveMessages.get(slot.id) : undefined
     const taskId = live?.source?.startsWith('task/') ? live.source.slice(5) : undefined

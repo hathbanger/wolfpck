@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, expect } from '@playwright/test'
+import { defaultPackColor } from '../runtime/pack-colors.ts'
 import { trackConversationWork } from '../runtime/conversation-work.ts'
+import { publishNativeLiveMessage } from '../runtime/live-messages.ts'
 import { Pack } from '../runtime/store.ts'
 
 // Run against an Electron renderer built from this checkout. Only synthetic data and a paused disposable Pack.
@@ -13,7 +15,8 @@ const baseline = process.argv.includes('--baseline')
 const capture = process.env.WOLFPACK_OPERATOR_CAPTURE
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined
 try {
-  const p = new Pack(join(profile, 'packs'), randomUUID(), 'Conversation proof')
+  const id = Array.from({ length: 200 }, () => randomUUID()).find((id) => defaultPackColor(id) === 'sky')!
+  const p = new Pack(join(profile, 'packs'), id, 'Conversation proof')
   const pack = p.id
   p.run('update pack set paused=1')
   const binding = { provider: 'ollama', model: 'fixture' } as const
@@ -53,6 +56,24 @@ try {
   const final=p.event(thread,water,agent.owner,'text',{text:'Release notes reviewed again.',lane:'operator',operator:'Release desk'})
   p.run("update tasks set state='completed' where id=?",water)
   p.event(thread,null,'owner','text',{text:'Keep my copy.',quote:{id:final,author:agent.owner,text:'Release notes reviewed again.'}})
+  function assigned(from: 'Gauge'|'Chief', instruction: string, answer: string) {
+    const root=randomUUID()
+    p.run('insert into roots(id,objective) values(?,?)',root,instruction)
+    const task=p.task(root,agent.owner,thread,instruction,'completed')
+    const origin=p.event(thread,task,'system','text',{
+      text:'Assignment from '+from+'\n\n'+instruction,
+      ...(from==='Chief'?{chiefAssignment:root}:{alphaAssignment:{id:root}}),
+    })
+    if(from==='Gauge') publishNativeLiveMessage(p,'work-proof/'+root,thread,agent.owner,'Verification',
+      {title:'Private receipt for Gauge',summary:'Assignment verified.',status:'succeeded'},origin)
+    const id=p.event(thread,task,agent.owner,'text',{text:answer,executionRevision:1})
+    trackConversationWork(p,thread,task,instruction,origin)
+    return id
+  }
+  const gauge=assigned('Gauge','Verify the release log','The receipt matches the log.')
+  assigned('Chief','Review the failed proposal','Citations checked.')
+  p.event(thread,null,'owner','text',{text:'Which version should I try?',quote:{id:gauge,author:agent.owner,text:'The receipt matches the log.'}})
+  p.event(thread,null,agent.owner,'text',{text:'Try the preview build.',chiefOwnerReport:complete,chiefAssignment:randomUUID()})
   const group = randomUUID()
   p.run('insert into threads(id,owner,binding) values(?,?,?)', group, agent.owner, agent.binding)
   p.run('insert into groups values(?,?)', group, JSON.stringify([agent.owner, p.one('select owner from threads where id=?', other).owner]))
@@ -72,6 +93,13 @@ try {
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   page.setDefaultTimeout(15_000)
+  await page.setViewportSize({width:1380,height:940})
+  const shot=async(suffix='')=>{
+    if(!capture) return
+    await page.mouse.move(20,300)
+    await page.waitForTimeout(500)
+    await page.screenshot({path:capture+suffix+'.png',animations:'disabled'})
+  }
   await page.locator('[data-pack-choice][aria-label="Conversation proof"]').click()
   await page.getByRole('button', { name: 'Chat with Ada', exact: true }).first().click().catch(async error => {
     console.error(await page.locator('body').innerText())
@@ -97,8 +125,41 @@ try {
     await expect(chat.getByRole('button', { name: /Check-in scheduled/ })).toBeHidden()
   }
   const summaryRows = await folds.count()
-  if (capture) await page.screenshot({ path: `${capture}.png` })
+  await shot()
   if (!baseline) {
+    const assignments=chat.getByRole('region',{name:'Pack work assignments'})
+    const packSummary=assignments.locator('.wh-summary')
+    await expect(packSummary).toContainText('2 assignments')
+    await expect(chat.locator(':scope > .mine > .by').last()).not.toContainText('You')
+    await expect(chat.getByText('The receipt matches the log.',{exact:true}).filter({visible:true})).toHaveCount(1) // quote only
+    await expect(chat.getByText('Citations checked.',{exact:true})).toHaveCount(0)
+    await expect(chat.getByText('Private receipt for Gauge',{exact:true})).toHaveCount(0)
+    const personal=chat.locator(':scope > .entry-text:not(.mine) > .markdown').filter({hasText:'Try the preview build.'})
+    await expect(personal).toBeVisible()
+    expect(await personal.evaluate(el=>{
+      const style=getComputedStyle(el)
+      return style.backgroundColor!=='rgba(0, 0, 0, 0)' && parseFloat(style.borderTopLeftRadius)>0 && parseFloat(style.paddingLeft)>0
+    })).toBe(true)
+    await chat.locator('.sent-quote').last().click()
+    await expect(packSummary).toHaveAttribute('aria-expanded','true')
+    await expect(assignments.locator(`article[data-completed-reply]:has(> span[id="${gauge}"])`)).toBeFocused()
+    await expect(assignments).toContainText('Private receipt for Gauge')
+    await expect(packSummary).toBeInViewport({ratio:0.98})
+    await assignments.getByRole('button',{name:/From Chief/}).click()
+    await expect(assignments).toContainText('Citations checked.')
+    await expect(assignments).toContainText('Assignment from Chief')
+    await shot('-pack')
+    await page.setViewportSize({width:620,height:680})
+    await page.emulateMedia({colorScheme:'dark'})
+    await expect(packSummary).toBeInViewport({ratio:0.98})
+    expect(await chat.locator('.wh-activity, .wh-list, .wh-summary').evaluateAll(nodes=>
+      nodes.every(el=>el.scrollWidth<=el.clientWidth+1))).toBe(true)
+    expect(await chat.evaluate(el=>el.querySelector('.wh-activity')!.clientHeight/el.clientHeight)).toBeLessThan(0.7)
+    await shot('-narrow')
+    expect(await chat.locator('.wh-activity').evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true)
+    await page.setViewportSize({width:1380,height:940})
+    await page.emulateMedia({colorScheme:'light'})
+    await packSummary.click()
     const drawer=chat.getByRole('region',{name:'Watering Hole assignments'})
     const summary=drawer.locator('.wh-summary')
     await expect(summary).toContainText('1 assignment')
@@ -110,7 +171,7 @@ try {
     await expect(drawer).toContainText('Release notes reviewed again.')
     if(capture)await page.screenshot({path:capture+'-watering.png'})
     await summary.click()
-    await chat.locator('.sent-quote').last().click()
+    await chat.locator('.sent-quote').nth(1).click()
     await expect(summary).toHaveAttribute('aria-expanded','true')
     // Completed replies expose the event ID on a hidden anchor. The visible
     // article containing that exact reply is the keyboard target.

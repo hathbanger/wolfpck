@@ -43,7 +43,7 @@ export function entryFrame({
   retryConversation,
   slot,
   e,
-  index,
+  previous,
   agent,
   received,
   inlineResult,
@@ -72,7 +72,7 @@ export function entryFrame({
   retryConversation: boolean
   slot: Row
   e: Row
-  index: number
+  previous?: Row
   agent: NonNullable<ShellState['agent']>
   received: boolean
   inlineResult: Row | undefined
@@ -87,7 +87,7 @@ export function entryFrame({
   const { act } = actions
   const { conversationTurns, visibleEvents } = talk
   const { batchDetails } = work
-  const { chatTimeline, tasksById } = folding
+  const { tasksById } = folding
   const { apps } = agentApps
   const { messageActions } = forwarding
   const { previousTimeline } = paging
@@ -120,8 +120,8 @@ export function entryFrame({
           : e.author === 'owner'
             ? (operatorLaneLabel(e) ??
               (['text', 'upload'].includes(e.kind) &&
-              chatTimeline[index - 1]?.author === 'owner' &&
-              ['text', 'upload'].includes(chatTimeline[index - 1].kind)
+              previous?.author === 'owner' &&
+              ['text', 'upload'].includes(previous.kind)
                 ? null
                 : 'You'))
             : (member(e.author)?.name ?? e.body.guest ?? 'Wolfpack')}

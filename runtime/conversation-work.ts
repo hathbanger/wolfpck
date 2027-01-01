@@ -275,6 +275,10 @@ const projection = `with delivery as materialized (select task,state,detail,upda
   exists(select 1 from task_pauses where task=t.id) paused,
   exists(select 1 from events origin where origin.id=w.origin and json_extract(origin.body,'$.wateringHole')=1
     and json_extract(origin.body,'$.lane')='operator') wateringHole,
+  (select case when origin.body->>'chiefAssignment'=t.root then 'chief'
+               when origin.body->>'$.alphaAssignment.id'=t.root then 'alpha' end
+     from events origin where origin.id=w.origin and origin.task=w.task and origin.thread=w.thread
+       and origin.author='system' and origin.kind='text') assignmentKind,
   case when t.state not in ('cancelled','interrupted','completed') and w.cancel_requested is not null then 'cancelling'
     when ${shownState()} in ('waiting_for_input','waiting_for_approval','review_pending') then 'waiting_for_user'
     when t.state='waiting_for_input' then 'running'

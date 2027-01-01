@@ -1,6 +1,6 @@
 import { contextExpired, reconcileSources } from './source-context.ts'
 import { goalForTask, submitOwnerGoalEvidence } from './durable-goals.ts'
-import { createHash } from 'node:crypto'
+import { workProofSource } from './proof-source.ts'
 import { publishNativeLiveMessage } from './live-messages.ts'
 import type { Pack } from './store.ts'
 import { catalog, KitError, scrub, toolId, toolSpec, type Principal, type Row } from './toolkit/contracts.ts'
@@ -11,9 +11,7 @@ export const githubReadMark = 'github-read'
 export const githubRead = (tool: string, action: unknown) =>
   ['github.issue_update','github.pull_request'].includes(tool) && ['inspect','diff'].includes(String(action ?? 'inspect'))
 
-export function workProofSource(c:Principal, subject:string) {
-  return 'work-proof/'+createHash('sha256').update(JSON.stringify([c.root,c.member,c.session,subject])).digest('hex')
-}
+export { workProofSource }
 
 export const receivingRead = 'Use a receipt from an evidence tool to verify the receiving side. For GitHub, inspect the item with github.issue_update or github.pull_request after the change and use that ID.'
 
@@ -76,7 +74,9 @@ export function recordWorkProof(p:Pack,c:Principal,input:Row) {
   if (desktopAction && status === 'confirmed' && !evidence.some(row=>row.tool === attempt.tool))
     throw new KitError('failed','Observe the same '+destination+' to confirm this action.')
   const source = workProofSource(c,input.attempt??target)
-  const anchor=p.rows("select id from events where task=? and thread=? and kind='text' and (author='owner' or author='system' and json_extract(body,'$.chiefAssignment') is not null) order by rowid limit 1",task,c.session)[0]?.id
+  const anchor=p.rows(`select id from events where task=? and thread=? and kind='text' and
+    (author='owner' or author='system' and (json_extract(body,'$.chiefAssignment') is not null
+      or json_extract(body,'$.alphaAssignment.id')=?)) order by rowid limit 1`,task,c.session,c.root)[0]?.id
   const links = [...new Set<string>(evidence.flatMap(row=>JSON.parse(row.refs)).filter(externalEvidenceUrl))].slice(0,5)
   if (input.goalCompletion) {
     reconcileSources(p)

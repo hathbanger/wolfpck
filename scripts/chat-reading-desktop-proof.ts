@@ -94,7 +94,7 @@ try {
   await page.setViewportSize({ width: 1380, height: 940 })
   await page.emulateMedia({ colorScheme: 'light' })
   await page
-    .getByRole('region', { name: 'Packs' })
+    .getByRole('navigation', { name: 'Packs' })
     .getByRole('button', { name: 'Launch crew' })
     .click({ timeout: 60_000 })
   const open = (name: string) =>

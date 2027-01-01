@@ -134,6 +134,7 @@ export const conversationWorkRow = row({
   thread: id,
   origin: maybe(id),
   wateringHole: flag.optional(),
+  assignmentKind: z.enum(['chief', 'alpha']).nullish(),
   title: text,
   displayTitle: maybe(text),
   revision: int,

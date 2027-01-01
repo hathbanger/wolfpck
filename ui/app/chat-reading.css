@@ -30,19 +30,16 @@
   background: color-mix(in oklab, var(--blue) 12%, var(--canvas));
 }
 .transcript[data-personal] > .entry-text:not(.mine) > .markdown:not([data-latch]) {
-  padding: 0;
-  background: none;
-  border-radius: 0;
   max-inline-size: min(100%, 74ch);
   letter-spacing: -.012em;
 }
 .transcript[data-personal] > .entry-text:not(.mine) .reply-body li::marker { color: var(--chat-accent); }
 .transcript[data-personal] > .entry-text:not(.mine) .reply-body :not(pre) > code {
-  background: var(--bubble);
+  background: color-mix(in oklab, var(--ink) 7%, var(--bubble));
 }
 .transcript[data-personal] > .entry-text:not(.mine) .reply-body :is(h1,h2,h3,h4) { color: var(--ink); }
 .transcript[data-personal] > .entry-text:not(.mine) .reply-body blockquote { border-color: var(--chat-accent); }
-.transcript[data-personal] > .entry[data-completed-reply] {
+.transcript[data-personal] .entry[data-completed-reply] {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
   align-items: center;
@@ -89,7 +86,7 @@
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
-.transcript[data-personal] > .entry > .conversation-task[data-activity=running] {
+.transcript[data-personal] .entry > .conversation-task[data-activity=running] {
   padding: 10px 13px;
   border-radius: 12px;
   border: 1px solid var(--line);
