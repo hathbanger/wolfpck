@@ -92,7 +92,30 @@ function refsIn(input: string) {
   return [...seen].map(([url, label]) => ({ url, label }))
 }
 
-function candidates(p: Pack) {
+const untouched = `not exists(select 1 from cards c join tasks x on x.id=c.task where x.root=t.root and c.state='pending')
+    and not exists(select 1 from operations o join tasks x on x.id=o.task where x.root=t.root and o.state='pending')
+    and not exists(select 1 from kit_activity k where k.root=t.root and k.outcome in ('unknown','interrupted'))`
+/**
+ * A pull request repair belongs to its watch, which starts the next one by itself. Once that has happened, or the watch
+ * has ended, a stopped repair waits on nobody. One with a question, a message from the owner, or an action nobody could
+ * confirm stays.
+ */
+const repairTakenOver = `select 1 from watch_care_jobs job join tasks own on own.id=job.task and own.root=t.root
+  join github_watches w on w.id=job.watch
+  where t.state in ('blocked','interrupted')
+    and (w.status not in ('watching','paused') or exists(select 1 from watch_care_jobs next join tasks later on later.id=next.task
+      where next.watch=job.watch and later.rowid>own.rowid
+        and later.state in ('completed','running','queued','waiting_for_teammate')))
+    and not exists(select 1 from events e join tasks x on x.id=e.task where x.root=t.root and e.author='owner')
+    and ${untouched}`
+/** Work Wolfpack opened for itself that stopped before it began: nobody asked for it and it left nothing to decide. */
+const neverBegan = `select 1 where t.state in ('blocked','interrupted') and t.depth=0
+    and not exists(select 1 from events e join tasks x on x.id=e.task where x.root=t.root)
+    and not exists(select 1 from segments s join tasks x on x.id=s.task where x.root=t.root)
+    and ${untouched}`
+
+/** `forOwner` leaves out stopped work that waits on nobody. Resuming and rechecking still find it. */
+function candidates(p: Pack, forOwner = false) {
   const rows = p.rows(
     `select t.id,t.root,t.thread,t.owner,t.state,t.epoch,t.input,t.depth,a.name,
       t.state='waiting_for_input' and exists(
@@ -103,6 +126,7 @@ function candidates(p: Pack) {
         and not exists(select 1 from tasks x where x.root=t.root and x.state in (${busy.map(() => '?').join(',')}))
         and not exists(select 1 from councils c join councils s on s.id=coalesce(json_extract(c.config,'$.series'),c.id)
           where c.id=t.thread and json_extract(s.config,'$.archivedAt') is not null)
+        ${forOwner ? `and not exists(${repairTakenOver}) and not exists(${neverBegan})` : ''}
       order by t.depth, t.rowid`,
     ...stuck,
     ...busy,
@@ -117,11 +141,11 @@ function candidates(p: Pack) {
 }
 
 export async function deckItems(p: Pack, linkStates: LinkStates = githubLinkStates): Promise<DeckItem[]> {
-  const initial = candidates(p)
+  const initial = candidates(p, true)
   const urls = [...new Set(initial.flatMap(r => refsIn(String(r.input ?? '')).map(ref => ref.url)))]
   const states: Record<string, { state: string; checked?: number }> = {}
   for (let i = 0; i < urls.length; i += 32) Object.assign(states, await linkStates(p, urls.slice(i, i + 32)).catch(() => ({})))
-  return (urls.length ? candidates(p) : initial).map((r) => {
+  return (urls.length ? candidates(p, true) : initial).map((r) => {
     const last = latestStop(p, r.root)
     const at = p.rows('select max(e.at) at from events e join tasks t on t.id=e.task where t.root=?', r.root)[0]?.at ?? 0
     const fromOwner = p.rows(

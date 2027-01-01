@@ -39,8 +39,8 @@ function fixture(t: test.TestContext) {
 test('the deck sorts stuck work into finished, decide and question', async (t) => {
   const { p, work } = fixture(t)
   const merged = work(`Babysit ${pr(1)} until it merges.`, 'blocked', [['agent', 'error', { text: 'This task reached its budget.' }]])
-  const mixed = work(`Review ${pr(1)} and ${pr(2)}.`, 'interrupted')
-  const closed = work(`Fix ${pr(3)}.`, 'blocked')
+  const mixed = work(`Review ${pr(1)} and ${pr(2)}.`, 'interrupted', [['system', 'error', { text: 'The task stopped.' }]])
+  const closed = work(`Fix ${pr(3)}.`, 'blocked', [['system', 'error', { text: 'The task stopped.' }]])
   const flaky = work('Implement the importer.', 'blocked', [['system', 'error', { text: 'Codex is finishing a previous turn. Try again when it stops.' }]])
   const ask = work('can we add 3 more wolf animations?', 'interrupted', [['owner', 'text', { text: 'can we add 3 more wolf animations?' }], ['agent', 'text', { text: 'Starting on the SVGs.' }]])
   const question = work('Get notifications working.', 'waiting_for_input')
@@ -123,12 +123,12 @@ test('the deck rechecks cancellation after an asynchronous provider result', asy
 test('manual deck resume refuses missing prerequisites or depleted budgets without effects', async (t) => {
   const { p, agent, work } = fixture(t)
   const needed = work('Record the push receipt.', 'blocked', [['system', 'error', { text: '409: missing accepted-push evidence' }]])
-  const denied = work('Read the source.', 'blocked')
+  const denied = work('Read the source.', 'blocked', [['system', 'error', { text: 'The task stopped.' }]])
   p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
     values(?,'agent',?,'p','s','r',?,'github.issues','codex',1,1,'denied')`, randomUUID(), agent, denied.root)
-  const exhausted = work('Recheck the outcome.', 'blocked')
+  const exhausted = work('Recheck the outcome.', 'blocked', [['system', 'error', { text: 'The task stopped.' }]])
   p.run('update roots set request_limit=1,requests=1 where id=?', exhausted.root)
-  const ready = work('Continue the review.', 'blocked')
+  const ready = work('Continue the review.', 'blocked', [['system', 'error', { text: 'The task stopped.' }]])
   const originalGrants = p.rows('select * from grants')
   const { items } = await deckState(p, links)
   for (const [job, reason] of [[needed, /accepted-push/], [denied, /access or setup prerequisite/], [exhausted, /job budget is exhausted/]] as const) {
@@ -216,7 +216,7 @@ test('dropping and restoring a question brings back the same pending input', asy
 test('a later verified watch check clears old failures without discarding unresolved decisions or actions', async (t) => {
   const { p, thread, agent, work } = fixture(t)
   const original = work('Check the recovery proof.', 'completed')
-  const old = work('Previous failed check.', 'blocked')
+  const old = work('Previous failed check.', 'blocked', [['system', 'error', { text: 'The check stopped.' }]])
   const question = work('Confirm the deployment.', 'waiting_for_input')
   const unknown = work('Check the outstanding send.', 'interrupted')
   const verified = work('Verify the replacement evidence.', 'completed')
@@ -406,4 +406,60 @@ test('a later evidenced watch check replaces a missed Codex startup but preserve
   assert.match(cleared.find(item => item.root === missed.root)?.note ?? '', /recorded current evidence/)
   assert.equal(p.one('select status from work_watches where routine=?', routine).status, 'blocked')
   assert.equal(p.one('select next_at from chat_routines where id=?', routine).next_at, 7)
+})
+
+test('a stopped repair leaves the deck once its watch has moved on, and stays while something is open', async (t) => {
+  const { p, agent, thread, work } = fixture(t)
+  const stop: [string, string, Record<string, unknown>][] = [['system', 'error', { text: 'The repair stopped.' }]]
+  const watched = (number: number, status = 'watching') => {
+    const id = randomUUID()
+    p.run(
+      `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+        values(?,?,?,'acme/app',?,?,'[]','{}',?,0,0)`, id, agent, thread, number, pr(number), status)
+    return id
+  }
+  const repair = (watch: string, state: string, events = stop) => {
+    const job = work('Babysit this exact pull request', state, events)
+    p.run("insert into watch_care_jobs(task,watch,feedback) values(?,?,'')", job.task, watch)
+    return job.root
+  }
+  const shown = async () => new Set((await deckState(p, links)).items.map((item) => item.root))
+
+  const retried = repair(watched(10), 'blocked')
+  const other = repair(watched(11), 'blocked')
+  const paused = repair(watched(12, 'paused'), 'blocked')
+  const ended = repair(watched(13, 'finished'), 'blocked')
+  let deck = await shown()
+  assert.ok(deck.has(retried) && deck.has(other) && deck.has(paused), 'nothing has taken these over yet')
+  assert.ok(!deck.has(ended), 'the watch has ended')
+
+  const watchOf = (root: string) => p.one('select watch from watch_care_jobs j join tasks t on t.id=j.task where t.root=?', root).watch
+  repair(watchOf(retried), 'completed')
+  assert.ok(!(await shown()).has(retried), 'the next repair of the same pull request took over')
+  assert.ok((await shown()).has(other), 'a repair of another pull request did not')
+
+  const open = [
+    repair(watchOf(other), 'blocked', [['owner', 'text', { text: 'Keep the old layout' }], ...stop]),
+    repair(watchOf(other), 'blocked'),
+    repair(watchOf(other), 'blocked'),
+  ]
+  const task = (root: string) => p.one('select id from tasks where root=?', root).id
+  p.run("insert into cards(id,task,kind,scope,state) values('ask',?,'input','{}','pending')", task(open[1]))
+  p.run(`insert into kit_activity(id,actor,member,profile,session,run,root,tool,provider,config,at,outcome)
+    values(?,'agent',?,'','','',?,'github.pr','','',0,'unknown')`, randomUUID(), agent, open[2])
+  repair(watchOf(other), 'completed')
+  deck = await shown()
+  assert.ok(!deck.has(other))
+  for (const root of open) assert.ok(deck.has(root), 'an owner message, a question or an unconfirmed action stays')
+  assert.equal(p.one('select count(*) n from roots where cancelled=1').n, 0, 'nothing is cancelled')
+})
+
+test('work Wolfpack opened for itself that never began does not ask for the owner', async (t) => {
+  const { p, work } = fixture(t)
+  const silent = work('Review recent conversations for Bolt.', 'blocked')
+  const asked = work('Review the release', 'blocked', [['owner', 'text', { text: 'Review the release' }]])
+  const failed = work('Review the notes', 'blocked', [['system', 'error', { text: 'No model was free.' }]])
+  const roots = (await deckState(p, links)).items.map((item) => item.root)
+  assert.ok(!roots.includes(silent.root))
+  assert.ok(roots.includes(asked.root) && roots.includes(failed.root))
 })
