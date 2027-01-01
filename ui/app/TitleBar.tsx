@@ -2,6 +2,7 @@ import { ArrowLeft, ChevronDown, Cpu, Folder, Landmark, Menu, PanelRight, Wrench
 import { GroupChatIcon } from '../GroupChatIcon'
 import { Face } from '../Chrome'
 import { Button } from '../Button'
+import { ChatFinder } from './ChatFinder'
 import { BrowserSession } from '../BrowserSession'
 import { sourceName } from '../ModelPicker'
 import type { PackPresentationState } from './packPresentation'
@@ -116,6 +117,15 @@ export function TitleBar({
             <Button variant="ghost" onClick={returnToChief}>
               <ArrowLeft aria-hidden="true" /> Return to Chief
             </Button>
+          )}
+          {page === 'Chats' && agent && ch && !ch.peer && !ch.surface && !group && !council && (
+            <ChatFinder
+              key={'find:' + pack + ':' + thread}
+              pack={pack}
+              thread={thread}
+              agent={agent}
+              jump={view.jumpToChatMessage}
+            />
           )}
           {window.wolfpack && page === 'Chats' && ch && !ch.peer && !group && !council && (
             <BrowserSession key={pack + ':' + thread} pack={pack} thread={thread} />

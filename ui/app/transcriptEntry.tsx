@@ -147,6 +147,7 @@ export function transcriptEntry({
   const retryConversation = e.kind === 'error' && conversationTurns.get(e.body.conversationTurn)?.state === 'failed'
   const renderEntry = (content: React.ReactNode) => {
     return entryFrame({
+      personal: lineup.ownerChat,
       shell,
       view,
       navigation,

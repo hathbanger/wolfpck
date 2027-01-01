@@ -1,5 +1,6 @@
 import { accountReader, setQuestionReader } from './question-screen.ts'
 import { accountIdeaReader, setRoutineIdeaReader } from './routine-ideas.ts'
+import { SideQuestTitles } from './side-titles.ts'
 import { RoutineTitles } from './routine-titles.ts'
 import { answerPage, ownerSummaryModel } from './fast-conversation.ts'
 import { summarizeAlphaResults } from './owner-summary.ts'
@@ -512,21 +513,31 @@ function messageSearch(p: Pack, a: Record<string, any>) {
   const query = z.string().max(500).parse(a.query).trim()
   const terms = searchText(query).split(/\s+/).filter(Boolean)
   const limit = z.number().int().min(1).max(100).optional().parse(a.limit) ?? 40
-  if (query.length < 2 || !terms.length) return { matches: [] }
-  const rows = p.rows(`select e.id,e.thread,e.author,e.at,e.body,exists(select 1 from hidden_messages hm where hm.event=e.id) hidden,c.result sent_task
+  const thread = a.thread === undefined ? undefined : uid(a.thread)
+  const sender = z.enum(['you', 'wolf']).optional().parse(a.sender)
+  if ((!thread || query) && (query.length < 2 || !terms.length)) return { matches: [] }
+  // An edited handoff can have its draft in a different thread from the original.
+  // Exclude the superseded request even when searching only one side of the chat.
+  const edited = new Set(p.rows(`select distinct s.request from consultations s
+    join commands c on c.result=s.child join events d on d.id=c.id
+    join active_threads src on src.id=d.thread
+    where d.kind='text' and json_extract(d.body,'$.draft') is not null and json_extract(d.body,'$.draft') not in ('',0)`).map(row => row.request))
+  const scope = thread ? `and e.thread=? and ${sender === 'you' ? "e.author='owner'" :
+    sender === 'wolf' ? 'e.author=h.owner' : "e.author in ('owner',h.owner)"}` : ''
+  // Stop reading once we have enough matches, including for recent messages.
+  const rows = p.db.prepare(`select e.id,e.thread,e.author,e.at,e.body,c.result sent_task
     from events e join active_threads h on h.id=e.thread left join commands c on c.id=e.id
-    where e.kind='text' and ${visibleEvent} order by e.rowid desc`)
-  const parsed: Row[] = rows.map(row => ({ ...row, body: JSON.parse(row.body) }))
-  const sent = JSON.stringify([...new Set(parsed.filter(row => row.sent_task && row.body.draft).map(row => row.sent_task))])
-  const edited = new Set(p.rows('select request from consultations where child in (select value from json_each(?))', sent).map(row => row.request))
+    where e.kind='text' ${scope} and not exists(select 1 from hidden_messages hm where hm.event=e.id)
+      and ${visibleEvent} order by e.rowid desc`).iterate(...(thread ? [thread] : []))
   const matches: { id: string; thread: string; author: string; at: number; text: string }[] = []
-  for (const row of parsed) {
-    if (matches.length >= limit) break
-    const { body } = row
-    if (row.hidden || body.heldReceipt || edited.has(row.id) || (body.draft && row.sent_task) || body.forwardedFrom || typeof body.text !== 'string') continue
+  for (const row of rows as Iterable<Row>) {
+    const body = JSON.parse(row.body)
+    if (body.heldReceipt || edited.has(row.id) || (body.draft && row.sent_task) || body.forwardedFrom || typeof body.text !== 'string') continue
     const line = body.text.replace(/\s+/g, ' ').trim()
-    const searchable = searchText(line)
-    if (terms.every(term => searchable.includes(term))) matches.push({ id: row.id, thread: row.thread, author: row.author, at: row.at, text: line })
+    const searchable = terms.length ? searchText(line) : line
+    if (!line || !terms.every(term => searchable.includes(term))) continue
+    matches.push({ id: row.id, thread: row.thread, author: row.author, at: row.at, text: line })
+    if (matches.length >= limit) break
   }
   return { matches }
 }
@@ -732,9 +743,12 @@ const roomTimer = setInterval(() => {
 }, 1000)
 const summarizing = new Set<Pack>()
 const routineNames = new RoutineTitles()
+const questNames = new SideQuestTitles()
 const summaryTimer = setInterval(() => {
   if (draining()) return
   for (const p of packs) {
+    void questNames.refresh(p)
+      .catch((error) => console.error('Side quest titles:', error instanceof Error ? error.message : 'unexpected error'))
     void routineNames.refresh(p)
       .catch((error) => console.error('Routine titles:', error instanceof Error ? error.message : 'unexpected error'))
     if (summarizing.has(p)) continue

@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, CircleAlert, CircleCheck, CircleHelp, CirclePause, Clock3, Code2, FileText, FolderOpen, GitPullRequest, Globe, ListChecks, Mail, MessageSquare, Monitor, Search, Send, Terminal, Users, Wrench } from 'lucide-react'
+import { ChevronDown, ArrowUpRight, Check, CircleAlert, CircleCheck, CircleHelp, CirclePause, Clock3, Code2, FileText, FolderOpen, GitPullRequest, Globe, ListChecks, Mail, MessageSquare, Monitor, Search, Send, Terminal, Users, Wrench } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { TaskFeedCursor, TaskFeedHistoryItem, TaskFeedItem, TaskFeedPage } from '../runtime/task-trace'
 import { orderTaskFeedHistory, publicReplyProgress, taskFeedLabel } from './task-feed-activity'
@@ -199,6 +199,8 @@ export function ConversationTask({
   pack,
   task,
   replyComplete = false,
+  compact = false,
+  onReadHistory,
   liveReply = false,
   act,
   details,
@@ -213,6 +215,8 @@ export function ConversationTask({
   pack: string
   task: Row
   replyComplete?: boolean
+  compact?: boolean
+  onReadHistory?: () => void
   liveReply?: boolean
   act: Action
   details: () => void
@@ -245,7 +249,10 @@ export function ConversationTask({
   const currentLabel = showCurrent ? progress?.label : undefined
   const startedAt = typeof execution?.started === 'number' && execution.started > 0 ? execution.started : undefined
   const toggle = (trigger: HTMLButtonElement) => {
-    if (!expanded) opener.current = trigger
+    if (!expanded) {
+      opener.current = trigger
+      if (compact) onReadHistory?.()
+    }
     setExpanded(!expanded)
   }
   useLayoutEffect(() => {
@@ -258,7 +265,7 @@ export function ConversationTask({
     }
   }, [expanded])
   return (
-    <section ref={target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}
+    <section ref={compact ? undefined : target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
@@ -274,11 +281,14 @@ export function ConversationTask({
         </ol>
       )}
       <div className="task-status-row">
-        <button ref={current} type="button" className="task-activity-trigger task-activity-current" aria-expanded={expanded}
+        {compact ? <button ref={current} type="button" className="task-activity-current chat-work-details" aria-expanded={expanded}
+          aria-controls={historyId} onClick={event => toggle(event.currentTarget)}>
+          <ListChecks size={14} aria-hidden /> Work details <ChevronDown size={13} aria-hidden />
+        </button> : <button ref={current} type="button" className="task-activity-trigger task-activity-current" aria-expanded={expanded}
           aria-controls={historyId} aria-label={currentLabel ?? state[activity] ?? activity} onClick={event => toggle(event.currentTarget)}>
           <ActivityPhrase activity={activity} progress={currentLabel} />
-        </button>
-        <DeliveryStatus task={task} />
+        </button>}
+        {!compact && <DeliveryStatus task={task} />}
         {activity === 'running' && startedAt && <Elapsed startedAt={startedAt} />}
         {!replyComplete && saved && <small>Update saved</small>}
         {!replyComplete && task.pendingInput && task.state === 'waiting_for_user' && (
@@ -294,6 +304,7 @@ export function ConversationTask({
         )}
         {activity === 'failed' && switchModel && <Button onClick={switchModel}>Switch work model</Button>}
       </div>
+      {compact && <DeliveryStatus task={task} />}
       {!replyComplete && description && !open && <p className="task-activity-error">{description}</p>}
       {!expanded && feedState === 'failed' && <small className="task-feed-note">Couldn’t load activity.</small>}
       {expanded ? <PublicActivity id={historyId} key={task.id} pack={pack} task={task.id} details={() => { setExpanded(false); details() }}

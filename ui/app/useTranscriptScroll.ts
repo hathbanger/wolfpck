@@ -110,7 +110,7 @@ export function useTranscriptScroll({
       }
       const findRow = (id: string) => viewport.querySelector<HTMLElement>('#' + CSS.escape(id))
       const exact = findRow(jumpEvent)
-      const hit = exact?.matches('.consult-anchor')
+      const hit = exact?.matches('.consult-anchor, .entry[data-completed-reply] > span[aria-hidden=true]')
         ? exact.parentElement
         : (exact ?? findRow(chatTimeline[jumpIndex].id))
       if (hit) revealChatMessage(hit)

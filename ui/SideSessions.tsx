@@ -1,5 +1,5 @@
 import { ArrowLeft, Maximize2, Minimize2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './Button'
 import { displayTime } from './display-time'
 import { api, type Row } from './cards'
@@ -9,6 +9,38 @@ import type { SideHost } from './app/useSideComposer'
 import { StateMark, useReading, useSideLabel } from './side-reading'
 import { needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from './side-lines'
 import './side-sessions.css'
+
+type SideListing = { on: boolean; sides: Row[]; tools?: { questions: boolean; reportQuests: boolean } }
+const ChatSidesContext = createContext<SideListing | undefined>(undefined)
+export const useChatSides = () => useContext(ChatSidesContext)
+
+// One scoped read serves the status strip, question buttons and inline report actions.
+export function ChatSides({
+  pack,
+  thread,
+  version,
+  children,
+}: {
+  pack: string
+  thread: string
+  version: unknown
+  children: ReactNode
+}) {
+  const read = useCallback(
+    async () =>
+      thread
+        ? {
+            pack,
+            thread,
+            listing: (await api.command('sideList', { pack, thread, chat: true })) as SideListing,
+          }
+        : undefined,
+    [pack, thread],
+  )
+  const { value } = useReading(read, version)
+  const listing = value?.pack === pack && value.thread === thread ? value.listing : undefined
+  return <ChatSidesContext.Provider value={listing}>{children}</ChatSidesContext.Provider>
+}
 
 function useSides(pack: string, thread: string, version: unknown) {
   const read = useCallback(
@@ -30,27 +62,15 @@ function SideLine({ side, open }: { side: Row; open: (id: string) => void }) {
       onClick={() => open(side.id)}
     >
       <StateMark state={side.state} />
-      <span className="side-goal">{side.goal}</span>
+      <span className="side-goal">{side.title || side.goal}</span>
       <span className="side-state">{label}</span>
       {wait && <span className="side-wait">{wait}</span>}
     </button>
   )
 }
 
-export function SideStrip({
-  pack,
-  thread,
-  version,
-  typing,
-  open,
-}: {
-  pack: string
-  thread: string
-  version: unknown
-  typing: () => boolean
-  open: (id?: string) => void
-}) {
-  const { value } = useSides(pack, thread, version)
+export function SideStrip({ typing, open }: { typing: () => boolean; open: (id?: string) => void }) {
+  const value = useChatSides()
   const held = useRef<number>(undefined)
   const sides = openSides(value?.sides ?? [])
   const { lines, shown, more } = stripLines(sides, typing() ? held.current : undefined)
@@ -88,7 +108,9 @@ function SidePanelRow({ side, open, now }: { side: Row; open: (id: string) => vo
     <button type="button" className="side-line side-panel-row" onClick={() => open(side.id)}>
       <StateMark state={side.failed ? 'stuck' : side.state} />
       <span className="side-row-body">
-        <strong className="side-goal">{side.goal}</strong>
+        <strong className="side-goal" title={side.goal}>
+          {side.title || side.goal}
+        </strong>
         <span className="side-row-state">{side.failed ? 'Failed' : sideLabel(side, now)}</span>
         {wait && <span>{wait}</span>}
         <span className="side-row-meta">

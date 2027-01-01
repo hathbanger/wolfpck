@@ -81,6 +81,8 @@ export type SideSession = {
   origin: string
   root: string
   goal: string
+  display_title?: string | null
+  report_task?: string | null
   subject: string | null
   brief: string
   forked_at: number

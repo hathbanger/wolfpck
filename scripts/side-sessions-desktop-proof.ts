@@ -258,7 +258,7 @@ try {
   const all = page.getByRole('complementary', { name: 'Side quests' })
   await expect(all.locator('.side-line:visible')).toHaveCount(5)
   await expect(all.locator('details .side-line')).toHaveCount(1)
-  const parserRow = all.locator('.side-line').filter({ hasText: parser.goal })
+  const parserRow = all.locator('.side-line').filter({ has: page.getByTitle(parser.goal, { exact: true }) })
   const lastEvent = p.one('select max(at) at from events where thread=?', parser.thread).at
   const lastWait = p.one('select max(max(at,coalesce(slept,at))) at from side_waits where side=?', parser.id).at
   await expect(parserRow.locator('time').first()).toHaveAttribute(
@@ -278,7 +278,7 @@ try {
   assert.deepEqual(overflow, { vertical: true, horizontal: false })
   await page.setViewportSize({ width: 1200, height: 800 })
   await shot('list')
-  await all.locator('.side-line').filter({ hasText: parser.goal }).click()
+  await parserRow.click()
   const objective = panel.getByRole('heading', { name: parser.goal })
   const more = panel.getByRole('button', { name: 'Show full objective' })
   await expect(more).toBeVisible()

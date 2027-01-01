@@ -1,3 +1,4 @@
+import './chat-reading.css'
 import { atTranscriptEnd, followsAfterScroll } from '../transcript-scroll'
 import { CouncilWelcome } from '../CouncilDetails'
 import { AgentProfilePreview } from '../AgentProfilePreview'
@@ -67,6 +68,7 @@ export function Transcript({
     <div
       key={thread}
       className="transcript"
+      data-personal={lineup.ownerChat || undefined}
       ref={scroll}
       style={followingLatest ? { overflowAnchor: 'none' } : undefined}
       onWheel={(e) => {

@@ -1,7 +1,9 @@
+import { ReportQuest } from './ChatTools'
 import { voice } from '../Council'
 import { Face, Popover } from '../Chrome'
 import { operatorLaneLabel } from '../operator-lane'
 import { Bookmark, PanelRight } from 'lucide-react'
+import { shortTime } from '../side-lines'
 import { displayTime } from '../display-time'
 import { ActivityPhrase, ConversationTask, DeliveryStatus, SentCheck } from '../ConversationTask'
 import { IssueBatchCard } from '../PackOperations'
@@ -21,6 +23,7 @@ import type { ChatRoundsState } from './chatRounds'
 import type { Row } from '../cards'
 
 export function entryFrame({
+  personal,
   shell,
   view,
   navigation,
@@ -49,6 +52,7 @@ export function entryFrame({
   taskId,
   followUp,
 }: {
+  personal: boolean
   shell: ShellState
   view: TranscriptViewState
   navigation: NavigationState
@@ -89,11 +93,14 @@ export function entryFrame({
   const { previousTimeline } = paging
   const { pendingReply } = progress
 
+  const completedReply = personal && !!liveTask && !!inlineResult && e.kind === 'text'
+  const timestamp = displayTime(e.at)
   if (!content && !live && !batchItems.length && !appSource && !retryStopped && !retryConversation) return null
   return (
     <article
       id={slot.id}
-      key={slot.id}
+      data-completed-reply={completedReply || undefined}
+      key={personal ? e.id : slot.id}
       {...(e.kind === 'live_message' ? {} : messageActions.props(e))}
       className={
         'entry ' +
@@ -153,7 +160,7 @@ export function entryFrame({
             </button>
           </Popover>
         )}
-        <time>{displayTime(e.at)}</time>
+        <time title={timestamp}>{personal && timestamp.startsWith('Today at ') ? shortTime(e.at) : timestamp}</time>
         {member(e.author) && forwarding.replyFeedback(e)}
         {received && <SentCheck />}
         {e.author === 'owner' && e.id !== pendingReply?.id && conversationTurns.get(e.id)?.state === 'queued' && (
@@ -169,6 +176,13 @@ export function entryFrame({
           task={liveTask}
           {...activityExpansion(liveTask.id)}
           replyComplete={!!inlineResult}
+          compact={completedReply}
+          onReadHistory={() => {
+            if (view.scroll.current && view.scroll.current.scrollHeight > view.scroll.current.clientHeight) {
+              view.setTranscriptFollow(false)
+              paging.pinHistory()
+            }
+          }}
           execution={tasksById.get(liveTask.id)}
           act={act}
           paused={!!data?.pack.paused}
@@ -219,6 +233,60 @@ export function entryFrame({
         </small>
       )}
       {content}
+      {personal &&
+        shell.connection.role !== 'viewer' &&
+        e.author === agent.id &&
+        e.kind === 'text' &&
+        e.task &&
+        e.body.routine &&
+        e.body.text &&
+        !e.body.forwardedFrom &&
+        !e.body.heldReceipt &&
+        !e.body.draft &&
+        data?.routineChat?.notices[e.task]?.outcome !== 'failed' && (
+          <ReportQuest
+            key={e.id}
+            act={act}
+            pack={pack}
+            thread={thread}
+            event={e.id}
+            task={e.task}
+            report={e.body.text}
+            time={timestamp}
+            name={agent.name}
+            open={(id) => view.selectInspection('side:' + id)}
+          />
+        )}
+      {personal &&
+        shell.connection.role !== 'viewer' &&
+        e.kind === 'text' &&
+        e.body.routinePageReport?.sourceTask &&
+        e.body.routinePageReport.sourcePack && (
+          <ReportQuest
+            key={e.id}
+            copy
+            act={act}
+            pack={e.body.routinePageReport.sourcePack}
+            thread={thread}
+            event={e.id}
+            task={e.body.routinePageReport.sourceTask}
+            report={e.body.text}
+            time={timestamp}
+            name={agent.name}
+            open={(id, sourceThread) => {
+              const sourcePack = e.body.routinePageReport.sourcePack
+              if (sourcePack === pack) nav(sourceThread, undefined, false)
+              else
+                navigation.selectPack(sourcePack, undefined, {
+                  pack: sourcePack,
+                  thread: sourceThread,
+                  page: 'Chats',
+                  maintenance: false,
+                })
+              view.selectInspection('side:' + id)
+            }}
+          />
+        )}
       {followUp && (
         <div className="work-status chat-reply-progress task-follow-up">
           <ActivityPhrase activity={followUp.state} />

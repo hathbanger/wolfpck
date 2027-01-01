@@ -1,3 +1,4 @@
+import { ChatSides } from '../SideSessions'
 import { Button } from '../Button'
 import type { ShellState } from './useShell'
 import type { NavigationState } from './useNavigation'
@@ -196,7 +197,7 @@ export function ChatRoom({
   const { queueItems, queueBatch } = work
   const { upNext } = upcoming
   return (
-    <>
+    <ChatSides pack={pack} thread={lineup.ownerChat ? thread : ''} version={data}>
       {upNext && <UpNext next={upNext} open={openReceipt} paused={!!data.pack.paused} />}
       {!!queueItems.length && (
         <IssueQueue
@@ -274,6 +275,6 @@ export function ChatRoom({
         ch={ch}
         agent={agent}
       />
-    </>
+    </ChatSides>
   )
 }

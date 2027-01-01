@@ -351,6 +351,19 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(sideAnswerSchema)
     },
   },
+  'side-quest-reports': {
+    after: ['side-sessions'],
+    up(p) {
+      p.db.exec(`alter table side_sessions add column report_task text references tasks(id);
+        create unique index one_open_report_quest on side_sessions(report_task) where report_task is not null and closed is null`)
+    },
+  },
+  'side-quest-titles': {
+    after: ['side-sessions'],
+    up(p) {
+      p.db.exec('alter table side_sessions add column display_title text')
+    },
+  },
   'side-sessions': {
     up(p) {
       p.db.exec(sideSchema)

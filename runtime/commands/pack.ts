@@ -47,7 +47,7 @@ import { improvementsState } from '../workshop/activity.ts'
 import { crewFeed, crewKinds } from '../workshop/crew-feed.ts'
 import { skillCatalog, inspectVersion, releaseSkill, portableSkill } from '../workshop/skills.ts'
 import { chatCommands } from '../chat-commands.ts'
-import { SideRefused, listSides, showSide } from '../side-owner.ts'
+import { SideRefused, listSides, reportDestination, showSide } from '../side-owner.ts'
 import { linkPreview } from '../link-preview.ts'
 import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
 import { sageOutcomes, recordSageStep } from '../workshop/sage-outcomes.ts'
@@ -257,7 +257,9 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'saveOwnerInput') return saveOwnerInput(p, a.entry)
   if (action === 'importOwnerInputs') return importOwnerInputs(p, a.entries)
   if (action === 'chatCommands') return chatCommands(p, uid(a.thread))
-  if (action === 'sideList') return listSides(p, uid(a.thread))
+  if (action === 'sideList' && a.reportCopy !== undefined)
+    return reportDestination(p,uid(a.reportCopy)) ?? null
+  if (action === 'sideList') return listSides(p, uid(a.thread), a.chat === true)
   if (action === 'sideRead')
     return showSide(p, uid(a.id), a.from === undefined ? undefined : z.number().int().min(0).parse(a.from))
   if (action === 'agentSkills') {

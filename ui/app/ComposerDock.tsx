@@ -20,6 +20,7 @@ import { ComposerStatus } from './ComposerStatus'
 import { ComposerBox } from './ComposerBox'
 import { AttachMenu } from './AttachMenu'
 import { useSlashPicker } from './SlashPicker'
+import { ChatQuestions } from './ChatTools'
 import { SideStrip } from '../SideSessions'
 
 export function ComposerDock({
@@ -100,11 +101,15 @@ export function ComposerDock({
       {ownChat && (
         <SideStrip
           key={shell.pack + ':' + thread}
-          pack={shell.pack}
-          thread={thread}
-          version={shell.data}
           typing={() => !!draft && document.activeElement === composer.current}
           open={openSide}
+        />
+      )}
+      {ownChat && shell.connection.role !== 'viewer' && !pendingFile && !draft.trimStart().startsWith('/') && (
+        <ChatQuestions
+          agent={agent}
+          disabled={!!sendingKey}
+          ask={(text) => (draft.endsWith(text) ? composer.current?.focus() : compose.addPreviewToDraft(text))}
         />
       )}
       {!ch?.peer && !group && <AppLauncher apps={apps} browse={manageApps} />}

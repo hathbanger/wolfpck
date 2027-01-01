@@ -270,7 +270,8 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           if (a.den !== undefined || a.draft || a.recipient || a.groupRecipient || a.appSelection || a.replyTo ||
               a.copiedQuote || a.incomingShare || a.linkedMessage)
             throw new SideRefused(sideAlone)
-          return ownerStartsSide(p, thread, key, text, {peopleOwner: a.peopleOwner === true, connectedOwner: a.connectedOwner === true})
+          return ownerStartsSide(p, thread, key, text, {peopleOwner: a.peopleOwner === true, connectedOwner: a.connectedOwner === true},
+            a.reportEvent === undefined ? undefined : uid(a.reportEvent))
         }
         const approval = denApproval.exec(text)
         const access = accessApproval.exec(text)

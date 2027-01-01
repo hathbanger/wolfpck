@@ -38,6 +38,7 @@ type Reader = (
   system: string,
   prompt: string,
   signal: AbortSignal,
+  surface?: 'routine-titles' | 'side-quest-titles',
 ) => Promise<string>
 const timeout = 60_000
 function accountOf(binding: unknown): Account | undefined {
@@ -46,18 +47,26 @@ function accountOf(binding: unknown): Account | undefined {
 }
 
 /** Titles are written by the kind of account that already runs the routine. Other providers keep the shortened instruction. */
-export const accountTitleReader: Reader = async (p, member, account, system, prompt, signal) => {
+export const accountTitleReader: Reader = async (
+  p,
+  member,
+  account,
+  system,
+  prompt,
+  signal,
+  surface = 'routine-titles',
+) => {
   const model = account === 'claude-code' ? 'sonnet' : 'gpt-6.2-astra'
   const { text } = await metered(
     p,
-    { member, surface: 'routine-titles', provider: account, model, tier: 'light' },
+    { member, surface, provider: account, model, tier: 'light' },
     async (): Promise<{ text: string }> =>
       account === 'claude-code'
         ? claudeCodeReply({ model, system, prompt, signal, schema: 'routine-titles' })
         : ceremonyTurn({
             ceremony: 'routine-titles',
             packDir: p.dir,
-            owner: member + '-routine-titles',
+            owner: member + '-' + surface,
             thread: crypto.randomUUID(),
             ephemeral: true,
             model,
@@ -77,8 +86,12 @@ const answer = z.object({ titles: z.array(z.object({ number: z.number().int(), t
 const batch = 20
 const tries = 3
 
-/** Names routines that have no title yet, a batch at a time and the newest first. */
-export class RoutineTitles {
+// Reuse the lightweight, structured title reader and its limits across both surfaces.
+export abstract class TitleWriter {
+  abstract readonly target: 'routines' | 'quests'
+  abstract readonly instructions: string
+  abstract waiting(p: Pack): ReturnType<Pack['rows']>
+  abstract save(p: Pack, id: string, title: string): boolean
   readonly #reader: Reader
   readonly #tried = new Map<string, number>()
   readonly #next = new Map<string, number>()
@@ -92,38 +105,38 @@ export class RoutineTitles {
     if (this.#busy.has(p.id) || now < (this.#next.get(p.id) ?? 0)) return 0
     this.#next.set(p.id, now + 15_000)
     if (p.one('select paused from pack').paused) return 0
-    const waiting = p
-      .rows(
-        `select r.id,r.member,r.instruction,h.binding from chat_routines r join active_agents a on a.id=r.member
-          join active_threads h on h.id=r.thread
-          where r.stopped=0 and not exists(select 1 from routine_titles t where t.routine=r.id)
-          and not exists(select 1 from work_watches w where w.routine=r.id)
-          order by (r.next_at is not null) desc,r.first_at desc limit 200`,
-      )
-      .filter((row) => (this.#tried.get(row.id) ?? 0) < tries && !!accountOf(row.binding))
-    // A routine runs on its chat's account, and only that account reads it.
+    const waiting = this.waiting(p).filter((row) => (this.#tried.get(row.id) ?? 0) < tries && !!accountOf(row.binding))
+    // Only the account already running the chat can name its work.
     const account = waiting[0] && accountOf(waiting[0].binding)
     if (!account) return 0
-    const rows = waiting.filter((row) => accountOf(row.binding) === account).slice(0, batch)
+    const rows = waiting
+      .filter(
+        (row) => accountOf(row.binding) === account && (this.target !== 'quests' || row.member === waiting[0].member),
+      )
+      .slice(0, batch)
     for (const row of rows) this.#tried.set(row.id, (this.#tried.get(row.id) ?? 0) + 1)
     this.#busy.add(p.id)
     try {
       const prompt = JSON.stringify({
-        routines: rows.map((row, index) => ({ number: index + 1, does: scrub(String(row.instruction)).slice(0, 900) })),
+        [this.target]: rows.map((row, index) => ({
+          number: index + 1,
+          does: scrub(String(row.instruction)).slice(0, 900),
+        })),
       })
       const raw = await this.#reader(
         p,
         rows[0].member,
         account,
-        titleInstructions,
+        this.instructions,
         prompt,
         AbortSignal.timeout(timeout),
+        this.target === 'quests' ? 'side-quest-titles' : 'routine-titles',
       )
       const read = answer.safeParse(JSON.parse(raw || '{"titles":[]}'))
       if (!read.success) return 0
       return p.tx(
         () =>
-          read.data.titles.filter(({ number, title }) => rows[number - 1] && nameRoutine(p, rows[number - 1].id, title))
+          read.data.titles.filter(({ number, title }) => rows[number - 1] && this.save(p, rows[number - 1].id, title))
             .length,
       )
     } catch (error) {
@@ -132,5 +145,20 @@ export class RoutineTitles {
     } finally {
       this.#busy.delete(p.id)
     }
+  }
+}
+
+export class RoutineTitles extends TitleWriter {
+  readonly target = 'routines'
+  readonly instructions = titleInstructions
+  save = nameRoutine
+  waiting(p: Pack) {
+    return p.rows(
+      `select r.id,r.member,r.instruction,h.binding from chat_routines r join active_agents a on a.id=r.member
+          join active_threads h on h.id=r.thread
+          where r.stopped=0 and not exists(select 1 from routine_titles t where t.routine=r.id)
+          and not exists(select 1 from work_watches w where w.routine=r.id)
+          order by (r.next_at is not null) desc,r.first_at desc limit 200`,
+    )
   }
 }
