@@ -380,7 +380,7 @@ const elsewhere: [why: string, commands: string][] = [
   ],
   [
     'It writes what a wolf is told, which counts like the profile commands above.',
-    'councilSeat therapyApply therapyRollback',
+    'councilSeat profileTuningChange therapyApply therapyRollback',
   ],
   [
     'It brings somebody from outside into the chat, and then every card there is the owner’s.',

@@ -25,6 +25,7 @@ export function TeammateFields({
       <label>
         Areas I own
         <textarea
+          key={ownership}
           name="ownership"
           defaultValue={ownership}
           maxLength={360}

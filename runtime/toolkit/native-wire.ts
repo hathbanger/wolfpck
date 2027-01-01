@@ -58,11 +58,11 @@ const describedInputs = new Map(Object.entries(catalog).map(([id, tool]) =>
   ['pack_' + id.replaceAll('.', '_'), describedOnce(modelSchema(z.toJSONSchema(tool.input), true))]))
 const withFormats = (spec: (typeof specs)[number]) => ({ ...spec, inputSchema: describedInputs.get(spec.name) ?? spec.inputSchema })
 const scopedSpecs = new Map(
-  ['oracle.map', 'oracle.change', 'oracle.ask', 'wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.wolf_health', 'workshop.agents', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'slack.status', 'slack.channels', 'slack.read', 'slack.edit', 'slack.delete', 'slack.reply', 'slack.react', 'slack.upload', 'slack.post', 'pages.access', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
+  ['profile.edit', 'oracle.map', 'oracle.change', 'oracle.ask', 'wolfplan.report', 'workshop.onboard', 'workshop.permissions', 'workshop.plugin_catalog', 'workshop.plugin_inventory', 'workshop.model_metrics', 'workshop.wolf_health', 'workshop.agents', 'workshop.model_evaluation', 'chief.staff', 'connections.send', 'slack.channel', 'slack.alert_watch', 'slack.dm', 'slack.status', 'slack.channels', 'slack.read', 'slack.edit', 'slack.delete', 'slack.reply', 'slack.react', 'slack.upload', 'slack.post', 'pages.access', 'owner.notify', 'computer.chrome', 'computer.window', 'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'team.therapy_list', 'team.therapy_open', 'team.therapy_turn', 'team.therapy_case', 'team.therapy_submit'].map(id => [id, specs.find(tool => tool.name === 'pack_' + id.replaceAll('.', '_'))!] as const),
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
-export const toolSurface = 'discovery-9'
+export const toolSurface = 'discovery-10'
 export const toolFindInput = z.strictObject({
   query: z.string().trim().max(300).optional().describe('What you need to do, in plain words. Leave out to list every tool on this turn.'),
   tools: z.array(z.string().max(80)).max(8).optional().describe('Exact tool ids to return with full inputs.'),

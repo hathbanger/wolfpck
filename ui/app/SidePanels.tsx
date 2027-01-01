@@ -1,5 +1,6 @@
 import { AgentDetails } from '../AgentDetails'
 import { SidePanel } from '../SideSessions'
+import { useTuningPanel } from './useTuningPanel'
 import type { Row } from '../cards'
 import { GroupRoomDetails } from '../GroupRoom'
 import { CouncilDetails } from '../CouncilDetails'
@@ -68,6 +69,7 @@ export function SidePanels({
   const { groupPanelOpen, groupRoom, groupPanelKey, groupAppearance, groupSetting } = room
   const { manageApps } = agentApps
   const { bind } = models
+  const tuning = useTuningPanel(shell, selectInspection)
   return (
     <>
       {shell.sidePanel && (
@@ -101,6 +103,8 @@ export function SidePanels({
           }}
           apps={manageApps}
           agent={details}
+          tuning={tuning.of(details.id)}
+          closeTuning={tuning.close}
           canConfigureRecovery={!connection.role || connection.role === 'admin'}
           data={data}
           act={act}

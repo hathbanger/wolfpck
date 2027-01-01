@@ -38,6 +38,7 @@ export const toolLabels: Record<string, string> = {
   'project.context': 'Discover project context',
   'routine.chat': 'Manage chat routines',
   'chat.suggest_actions': 'Offer next steps in chat',
+  'profile.edit': 'Change how they behave, with you',
   'github.watch': 'Watch GitHub issues and pull requests',
   'github.issues': 'Read GitHub issues',
   'github.pull_request': 'Prepare and open pull requests',

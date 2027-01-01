@@ -82,6 +82,7 @@ const mainOnly = {
     'slack.reply',
     'slack.upload',
   ],
+  'the owner watches the wolf edit its profile beside the main chat, and agrees to it there': ['profile.edit'],
 }
 
 test('a side session may use every tool its main chat may, except the ones named here', async (t) => {

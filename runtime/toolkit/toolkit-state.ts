@@ -133,7 +133,8 @@ export function summary(p: Pack, member?: string, prospective = false) {
       id !== 'team.den' &&
       id !== 'team.access' &&
       id !== 'routine.chat' &&
-      id !== 'chat.suggest_actions'
+      id !== 'chat.suggest_actions' &&
+      id !== 'profile.edit'
     ) {
       if (members.length < (prospective ? 1 : 2)) state = 'needs teammate'
       else if (

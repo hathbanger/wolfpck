@@ -67,7 +67,7 @@ function available(p: Pack, c: Principal, onConsult?: () => void) {
 type Available = ReturnType<typeof available>
 
 const generalDirect = new Set(['assignment.brief', 'project.context', 'source.read', 'code.inspect',
-  'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof',
+  'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof', 'profile.edit',
   'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions'])
 
 // The unshown tools remain available through exactly the same host dispatcher.

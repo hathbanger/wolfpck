@@ -33,6 +33,8 @@ A good role says what the agent **owns** and what **done** looks like. Teammates
 
 ## Fix behaviour for good
 
+Tell the agent in its own chat: “From now on, answer in one sentence.” Its profile opens beside the conversation and you watch it make the edit. Ask for tweaks until it reads right, then press **Use this**. Your next message already gets the new behaviour, and **Undo** brings the old one back. Nothing changes until you press the button.
+
 A correction in chat lasts one turn. **Therapy** makes it stick: the agent looks at what went wrong, proposes the smallest change to its own instructions, and rehearses it against the original incident. You apply it, and can roll it back.
 
 Open **Agent details → Therapy**.

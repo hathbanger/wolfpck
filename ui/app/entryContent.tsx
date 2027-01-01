@@ -9,6 +9,8 @@ import { Face } from '../Chrome'
 import { ArrowUpRight } from 'lucide-react'
 import { DossierUpdate } from '../DossierUpdate'
 import { TaughtNote } from '../TaughtNote'
+import { TuningNote } from '../LiveProfile'
+import { showTuning } from './useTuningPanel'
 import { RoutineNotice } from '../RoutineNotice'
 import type { ShellState } from './useShell'
 import type { CouncilRoomState } from './useCouncilRoom'
@@ -216,6 +218,14 @@ export function entryContent({
       text={e.body.text}
       name={member(e.author)?.name ?? 'Your wolf'}
       onError={E}
+    />
+  ) : e.kind === 'profile_tuning' ? (
+    <TuningNote
+      pack={pack}
+      id={e.body.tuning}
+      name={member(e.author)?.name ?? 'Your wolf'}
+      version={data}
+      open={() => showTuning(e.author, e.body.tuning)}
     />
   ) : e.kind === 'dossier' ? (
     <DossierUpdate body={e.body} />

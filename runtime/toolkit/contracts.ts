@@ -19,6 +19,7 @@ import { knowledgeTools } from './tools/knowledge.ts'
 import { toolkitTools } from './tools/toolkit.ts'
 import { councilTools } from './tools/council.ts'
 import { oracleTools } from './tools/oracle.ts'
+import { profileTools } from './tools/profile.ts'
 import { memoryTools } from './tools/memory.ts'
 import { desktopTools } from './tools/desktop.ts'
 import { browserTools } from './tools/browser.ts'
@@ -58,6 +59,7 @@ export const catalog = {
   ...toolkitTools,
   ...councilTools,
   ...oracleTools,
+  ...profileTools,
   ...memoryTools,
   ...desktopTools,
   ...browserTools,

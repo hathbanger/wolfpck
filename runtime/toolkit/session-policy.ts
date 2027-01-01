@@ -872,6 +872,19 @@ export function sessionAllows(c: Principal, t: ToolId): boolean {
   if (t.startsWith('apps.')) return c.privateAccess && !c.goalRecipient && !c.scheduled
   if (t === 'chat.live_message') return c.actor === 'agent' && !c.readOnlyTask && !c.goalRecipient
   if (t === 'chat.suggest_actions') return c.actor === 'agent' && c.privateAccess && !c.goalRecipient
+  // A wolf changes itself only with the owner there to watch and agree.
+  if (t === 'profile.edit')
+    return (
+      c.actor === 'agent' &&
+      c.privateAccess &&
+      c.side !== 'side' &&
+      !c.goalRecipient &&
+      !c.externalConversation &&
+      !c.telegramGuestLevel &&
+      !c.council &&
+      !c.workHandoff &&
+      !c.scheduled
+    )
   if (t === 'routine.chat') return c.actor === 'agent' && c.privateAccess && !c.goalRecipient && !c.scheduled
   if (t === 'work.watch')
     return (

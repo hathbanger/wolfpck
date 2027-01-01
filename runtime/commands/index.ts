@@ -6,6 +6,7 @@ import { packCommands } from './pack.ts'
 import { taughtCommands } from './taught.ts'
 import { threadCommands } from './thread.ts'
 import { transactionCommands } from './transaction.ts'
+import { tuningCommands } from './tuning.ts'
 
 export type { RuntimeContext } from './context.ts'
 
@@ -18,6 +19,8 @@ export function commandHandler(rt: RuntimeContext) {
     if (oracle !== unhandled) return oracle
     const taught = await taughtCommands(p, action, a)
     if (taught !== unhandled) return taught
+    const tuning = tuningCommands(p, action, a)
+    if (tuning !== unhandled) return tuning
     const scoped = await packCommands(rt, p, action, a, attachmentSession)
     if (scoped !== unhandled) return scoped
     const threaded = await threadCommands(rt, p, action, a)

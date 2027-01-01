@@ -236,6 +236,8 @@ export const commands = {
   previewAgentInstruction: { surface: 'runtime', role: 'viewer', read: true },
   previewPackWorkspace: { surface: 'runtime', role: 'operator' },
   profile: { surface: 'runtime', role: 'member' },
+  profileTuning: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },
+  profileTuningChange: { surface: 'runtime', role: 'admin' },
   projectDocs: { surface: 'runtime', role: 'viewer', read: true },
   projectLibrary: { surface: 'runtime', role: 'viewer', read: true },
   publishOwnerPage: { surface: 'runtime', role: 'operator' },

@@ -8,6 +8,7 @@ import { TaughtLessons } from './TaughtLessons'
 import { AgentInterview } from './AgentInterview'
 import { AgentTherapy } from './AgentTherapy'
 import { FirstAssignment } from './FirstAssignment'
+import { LiveProfile } from './LiveProfile'
 import { MemberInstructions } from './AgentInstructionPicker'
 import { instructionLabel } from './PackWorkspace'
 import type { PackWorkspace } from '../runtime/pack-config'
@@ -40,6 +41,8 @@ export function AgentDetails({
   openRoutine,
   suggest,
   canConfigureRecovery,
+  tuning,
+  closeTuning,
 }: {
   agent: Row
   pack: string
@@ -51,6 +54,9 @@ export function AgentDetails({
   openRoutine: (id?: string) => void
   suggest: (source: string, recipient: string, question: string) => void
   canConfigureRecovery?: boolean
+  /** The change this agent is making to itself, shown in place of the form. */
+  tuning?: string
+  closeTuning?: () => void
 }) {
   const personal = data.threads.find(
     (t: Row) =>
@@ -84,14 +90,22 @@ export function AgentDetails({
   const tabs = settings ? (['Edit', 'Setup'] as const) : (['Activity', 'Library'] as const)
   const scroll = useRef<HTMLDivElement>(null)
   useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [tab])
+  // The profile opens first and then moves to the settings, so the owner can follow where the agent goes.
+  useEffect(() => {
+    if (!tuning) return
+    const timer = window.setTimeout(() => setTab('Edit'), 700)
+    return () => window.clearTimeout(timer)
+  }, [tuning])
   const [busy, setBusy] = useState(false)
   const [skills,setSkills]=useState<Row[]>([])
   const [skillError,setSkillError]=useState('')
   const [saved, setSaved] = useState(false)
   const dismiss = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    dismiss.current?.focus({ preventScroll: true })
+    // When the agent opened this itself, the owner may be in the middle of a message.
+    if (!tuning) dismiss.current?.focus({ preventScroll: true })
   }, [])
+  useEffect(() => setUnsavedRole(false), [agent.role])
   async function color(value: AgentColor) {
     await act('agentColor', { id: agent.id, color: value })
   }
@@ -174,6 +188,10 @@ export function AgentDetails({
         )}
         </div>
         <div role="tabpanel" tabIndex={0} id="profile-Edit" aria-labelledby="profile-tab-Edit" hidden={tab !== 'Edit'}>
+        {tuning && tab === 'Edit' && <LiveProfile key={tuning} pack={pack} id={tuning} agent={agent} version={data}
+          canDecide={!!canConfigureRecovery} act={act} close={() => closeTuning?.()} />}
+        {/* The form stays underneath, so what the owner typed there and did not save is still there afterwards. */}
+        <div style={{ display: tuning ? 'none' : 'contents' }}>
         <fieldset className="coat-picker">
           <legend>Icon color</legend>
           {agentColors.map((c) => (
@@ -261,7 +279,7 @@ export function AgentDetails({
           </label>
           <label>
             Description
-            <textarea name="description" defaultValue={agent.description} maxLength={360} rows={2} />
+            <textarea key={agent.description} name="description" defaultValue={agent.description} maxLength={360} rows={2} />
           </label>
           <label>
             Role
@@ -289,7 +307,7 @@ export function AgentDetails({
             <TeammateFields specialties={agent.specialties} ownership={agent.ownership} />
             <label>
               Day to day
-              <textarea name="dayToDay" defaultValue={agent.dayToDay} maxLength={360} rows={3}
+              <textarea key={agent.dayToDay} name="dayToDay" defaultValue={agent.dayToDay} maxLength={360} rows={3}
                 placeholder="One typical activity per line" />
             </label>
           </fieldset>
@@ -302,6 +320,7 @@ export function AgentDetails({
             </span>
           )}
         </form>
+        </div>
         </div>
         <div role="tabpanel" tabIndex={0} id="profile-Setup" aria-labelledby="profile-tab-Setup" hidden={tab !== 'Setup'}>
         <details className="agent-skills" onToggle={e=>{if(e.currentTarget.open)api.command('agentSkills',{pack,member:agent.id}).then(setSkills).catch(e=>setSkillError(e.message))}}>

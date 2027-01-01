@@ -47,6 +47,7 @@ const phrases: Partial<Record<ToolId, string[]>> = {
   'pages.unpublish': ['remove page', 'delete page', 'revoke page', 'take down report'],
   'pages.access': ['cannot open page', 'page access', 'locked out of a page', 'let someone in', 'approve access request', 'share page with'],
   'pages.list': ['old reports', 'published reports', 'recent reports'],
+  'profile.edit': ['change my behavior', 'change how i talk', 'update my role', 'my personality', 'my tone', 'be shorter from now on', 'edit my profile'],
   'project.context': ['checkouts', 'working directory', 'project remotes'],
   'routine.chat': ['schedule every morning', 'schedule run', 'run every morning', 'schedule recurring', 'recurring reminder'],
   'source.read': ['source file', 'file contents', 'file lines', 'open lines', 'read source', 'read file'],

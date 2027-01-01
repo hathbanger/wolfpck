@@ -8,6 +8,7 @@ import { ownerDecisionSchema } from './authority/decide.ts'
 import { refusalSchema } from './authority/refusals.ts'
 import { retireBabysitting } from './apps/retired.ts'
 import { savedMergeApprovalSchema } from './apps/saved-merge-approval.ts'
+import { tuningSchema } from './profile-tuning-schema.ts'
 import { taughtSchema } from './taught-lessons.ts'
 import { memorySourceContextMigration } from './source-context.ts'
 
@@ -181,6 +182,11 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(`create table pr_tool_calls(id integer primary key, root text not null references roots on delete cascade,
         action text not null, outcome text not null, steps integer not null, ms integer not null, at integer not null)`)
       p.db.exec('create index pr_tool_calls_root on pr_tool_calls(root)')
+    },
+  },
+  'profile-tunings': {
+    up(p) {
+      p.db.exec(tuningSchema)
     },
   },
   'push-type-checks': {

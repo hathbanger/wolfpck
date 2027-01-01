@@ -11,6 +11,7 @@ import { knowledgeHandlers } from './knowledge.ts'
 import { messagingHandlers } from './messaging.ts'
 import { oracleHandlers } from './oracle.ts'
 import { packHandlers } from './pack.ts'
+import { profileHandlers } from './profile.ts'
 import { peopleHandlers } from './people.ts'
 import { connectedTool } from '../../extensions/connected.ts'
 import { connectedCallTool, extensionCallTool, providersHandlers } from './providers.ts'
@@ -39,6 +40,7 @@ export function toolHandler(id: ToolId): ToolHandler {
     ...oracleHandlers,
     ...packHandlers,
     ...peopleHandlers,
+    ...profileHandlers,
     ...providersHandlers,
     ...skillsHandlers,
     ...teamHandlers,
