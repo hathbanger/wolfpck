@@ -42,7 +42,7 @@ const activityLabel: Record<string, string> = {
 function findingRow(r: Row) {
   const incident = r.snapshot.incident
   return <details className="watch-finding" key={r.id}>
-    <summary><GitPullRequest size={16} aria-hidden="true" /><span><strong>PR #{incident.watchNumber}</strong> · {r.snapshot.packName}<small>{incident.kind}</small></span><span className="finding-state">{r.engineeringState
+    <summary><GitPullRequest size={16} aria-hidden="true" /><span><strong>PR #{incident.watchNumber}{incident.watchesAffected > 1 && ` and ${incident.watchesAffected - 1} more`}</strong> · {r.snapshot.packName}<small>{incident.kind}</small></span><span className="finding-state">{r.engineeringState
                       ? r.incidentResolved ? 'Watch incident closed'
                         : r.engineeringState === 'assigned' ? r.engineer + ' · ' + r.engineeringTaskState
                         : r.engineeringState === 'verified' ? 'Previously blocked suite passed'

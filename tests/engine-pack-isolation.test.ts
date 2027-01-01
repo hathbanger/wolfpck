@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { Engine } from '../runtime/engine.ts'
 import { Pack, limits } from '../runtime/store.ts'
+import { extraCheckPlaces } from '../runtime/watch-places.ts'
 
 function fixture(t: TestContext, count: number, width: number) {
   const dir = mkdtempSync(join(tmpdir(), 'pack-attempts-'))
@@ -51,6 +52,57 @@ test('identical task IDs in different Packs still consume separate global slots'
   assert.equal(started.length, limits.global)
   assert.equal(engine.active.size, limits.global)
   assert.ok(running.every((n) => n <= limits.pack))
+})
+
+test('further checks of one Pack take no place from the jobs of other Packs', (t) => {
+  const { packs, engine, started } = fixture(t, 3, 1)
+  const [watching, ...others] = packs as [Pack, ...Pack[]]
+  const queue = (p: Pack, name: string) => {
+    const thread = p.agent(name, 'Work', 'W', { provider: 'ollama', model: 'fixture' })
+    return { thread, owner: p.one('select owner from threads where id=?', thread).owner as string }
+  }
+  const add = (p: Pack, { thread, owner }: ReturnType<typeof queue>) => {
+    const root = randomUUID()
+    p.run('insert into roots(id,objective) values(?,?)', root, 'Work')
+    return p.task(root, owner, thread, 'Work')
+  }
+  let number = 0
+  for (const name of ['Watcher', 'Second watcher']) {
+    const agent = queue(watching, name)
+    for (let i = 0; i < 6; i++) {
+      const watch = randomUUID()
+      watching.run(
+        `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+        values(?,?,?,'fixture/repo',?,?,'[]','{"state":"OPEN"}','watching',1,1)`,
+        watch,
+        agent.owner,
+        agent.thread,
+        ++number,
+        'https://github.com/fixture/repo/pull/' + number,
+      )
+      watching.run(
+        'insert into github_watch_checks values(?,?,(select generation from github_watches where id=?))',
+        add(watching, agent),
+        watch,
+        watch,
+      )
+    }
+  }
+  engine.tick()
+  const checks = () =>
+    started.filter(
+      ([p, task]) => p === watching && p.rows('select 1 from github_watch_checks where task=?', task.id).length,
+    ).length
+  assert.equal(
+    checks(),
+    2 + extraCheckPlaces,
+    'the first check of each agent, and the further ones of the whole machine',
+  )
+  for (const p of others) for (let i = 0; i < limits.pack; i++) add(p, queue(p, 'Late ' + i))
+  engine.tick()
+  assert.equal(engine.active.size, limits.global + extraCheckPlaces, 'every ordinary place is used for a job')
+  engine.tick()
+  assert.equal(engine.active.size, limits.global + extraCheckPlaces)
 })
 
 test('stopping an attempt targets the selected Pack even when a peer has the same ID', (t) => {

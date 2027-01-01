@@ -4,6 +4,7 @@ import { noteMessageStarts } from './message-starts.ts'
 import { heldRepairs } from './side-holds.ts'
 import { holdsApprovedMerge } from './apps/merge-queue.ts'
 import { changing, waitedLongEnough } from './repair-places.ts'
+import { agentsHeldByChecks, checksPerAgent } from './watch-places.ts'
 import { bindingSchema } from './binding.ts'
 import { checkOverrule,continueWithAnswer,moveQuestions,postNextQuestion,queueQuestion,readAnswers,reopenUnsettled,unsettledState } from './open-questions.ts'
 import { releaseOrphanSwarmWaits } from './swarm-state.ts'
@@ -186,6 +187,8 @@ export class Pack {
   db: DatabaseSync
   operatorSend?: string
   sleepSeq = observeSleep()
+  /** Running checks that an agent started beside its first one. They don't count toward the Pack's places. */
+  private extraChecks = new Set<string>()
   constructor(base: string, id: string, name?: string) {
     this.id = uid(id)
     this.dir = join(base, id)
@@ -1739,8 +1742,8 @@ export class Pack {
     return event
   }
 
-  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0, repairs = true, github = true): Row | undefined {
-    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere,repairs,github))
+  claim(activeTasks: string[] = [], ordinary = true, issueBuilds = true, admit?: (task: Row) => boolean, sides = true, elsewhere = 0, repairs = true, github = true, checks = true): Row | undefined {
+    if (!this.db.isTransaction) return this.tx<Row | undefined>(()=>this.claim(activeTasks,ordinary,issueBuilds,admit,sides,elsewhere,repairs,github,checks))
     if (this.one('select paused from pack').paused) return
     recoverOwnerGoalWaits(this)
     // Ordinary work and repairs can share the watcher with a read-only poll.
@@ -1749,7 +1752,7 @@ export class Pack {
     const sql = `with recursive paused_branch(id) as (
       select task from task_pauses union ${heldRepairs} union select t.id from tasks t join paused_branch b on t.parent=b.id
       union select t.id from side_sessions s join paused_branch b on s.origin=b.id join tasks t on t.thread=s.thread
-    ), active_ids(id) as (select value from json_each(?)), build_pool as materialized (
+    ), active_ids(id) as (select value from json_each(?)), extra_checks(id) as materialized (select value from json_each(?)), build_pool as materialized (
       select i.worker task,i.batch,parallel.slots,lane.lane,lane.scope from issue_batch_parallel parallel
       join issue_batch_items i on i.batch=parallel.batch join tasks lead on lead.id=parallel.batch
       left join issue_build_lanes lane on lane.task=i.worker
@@ -1757,7 +1760,8 @@ export class Pack {
     ), builds as (
       select task from build_pool
     ), capacity as (
-      select count(*) filter(where t.id in builds) builds, count(*) filter(where t.id not in builds) ordinary
+      select count(*) filter(where t.id in builds) builds, count(*) filter(where t.id not in builds and t.id not in extra_checks) ordinary,
+        count(*) filter(where t.id in extra_checks) checks
       from tasks t where t.state='running'
     ), reviews as materialized (
       select r.task,w.repository,w.number,w.url,json_extract(w.snapshot,'$.mergeable') mergeable from issue_batch_reviews r
@@ -1780,7 +1784,7 @@ export class Pack {
       join tasks child on child.id=c.child and child.owner=lead.owner and child.parent=worker.id and child.root=worker.root
       where c.answer is null and c.unavailable is null
     ), busy as (
-      select b.id,b.owner,b.thread,case when x.task is null then (select member from side_sessions where thread=b.thread) end side,build.task build,review.task review,x.task poll,j.task care,
+      select b.id,b.owner,b.thread,case when x.task is null then (select member from side_sessions where thread=b.thread) end side,build.task build,review.task review,x.task poll,x.task is not null and b.id in extra_checks extra,j.task care,
         consult.url consultation_issue,
         coalesce(repair.repository,review.repository,poll.repository) repository,
         coalesce(repair.number,review.number,poll.number) number
@@ -1794,6 +1798,8 @@ export class Pack {
       left join github_watch_checks x on x.task=b.id
       left join github_watches poll on poll.id=x.watch
       where b.state='running' or b.id in (select id from active_ids)
+    ), held_by_checks(owner) as materialized (
+      ${agentsHeldByChecks}
     )
     select t.*,t.id in builds as issue_build,review.task is not null as scoped_review,
       consult.task is not null as build_consultation,care.task is not null as watched_repair,exists(select 1 from busy b
@@ -1801,6 +1807,8 @@ export class Pack {
         (b.build is not null and exists(select 1 from consultation_pr_targets pr
           where pr.task=b.id and pr.opened=1 and pr.home_repo=1 and pr.url=poll.url collate nocase)))
       as observation_during_repair,
+      poll.id is not null and exists(select 1 from busy b where b.poll is not null and not b.extra and (b.owner=t.owner or
+        (b.thread=t.thread and t.thread not in (select id from councils)))) as extra_check,
       poll.id is not null and exists(select 1 from busy b where (b.owner=t.owner or
         (b.thread=t.thread and t.thread not in (select id from councils)))
         and b.repository is null and b.poll is null and b.build is null and b.side is null
@@ -1830,7 +1838,12 @@ export class Pack {
         build.task is null and b.build is null and side.id is null and b.side is null and
         care.task is null and b.care is null and
         consult.task is null and b.consultation_issue is null and
-        (poll.id is null or b.poll is not null)
+        (poll.id is null or (b.poll is not null and not (
+          -- Checks of different pull requests run together. Those beside the first only use places that are free.
+          not (b.repository=poll.repository collate nocase and b.number=poll.number)
+          and (b.extra or (? and cap.ordinary+cap.checks<${limits.pack}-?
+            and (select count(*) from busy own where own.owner=t.owner and own.extra)<${checksPerAgent - 1}))
+          and t.owner not in (select owner from held_by_checks))))
         and (review.task is null or (b.review is null and b.poll is null and b.repository is null)))
       -- Side sessions run beside the agent's own work, and leave places for it. An Oracle's jobs count as well.
       and (side.id is null or (side.closed is null and ? and cap.ordinary<${limits.pack - limits.ownerPlaces}-?
@@ -1861,6 +1874,7 @@ export class Pack {
       when t.epoch=0 and care.task is not null
         and not exists(select 1 from app_requests request where request.task=t.id)
       then case when ${waitedLongEnough('t.id')} then 0 when ${holdsApprovedMerge('t.id')} then 3 else 4 end
+      when poll.id is not null and t.owner in (select owner from held_by_checks) then 1
       -- A message the owner typed goes before this agent's queued hand-offs and automated work.
       when t.epoch=0 and t.parent is null
         and not exists(select 1 from events e where e.task=t.id and e.kind='text' and e.author='owner'
@@ -1873,7 +1887,9 @@ export class Pack {
           and not exists(select 1 from switches where thread=pending.thread)
           and json_extract(e.body,'$.peopleOwner')=1 and json_extract(e.body,'$.ownerHandoff') is null)
       then 1 else 0 end,coalesce(side.ready,t.rowid),side.woken,t.rowid limit ?`
-    const args = [JSON.stringify(activeTasks),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(sides),elsewhere,Number(repairs),elsewhere,Number(github),admit ? -1 : 1]
+    if (this.extraChecks.size) this.extraChecks = new Set(this.rows(
+      "select id from tasks where id in (select value from json_each(?)) and state='running'",JSON.stringify([...this.extraChecks])).map(r => r.id))
+    const args = [JSON.stringify(activeTasks),JSON.stringify([...this.extraChecks]),Number(issueBuilds),issueBuildLimit,Number(ordinary),limits.pack-elsewhere,Number(checks),elsewhere,Number(sides),elsewhere,Number(repairs),elsewhere,Number(github),admit ? -1 : 1]
     const t = admit ? timedSql(this.db,sql,args,() => {
       for (const candidate of this.db.prepare(sql).iterate(...args)) if (admit(candidate)) return candidate
     }) : this.rows(sql,...args)[0]
@@ -1892,6 +1908,11 @@ export class Pack {
     this.run('delete from swarm_waits where task=?',t.id)
     if (t.observation_during_repair || t.observation_during_work) claimed.observationOnly = true
     if (t.observation_during_work) claimed.observationDuringWork = true
+    this.extraChecks.delete(t.id)
+    if (t.extra_check) {
+      this.extraChecks.add(t.id)
+      claimed.extraCheck = true
+    }
     if (t.issue_build) claimed.issueBuild = true
     if (t.scoped_review) claimed.scopedReview = true
     if (t.watched_repair) claimed.watchedRepair = true

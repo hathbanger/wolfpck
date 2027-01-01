@@ -3,6 +3,7 @@ import { reconcileWatchEngineering, verificationTests } from './watch-engineerin
 import { createHash, randomUUID } from 'node:crypto'
 import type { Pack } from '../store.ts'
 import { temporaryGithubRead } from '../apps/github-read.ts'
+import { affectedBy, foldEarlierIncidents, noteSharedIncidents, settleSharedIncidents } from './shared-incidents.ts'
 import type { Row } from '../toolkit/contracts.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 import { log } from './skills.ts'
@@ -52,6 +53,7 @@ export function setBabysittingMonitor(w: Pack, source: Pack, enabled: boolean) {
         'delete from dexter_watch_incidents where pack=? and review is null',
         source.id,
       )
+      w.run('delete from dexter_incident_watches where incident not in (select id from dexter_watch_incidents)')
     }
     log(
       w,
@@ -98,20 +100,23 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
             ? previous.since
             : now
         activeWindow.set(p, { since, last: now })
-        reconcileWatchEngineering(w, p, now)
-        recordRecoveries(w, p, now)
         const rows = p.rows(
           `select w.id,w.number,w.checked,w.next_at,w.generation,w.error,w.snapshot,d.attempt,d.errors,d.minutes,c.signature,c.attempts,c.disposition,t.state taskState,r.strategy,r.head repairHead,
-          (select min(attempt.at) from github_watch_checks x join tasks job on job.id=x.task join watch_attempts attempt on attempt.task=x.task where x.watch=w.id and x.generation=w.generation and job.state in ('queued','running')) pollingSince
+          (select min(job.started) from github_watch_checks x join tasks job on job.id=x.task where x.watch=w.id and x.generation=w.generation and job.state='running') runningSince,
+          (select min(attempt.at) from github_watch_checks x join tasks job on job.id=x.task join watch_attempts attempt on attempt.task=x.task where x.watch=w.id and x.generation=w.generation and job.state='queued') queuedSince
           from github_watches w join watch_care c on c.watch=w.id left join watch_details d on d.watch=w.id left join tasks t on t.id=c.task left join watch_repair_rounds r on r.task=c.task
           where w.status='watching' and (d.errors>=3 or c.attempts>=3 or (w.next_at>0 and w.next_at<?))`,
           now - 15 * 60_000,
         )
+        const affected = affectedBy(rows, now, since)
+        foldEarlierIncidents(w, p, now, affected)
+        reconcileWatchEngineering(w, p, now)
+        recordRecoveries(w, p, now)
+        settleSharedIncidents(w, p, now, affected)
+        noteSharedIncidents(w, p, now, affected, (row, kind) => watchFacts(p, row, kind))
         for (const row of rows) {
           const s = JSON.parse(row.snapshot)
           const signals: [string, string][] = []
-          if (row.errors >= 3 && row.error)
-            signals.push(['Repeated poll failures', String(row.checked)])
           if (
             row.signature &&
             row.attempts >= 3 &&
@@ -126,15 +131,6 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
               'Repeated repairs on unchanged evidence',
               row.signature,
             ])
-          const grace = Math.max(15 * 60_000, (row.minutes ?? 1) * 120_000)
-          const due = row.pollingSince ?? row.next_at
-          if (due > 0 && now - Math.max(since, due) > grace)
-            signals.push([
-              row.pollingSince
-                ? 'Watch poll stalled'
-                : 'Watch overdue for a poll',
-              String(row.checked),
-            ])
           for (const [kind, episode] of signals) {
             const key = createHash('sha256')
               .update(JSON.stringify([row.id, row.generation, kind, episode]))
@@ -147,66 +143,6 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
               ).length
             )
               continue
-            const rounds = p
-              .rows(
-                "select r.strategy,t.state,length(coalesce(r.dependency,''))>0 dependency from watch_repair_rounds r join watch_care_jobs j on j.task=r.task join tasks t on t.id=j.task where j.watch=? and r.head=? order by r.rowid desc limit 4",
-                row.id,
-                s.head ?? '',
-              )
-              .map((r) => ({
-                strategy: enumeration(r.strategy, [
-                  'repair',
-                  'compare',
-                  'verify_dependency',
-                  'formatter',
-                  'scope_review',
-                  'behavior_review',
-                  'sort',
-                ]),
-                state: r.state,
-                recordedDependency: !!r.dependency,
-              }))
-            const failedTools = p.rows(
-              `select k.tool,k.outcome,count(*) occurrences from kit_activity k join segments s on s.id=k.run where s.task in
-              (select r.task from watch_repair_rounds r join watch_care_jobs j on j.task=r.task where j.watch=? and r.head=? order by r.rowid desc limit 4)
-              and k.outcome in ('failed','stale','denied','setup_required') and k.tool in ('github.issues','github.repository','github.pull_request','github.watch','github.issue_update')
-              group by k.tool,k.outcome order by occurrences desc limit 6`,
-              row.id,
-              s.head ?? '',
-            )
-            const facts = {
-              failedTools,
-              watchNumber: row.number,
-              kind,
-              consecutivePollFailures: row.errors ?? 0,
-              readFailure: row.error
-                ? temporaryGithubRead(row.error)
-                  ? 'temporary GitHub read failure'
-                  : 'GitHub read failed'
-                : null,
-              repairAttempts: row.attempts,
-              disposition: enumeration(row.disposition, [
-                'waiting',
-                'critical',
-                'handled',
-                'needs_decision',
-              ]),
-              recentRounds: rounds,
-              ci: enumeration(s.ci, [
-                'SUCCESS',
-                'FAILURE',
-                'ERROR',
-                'PENDING',
-                'EXPECTED',
-                'CANCELLED',
-                'TIMED_OUT',
-              ]),
-              lastSuccessfulPoll: row.checked || null,
-              lastAttempt: row.attempt ?? null,
-              pendingPollSince: row.pollingSince,
-              nextPoll: row.next_at,
-              repairOnObservedHead: !!s.head && row.repairHead === s.head,
-            }
             w.run(
               'insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected) values(?,?,?,?,?,?,?)',
               randomUUID(),
@@ -214,7 +150,7 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
               key,
               row.id,
               '',
-              JSON.stringify(facts),
+              JSON.stringify(watchFacts(p, row, kind)),
               now,
             )
           }
@@ -228,6 +164,70 @@ export function scanBabysitting(w: Pack, packs: Set<Pack>, now: number) {
         p.id,
       )
     })
+  }
+}
+
+function watchFacts(p: Pack, row: Row, kind: string) {
+  const s = JSON.parse(row.snapshot)
+  const rounds = p
+    .rows(
+      "select r.strategy,t.state,length(coalesce(r.dependency,''))>0 dependency from watch_repair_rounds r join watch_care_jobs j on j.task=r.task join tasks t on t.id=j.task where j.watch=? and r.head=? order by r.rowid desc limit 4",
+      row.id,
+      s.head ?? '',
+    )
+    .map((r) => ({
+      strategy: enumeration(r.strategy, [
+        'repair',
+        'compare',
+        'verify_dependency',
+        'formatter',
+        'scope_review',
+        'behavior_review',
+        'sort',
+      ]),
+      state: r.state,
+      recordedDependency: !!r.dependency,
+    }))
+  const failedTools = p.rows(
+    `select k.tool,k.outcome,count(*) occurrences from kit_activity k join segments s on s.id=k.run where s.task in
+    (select r.task from watch_repair_rounds r join watch_care_jobs j on j.task=r.task where j.watch=? and r.head=? order by r.rowid desc limit 4)
+    and k.outcome in ('failed','stale','denied','setup_required') and k.tool in ('github.issues','github.repository','github.pull_request','github.watch','github.issue_update')
+    group by k.tool,k.outcome order by occurrences desc limit 6`,
+    row.id,
+    s.head ?? '',
+  )
+  return {
+    failedTools,
+    watchNumber: row.number,
+    kind,
+    consecutivePollFailures: row.errors ?? 0,
+    readFailure: row.error
+      ? temporaryGithubRead(row.error)
+        ? 'temporary GitHub read failure'
+        : 'GitHub read failed'
+      : null,
+    repairAttempts: row.attempts,
+    disposition: enumeration(row.disposition, [
+      'waiting',
+      'critical',
+      'handled',
+      'needs_decision',
+    ]),
+    recentRounds: rounds,
+    ci: enumeration(s.ci, [
+      'SUCCESS',
+      'FAILURE',
+      'ERROR',
+      'PENDING',
+      'EXPECTED',
+      'CANCELLED',
+      'TIMED_OUT',
+    ]),
+    lastSuccessfulPoll: row.checked || null,
+    lastAttempt: row.attempt ?? null,
+    pendingPollSince: row.runningSince ?? row.queuedSince,
+    nextPoll: row.next_at,
+    repairOnObservedHead: !!s.head && row.repairHead === s.head,
   }
 }
 
@@ -287,7 +287,7 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
 // Confirm recovery against a newer successful provider observation. An elapsed timeout alone is insufficient.
 function recordRecoveries(w: Pack, p: Pack, now: number) {
   const open = w.rows(
-    "select id,watch,detected,json_extract(facts,'$.kind') kind from dexter_watch_incidents where pack=? and resolved is null",
+    "select id,watch,detected,json_extract(facts,'$.kind') kind from dexter_watch_incidents where pack=? and resolved is null and json_extract(facts,'$.cause') is null",
     p.id,
   )
   const recovered = new Map<string, string[]>()
@@ -309,20 +309,14 @@ function recordRecoveries(w: Pack, p: Pack, now: number) {
     if (row.error || row.checked <= i.detected) continue
     const closed =
       row.status === 'finished' && ['MERGED', 'CLOSED'].includes(row.state)
-    const recoveredRead =
-      i.kind === 'Repeated poll failures' ||
-      (['Watch overdue for a poll', 'Watch poll stalled'].includes(i.kind) &&
-        row.next_at > now)
     const recoveredCare =
       i.kind === 'Repeated repairs on unchanged evidence' &&
       row.attempts === 0 &&
       !row.task &&
       row.ci === 'SUCCESS' && row.threads === 0 &&
       !verificationTests(p, i.watch).length
-    if (!closed && !recoveredRead && !recoveredCare) continue
-    w.run('update dexter_watch_incidents set resolved=? where id=?', now, i.id)
-    // A successful read resolves monitor health; it is not news about the PR.
     if (!closed && !recoveredCare) continue
+    w.run('update dexter_watch_incidents set resolved=? where id=?', now, i.id)
     if (!closed && recoveredCare) passing.set(i.watch, row.number)
     const observations = recovered.get(i.watch) ?? []
     observations.push(

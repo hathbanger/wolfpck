@@ -5,7 +5,7 @@ import { githubRead, GithubReadError } from '../runtime/apps/github-read.ts'
 import { feedbackNote } from '../runtime/apps/pr-observation.ts'
 import { verifyRepairContract } from '../runtime/toolkit/review-suite.ts'
 import { observeCare, recordUnreportedCare, finishBehaviorDecision, resumeBehaviorDecision } from "../runtime/apps/watch-care.ts"
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { Pack, limits } from '../runtime/store.ts'
+import { setSideSessions, startSide } from '../runtime/side-sessions.ts'
 import { ownerPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import { startPullRequestWatch } from '../runtime/apps/runtime.ts'
 import { sessionAllows } from '../runtime/toolkit/contracts.ts'
@@ -1526,7 +1527,7 @@ test('due GitHub polls can observe while their assigned agent is doing other wor
     const work = p.message(thread,'Review an independent change.')
     assert.equal(p.claim()!.id,work)
     const polls = []
-    for (const number of [17,18]) {
+    for (const number of [17,18,19,20]) {
       const url = 'https://github.com/fixture/wolfpack/pull/'+number
       const issue = {number,url,kind:'pull_request',state:'OPEN',title:'Work '+number,labels:[],
         tracking:{head:'a'.repeat(40),providerId:'fixture-'+number,reviews:0,comments:0,linked:[],failed:[]}}
@@ -1540,13 +1541,149 @@ test('due GitHub polls can observe while their assigned agent is doing other wor
     assert.equal(observe.id,polls[0])
     assert.equal(observe.observationOnly,true)
     assert.equal(observe.observationDuringWork,true)
-    assert.equal(p.claim([work,observe.id]),undefined)
+    const second = p.claim([work,observe.id])!, third = p.claim([work,observe.id,second.id])!
+    assert.deepEqual([second.id,third.id],[polls[1],polls[2]],'checks of other pull requests start beside it')
+    const running = [work,observe.id,second.id,third.id]
+    assert.equal(p.claim(running),undefined,'one agent runs three checks at a time')
     p.finish(observe,'completed')
-    assert.equal(p.claim([work])!.id,polls[1])
+    assert.equal(p.claim(running.filter(id=>id!==observe.id))!.id,polls[3])
   } finally {
     p.db.close()
     rmSync(dir,{recursive:true,force:true})
   }
+})
+
+async function dueChecks(p: Pack, thread: string, numbers: number[]) {
+  const owner = ownerPrincipal(p,p.one('select owner from threads where id=?',thread).owner)
+  const tasks: string[] = []
+  for (const number of numbers) {
+    const url = 'https://github.com/fixture/wolfpack/pull/'+number
+    await manageWatches(p,owner,{action:'start',target:url},async()=>({configuredRepository:'fixture/wolfpack',issues:[
+      {number,url,kind:'pull_request',state:'OPEN',title:'Work '+number,labels:[],
+        tracking:{head:'a'.repeat(40),providerId:'fixture-'+number,reviews:0,comments:0,linked:[],failed:[]}}]}),owner.guard)
+    tasks.push(dispatchWatch(p,Date.now(),p.one('select id from github_watches where url=? order by rowid desc',url).id)!)
+  }
+  return tasks
+}
+function checksPack(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(),'watch-places-'))
+  const p = new Pack(dir,randomUUID(),'Watch places')
+  t.after(() => { p.db.close(); rmSync(dir,{recursive:true,force:true}) })
+  return { p, agent: (name: string) => p.agent(name,'Review pull requests',name[0]!,{provider:'ollama',model:'fixture'}) }
+}
+
+test('a job that waits for running checks starts before the checks still queued', async t => {
+  const { p, agent } = checksPack(t), thread = agent('Tally')
+  const polls = await dueChecks(p,thread,[21,22,23,24])
+  const first = p.claim()!, second = p.claim([first.id])!
+  assert.deepEqual([first.id,second.id],polls.slice(0,2))
+  const member = p.one('select owner from threads where id=?',thread).owner, root = randomUUID()
+  p.run('insert into roots(id,objective) values(?,?)',root,'Handed over')
+  const job = p.task(root,member,thread,'A teammate handed this over.')
+  assert.equal(p.claim([first.id,second.id]),undefined,'no further check starts while the job waits for these two')
+  p.finish(first,'completed')
+  assert.equal(p.claim([second.id]),undefined)
+  p.finish(second,'completed')
+  assert.equal(p.claim()!.id,job)
+  const beside = p.claim([job])!
+  assert.equal(beside.id,polls[2])
+  assert.equal(beside.observationOnly,true)
+  assert.equal(p.claim([job,beside.id])!.id,polls[3],'once it runs, checks go on beside it')
+})
+
+test('a job that cannot start yet never stops the checks of its agent', async t => {
+  const { p, agent } = checksPack(t), thread = agent('Tally')
+  const member = p.one('select owner from threads where id=?',thread).owner, root = randomUUID()
+  p.run('insert into roots(id,objective) values(?,?)',root,'Held')
+  const held = p.task(root,member,thread,'Held by its owner.')
+  p.run('insert into task_pauses(task) values(?)',held)
+  const polls = await dueChecks(p,thread,[31,32])
+  const first = p.claim()!
+  assert.deepEqual([first.id,p.claim([first.id])!.id],polls)
+})
+
+test('a side quest and a repair behind a long line of checks start at once', async t => {
+  for (const [watchers, busy] of [[2,0],[1,3]] as const) {
+    const { p, agent } = checksPack(t), other = agent('Other')
+    setSideSessions(p,true)
+    const origin = p.message(other,'Hello')
+    p.finish(p.claim()!,'completed')
+    const claimed: string[] = []
+    for (let i = 0; i < busy; i++) {
+      p.message(agent('Busy '+i),'Work on something else.')
+      claimed.push(p.claim(claimed)!.id)
+    }
+    const polls: string[] = []
+    for (let i = 0; i < watchers; i++) polls.push(...await dueChecks(p,agent('Watcher '+i),[1,2,3,4,5,6].map(n => 100*(i+1)+n)))
+    // The checks that can start are running before the other work arrives.
+    for (let task = p.claim(claimed); task; task = p.claim(claimed)) claimed.push(task.id)
+    assert.ok(claimed.filter(id => polls.includes(id)).length > watchers,'further checks run')
+    const quest = startSide(p,p.one('select * from tasks where id=?',origin) as Parameters<typeof startSide>[1],{goal:'Look into the flaky test'}).side.root
+    const member = p.one('select owner from threads where id=?',other).owner, watch = randomUUID(), root = randomUUID()
+    p.run(`insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+      values(?,?,?,'fixture/wolfpack',900,'https://github.com/fixture/wolfpack/pull/900','[]','{"state":"OPEN"}','watching',1,1)`,watch,member,other)
+    p.run('insert into watch_care(watch) values(?)',watch)
+    p.run('insert into roots(id,objective) values(?,?)',root,'Repair')
+    const repair = p.task(root,member,other,'Repair #900')
+    p.run("insert into watch_care_jobs values(?,?,'')",repair,watch)
+    const before = claimed.length
+    for (let task = p.claim(claimed); task; task = p.claim(claimed)) claimed.push(task.id)
+    const started = claimed.slice(before)
+    assert.ok(started.includes(repair),'the repair starts')
+    assert.ok(started.includes(p.one('select id from tasks where root=?',quest).id),'the side quest starts')
+  }
+})
+
+test('further checks only use free places, and never keep other jobs out of theirs', async t => {
+  const { p, agent } = checksPack(t), claimed: string[] = []
+  for (let i = 0; i < limits.pack-2; i++) {
+    p.message(agent('Busy '+i),'Work on something else.')
+    claimed.push(p.claim(claimed)!.id)
+  }
+  const polls = await dueChecks(p,agent('Tally'),[41,42,43])
+  for (const poll of polls.slice(0,2)) {
+    claimed.push(p.claim(claimed)!.id)
+    assert.equal(claimed.at(-1),poll)
+  }
+  assert.equal(p.claim(claimed),undefined,'the Pack is full')
+  const owner = p.message(agent('Free'),'Please start now.')
+  claimed.push(p.claim(claimed)!.id)
+  assert.equal(claimed.at(-1),owner,'the second check took no place from it')
+  p.message(agent('Late'),'One too many.')
+  assert.equal(p.claim(claimed),undefined,'other jobs keep their limit')
+  const single = checksPack(t)
+  const two = await dueChecks(single.p,single.agent('Solo'),[51,52])
+  const running = single.p.claim()!
+  assert.equal(running.id,two[0])
+  assert.equal(single.p.claim([running.id],true,true,undefined,true,0,true,true,false),undefined,'the machine has no place for more')
+})
+
+test('a Pack only remembers the further checks that still run', async t => {
+  const { p, agent } = checksPack(t)
+  await dueChecks(p,agent('Tally'),[71,72,73,74,75,76,77,78])
+  const running: NonNullable<ReturnType<Pack['claim']>>[] = []
+  for (;;) {
+    for (let task = p.claim(running.map(r => r.id)); task; task = p.claim(running.map(r => r.id))) running.push(task)
+    assert.deepEqual([...p['extraChecks']].sort(),running.filter(r => r.extraCheck).map(r => r.id).sort())
+    if (!running.length) break
+    p.finish(running.shift()!,'completed')
+  }
+})
+
+test('the same pull request is never read twice at once for one agent', async t => {
+  const { p, agent } = checksPack(t), thread = agent('Tally')
+  const [first] = await dueChecks(p,thread,[61])
+  const running = p.claim()!
+  assert.equal(running.id,first)
+  const watch = p.one('select watch from github_watch_checks where task=?',first).watch
+  const generation = p.one('select generation from github_watches where id=?',watch).generation
+  const root = randomUUID()
+  p.run('insert into roots(id,objective) values(?,?)',root,'Check GitHub #61')
+  const again = p.task(root,running.owner,thread,'Check GitHub #61')
+  p.run('insert into github_watch_checks values(?,?,?)',again,watch,generation)
+  assert.equal(p.claim([first!]),undefined)
+  p.finish(running,'completed')
+  assert.equal(p.claim()!.id,again)
 })
 
 const viewChatMergeRows = `select distinct e.thread,w.url,coalesce(l.observed,w.checked) checked,

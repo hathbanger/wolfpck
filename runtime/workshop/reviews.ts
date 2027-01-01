@@ -43,6 +43,7 @@ export function installReviews(w: Pack) {
     create table if not exists dexter_babysitting_paused(pack text primary key);
     create table if not exists dexter_babysitting_sources(pack text primary key, next_scan integer not null default 0, checked integer);
     create table if not exists dexter_watch_incidents(id text primary key, pack text not null, episode text not null, watch text not null, resolved integer, version text not null, facts text not null, detected integer not null, review text unique references improvement_reviews, unique(pack,episode));
+    create table if not exists dexter_incident_watches(incident text not null, watch text not null, primary key(incident,watch)) without rowid;
     create table if not exists dexter_engineering(incident text primary key references dexter_watch_incidents, task text not null references tasks,
       source_task text, origin_task text, opened integer not null, signature text not null, state text not null, attempts integer not null, checked integer not null);
     create table if not exists dexter_replay_blockers(incident text primary key references dexter_engineering(incident), reason text not null);

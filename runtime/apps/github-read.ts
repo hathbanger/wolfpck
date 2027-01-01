@@ -89,6 +89,16 @@ async function schedule<T>(signal: AbortSignal, query: boolean, run: () => Promi
     startRequests()
   })
 }
+/**
+ * What kind of problem a failed check ran into, the same for every pull request that runs into it. The message itself can
+ * name a time to wait or a pull request.
+ */
+export function githubReadProblem(message: string) {
+  if (temporaryGithubRead(message)) return 'temporary'
+  if (/^GitHub rate limit\./.test(message)) return 'limit'
+  const status = /returned HTTP (\d{3})/.exec(message)?.[1]
+  return status ? 'http ' + status : message.replace(/https?:\/\/\S+|\S+\/\S+|[“"`][^”"`]*[”"`]|#?\d+/g, '…')
+}
 export function temporaryGithubRead(message: string) {
   return /^(?:GitHub read timed out|GitHub connection interrupted|GitHub read returned HTTP (?:408|5\d\d))\.$/.test(message)
 }

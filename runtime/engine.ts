@@ -1,4 +1,5 @@
 import { repairPlaces } from './repair-places.ts'
+import { extraCheckPlaces } from './watch-places.ts'
 import { githubLimitedUntil } from './apps/github-read.ts'
 import { useLiveGoalReader } from './authority/goal-reader.ts'
 import { useLiveSharingReader } from './authority/sharing.ts'
@@ -291,16 +292,19 @@ export class Engine {
           if (p.one('select state from tasks where id=?', t.id).state === 'cancelled' || usage.used >= limits.computeMs * usage.budget_windows) abort.abort(usage.used >= limits.computeMs * usage.budget_windows ? new JobBudgetError() : undefined)
           else if (!abort.signal.aborted && supersededReview(p,t)) abort.abort(new ReviewHeadChanged())
         }
-      while (admit && this.active.size < limits.global + issueBuildLimit) {
+      for (;;) {
+        // Further checks of an agent that already runs one have places of their own, like builds.
+        const extra = [...this.active.values()].filter(r=>r.t.extraCheck).length
+        if (!admit || this.active.size - extra >= limits.global + issueBuildLimit) break
         const issueBuilds = [...this.active.values()].filter(r=>r.t.issueBuild).length
         const activeTasks = [...this.active.values()].filter(r => r.p === p).map(r => r.t.id)
-        const ordinary = this.active.size-issueBuilds
+        const ordinary = this.active.size-issueBuilds-extra
         const elsewhere = this.runningBeside(p)
         const repairs = [...this.active.values()].filter((r) => r.t.watchedRepair).length
         if (this.isOracle(p) && (activeTasks.length >= limits.oracle || activeTasks.length + elsewhere >= limits.pack - limits.ownerPlaces)) break
-        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1, elsewhere, repairs < repairPlaces && ordinary < limits.global - 1, !githubLimitedUntil())
+        const t = this.routineQuota.claim(p, activeTasks, ordinary<limits.global, issueBuilds<issueBuildLimit, Date.now(), ordinary<limits.global-1, elsewhere, repairs < repairPlaces && ordinary < limits.global - 1, !githubLimitedUntil(), extra < extraCheckPlaces && ordinary + extra < limits.global)
         if (!t) break
-        if (!t.issueBuild) this.lastOrdinaryClaim = p
+        if (!t.issueBuild && !t.extraCheck) this.lastOrdinaryClaim = p
         const buildBatch=t.issueBuild && p.rows('select batch from issue_batch_items where worker=? limit 1',t.id)[0]?.batch
         if (buildBatch) syncIssueBatchLiveMessage(p,buildBatch)
         const abort = new AbortController()
@@ -315,7 +319,7 @@ export class Engine {
   /** A Pack and its Oracle share one set of places, but each database only counts its own jobs. */
   private runningBeside(p: Pack) {
     const beside = this.oracles.get(p) ?? [...this.oracles].find(([, store]) => store === p)?.[0]
-    return [...this.active.values()].filter((r) => r.p === beside && !r.t.issueBuild).length
+    return [...this.active.values()].filter((r) => r.p === beside && !r.t.issueBuild && !r.t.extraCheck).length
   }
   removeMember(p: Pack, id: string) {
     const replies = p.tx(() => p.removeMember(id))

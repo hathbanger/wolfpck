@@ -979,6 +979,269 @@ test('the monitor covers any Pack with a managed watch, keeps private details ou
   )
 })
 
+function lateChecks(t: test.TestContext, count: number) {
+  const f = fixture(t), { pack, w, packs, thread, member } = f
+  const start = Date.now(), old = start - 3 * 3600_000
+  const watches = Array.from({ length: count }, (_, i) => {
+    const id = randomUUID(), root = randomUUID()
+    pack.run(
+      "insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/project',?,?,'[]',?,'watching',?,?)",
+      id, member, thread, i + 1, 'private-url-' + i, JSON.stringify({ kind: 'pull_request', state: 'OPEN', ci: 'PENDING' }), old, old)
+    pack.run('insert into watch_care(watch) values(?)', id)
+    pack.run('insert into watch_details(watch,attempt,errors,minutes) values(?,?,0,5)', id, old)
+    pack.run('insert into roots(id,objective) values(?,?)', root, 'Check GitHub #' + (i + 1))
+    const task = pack.task(root, member, thread, 'Check GitHub #' + (i + 1))
+    const generation = pack.one('select generation from github_watches where id=?', id).generation
+    pack.run('insert into github_watch_checks values(?,?,?)', task, id, generation)
+    pack.run('insert into watch_attempts(task,at) values(?,?)', task, old)
+    return { id, task }
+  })
+  let now = start
+  return {
+    ...f, watches,
+    /** Scans each minute, as the app does. */
+    scan(minutes: number) {
+      for (let i = 0; i < minutes; i++) dispatchAutonomy(w, packs, now += 60_001)
+    },
+    run: (i: number) => pack.run("update tasks set state='running',started=? where id=?", now, watches[i]!.task),
+    done(i: number) {
+      pack.run("update tasks set state='completed' where id=?", watches[i]!.task)
+      pack.run('update github_watches set checked=?,next_at=? where id=?', now + 1, now + 24 * 3600_000, watches[i]!.id)
+    },
+    incidents: () => w.rows('select * from dexter_watch_incidents order by rowid').map(i => ({ ...i, facts: JSON.parse(i.facts) } as Record<string, any>)),
+  }
+}
+
+test('checks waiting in one line raise one incident, which later ones join until the line has cleared', t => {
+  const { w, watches, scan, done, incidents, pack } = lateChecks(t, 6)
+  scan(10)
+  assert.equal(incidents().length, 0, 'catching up after a start is not a fault')
+  scan(10)
+  const [incident, ...others] = incidents()
+  assert.equal(others.length, 0)
+  assert.equal(incident.facts.kind, 'Watch polls waiting in line')
+  assert.equal(incident.facts.watchesAffected, 6)
+  assert.doesNotMatch(JSON.stringify(incident.facts), /private/)
+  assert.equal(w.rows('select * from improvement_reviews').length, 1)
+  // The watch it started with gets checked, and another one closes. The rest still wait.
+  done(watches.findIndex(x => x.id === incident.watch))
+  scan(2)
+  assert.equal(incidents().length, 1)
+  assert.equal(incidents()[0].resolved, null, 'others still wait')
+  const closed = incidents()[0].watch
+  pack.run("update github_watches set status='stopped' where id=?", closed)
+  scan(2)
+  assert.equal(incidents()[0].resolved, null)
+  assert.notEqual(incidents()[0].watch, closed, 'it goes on with a watch that is still open')
+  watches.forEach((_, i) => done(i))
+  scan(1)
+  assert.ok(incidents()[0].resolved)
+  // It comes back while the review is still open.
+  const last = watches.find(x => x.id !== closed)!
+  pack.run("update tasks set state='queued' where id=?", last.task)
+  pack.run('update github_watches set next_at=1 where id=?', last.id)
+  scan(2)
+  assert.equal(incidents().length, 1)
+  assert.equal(incidents()[0].resolved, null)
+  assert.equal(w.rows('select * from improvement_reviews').length, 1)
+})
+
+test('one check that never finishes is still reported while the others wait for it', t => {
+  const { run, scan, incidents } = lateChecks(t, 3)
+  run(0)
+  scan(20)
+  const found = incidents()
+  assert.deepEqual(found.map(i => [i.facts.kind, i.facts.watchesAffected]).sort(),
+    [['Watch poll stalled', 1], ['Watch polls waiting in line', 2]])
+  assert.equal(found.find(i => i.facts.kind === 'Watch poll stalled')!.facts.watchNumber, 1)
+})
+
+test('a check that only just started after a long wait is not stalled', t => {
+  const { run, scan, incidents } = lateChecks(t, 1)
+  scan(14)
+  run(0)
+  scan(10)
+  assert.equal(incidents().length, 0)
+})
+
+test('incidents about the same delay get one repair job, and one that cleared before its review gets none', t => {
+  const { w, watches, scan, pack, incidents, done } = lateChecks(t, 4)
+  scan(20)
+  // Older versions recorded one incident for each watch.
+  const shared = incidents()[0]
+  w.run("update improvement_reviews set status='engineering' where id=?", shared.review)
+  w.run("update tasks set state='completed' where id=(select task from improvement_reviews where id=?)", shared.review)
+  const add = (watch: string, review: string | null) => w.run(
+    "insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,review) values(?,?,?,?,'',?,?,?)",
+    randomUUID(), pack.id, randomUUID(), watch, JSON.stringify({ kind: 'Watch polls waiting in line', watchNumber: 9 }), Date.now(), review)
+  const review = w.one('select * from improvement_reviews where id=?', shared.review), copy = randomUUID()
+  w.run('insert into improvement_reviews values(?,?,?,?,?,?,?,?,?)', copy, review.pack, 'babysitting/older', review.member,
+    'older', review.snapshot, review.task, 'engineering', Date.now())
+  add(watches[1]!.id, copy)
+  scan(3)
+  assert.equal(w.rows('select * from dexter_engineering').length, 1)
+  watches.forEach((_, i) => done(i))
+  add(watches[2]!.id, null)
+  w.run("update dexter_watch_incidents set resolved=? where review is null", Date.now())
+  const reviews = w.rows('select * from improvement_reviews').length
+  scan(3)
+  assert.equal(w.rows('select * from improvement_reviews').length, reviews)
+})
+
+function decideReviews({ w }: ReturnType<typeof lateChecks>, status: string) {
+  w.run("update tasks set state='completed' where id in (select task from improvement_reviews)")
+  w.run("update improvement_reviews set status=? where status='submitted'", status)
+}
+
+test('failed checks share an incident by the kind of problem, whatever the message says', t => {
+  const f = lateChecks(t, 6)
+  const fail = (text: (i: number) => string) => f.watches.forEach(({ id, task }, i) => {
+    f.pack.run("update tasks set state='completed' where id=?", task)
+    f.pack.run('update watch_details set errors=3 where watch=?', id)
+    f.pack.run('update github_watches set error=?,next_at=? where id=?', text(i), Date.now() + 9e8, id)
+  })
+  fail(i => `GitHub rate limit. Retry after ${1000 + i * 7} seconds.`)
+  f.scan(2)
+  assert.equal(f.incidents().length, 1)
+  assert.equal(f.incidents()[0].facts.watchesAffected, 6)
+  fail(i => `GitHub rate limit. Retry after ${400 + i * 7} seconds.`)
+  f.scan(2)
+  assert.equal(f.incidents().length, 1)
+  fail(i => i < 3 ? 'GitHub read returned HTTP 404.' : 'GitHub read returned HTTP 403.')
+  f.scan(2)
+  assert.equal(f.incidents().length, 3, 'another problem is another incident')
+})
+
+test('a check that hangs after an earlier one was reviewed gets its own review', t => {
+  const f = lateChecks(t, 3), reviews = () => f.w.rows('select 1 from improvement_reviews').length
+  const later = f.watches.slice(1)
+  for (const { id, task } of later) {
+    f.pack.run("update tasks set state='completed' where id=?", task)
+    f.pack.run('update github_watches set next_at=? where id=?', Date.now() + 9e8, id)
+  }
+  f.run(0)
+  f.scan(20)
+  decideReviews(f, 'no-change')
+  f.scan(30)
+  assert.equal(reviews(), 1, 'the one already reviewed is not news')
+  f.pack.run('update github_watches set next_at=1 where id=?', later[0]!.id)
+  f.run(1)
+  f.scan(20)
+  assert.equal(reviews(), 2)
+  assert.equal(f.incidents().filter(i => !i.resolved).length, 1)
+})
+
+test('a line that grew to twice its size after the review is reviewed again, and a smaller change is not', t => {
+  const f = lateChecks(t, 6), reviews = () => f.w.rows('select 1 from improvement_reviews').length
+  f.watches.slice(2).forEach((_, i) => f.done(i + 2))
+  const late = (i: number) => {
+    f.pack.run("update tasks set state='queued' where id=?", f.watches[i]!.task)
+    f.pack.run('update github_watches set next_at=1 where id=?', f.watches[i]!.id)
+  }
+  f.scan(20)
+  decideReviews(f, 'no-change')
+  late(2)
+  f.scan(5)
+  assert.equal(reviews(), 1)
+  late(3)
+  f.scan(5)
+  assert.equal(reviews(), 2)
+})
+
+test('a shared incident ends when its cause is gone, though its first watch has another problem', t => {
+  const f = lateChecks(t, 4)
+  f.scan(20)
+  decideReviews(f, 'no-change')
+  const first = f.incidents()[0].watch
+  const other = f.watches.find(x => x.id !== first)!
+  f.watches.forEach(({ task }) => f.pack.run("update tasks set state='completed' where id=?", task))
+  f.pack.run('update github_watches set next_at=?', Date.now() + 9e8)
+  f.scan(2)
+  assert.equal(f.incidents()[0].resolved, null, 'nothing was read since')
+  f.done(f.watches.indexOf(other))
+  f.pack.run("update github_watches set error='GitHub read returned HTTP 404.' where id=?", first)
+  f.scan(1)
+  assert.ok(f.incidents()[0].resolved)
+  f.pack.run("update tasks set state='queued' where id=?", other.task)
+  f.pack.run('update github_watches set next_at=1 where id=?', other.id)
+  f.scan(3)
+  assert.equal(f.incidents().length, 2)
+  assert.equal(f.w.rows('select 1 from improvement_reviews').length, 2)
+})
+
+test('incidents that older versions opened for each watch become one, with one repair job', t => {
+  const f = lateChecks(t, 6)
+  f.scan(20)
+  decideReviews(f, 'no-change')
+  const review = f.w.one('select * from improvement_reviews')
+  f.w.run('delete from dexter_watch_incidents')
+  for (const { id } of f.watches) {
+    const copy = randomUUID()
+    f.w.run('insert into improvement_reviews values(?,?,?,?,?,?,?,?,?)', copy, review.pack, 'babysitting/' + copy, review.member, copy, review.snapshot, review.task, 'engineering', Date.now())
+    f.w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,review) values(?,?,?,?,'',?,?,?)",
+      randomUUID(), f.pack.id, randomUUID(), id, JSON.stringify({ kind: 'Watch poll stalled', watchNumber: 1 }), Date.now(), copy)
+  }
+  for (let round = 0; round < 4; round++) {
+    f.scan(2)
+    assert.equal(f.w.rows('select 1 from dexter_engineering').length, 1)
+    f.w.run("update tasks set state='completed' where id in (select task from dexter_engineering)")
+  }
+  const open = f.incidents().filter(i => !i.resolved)
+  assert.equal(open.length, 1)
+  assert.equal(open[0].facts.watchesAffected, 6)
+})
+
+test('a delay that outlasts its review is looked at again every six hours', t => {
+  const f = lateChecks(t, 4), reviews = () => f.w.rows('select 1 from improvement_reviews').length
+  f.scan(20)
+  decideReviews(f, 'no-change')
+  f.scan(300)
+  assert.equal(reviews(), 1)
+  f.scan(60)
+  assert.equal(reviews(), 2)
+  f.scan(400)
+  assert.equal(reviews(), 2, 'nobody starts another one while this one is open')
+  // The repair ends now, hours after its review, and the line stays.
+  decideReviews(f, 'engineering')
+  f.scan(2)
+  f.w.run("update tasks set state='completed' where id in (select task from dexter_engineering)")
+  f.scan(300)
+  assert.equal(reviews(), 2)
+  f.scan(70)
+  assert.equal(reviews(), 3)
+  assert.equal(f.incidents().filter(i => !i.resolved).length, 1)
+})
+
+test('folding older incidents keeps work in progress, then what still needs a look', t => {
+  const order = ['repairing', 'engineering', 'reviewing', 'unreviewed', 'no-change']
+  for (let best = 0; best < order.length - 1; best++) {
+    const f = lateChecks(t, order.length)
+    f.scan(20)
+    decideReviews(f, 'no-change')
+    const review = f.w.one('select * from improvement_reviews')
+    f.w.run('delete from dexter_watch_incidents')
+    const job = (state: string) => {
+      const root = randomUUID()
+      f.w.run('insert into roots(id,objective) values(?,?)', root, 'Work')
+      const task = f.w.task(root, f.system.dexter, f.system.thread, 'Work')
+      f.w.run('update tasks set state=? where id=?', state, task)
+      return task
+    }
+    // The least urgent one is the oldest.
+    const ids = new Map(order.slice(best).reverse().map((state, i) => {
+      const id = randomUUID(), copy = state === 'unreviewed' ? null : randomUUID()
+      if (copy) f.w.run('insert into improvement_reviews values(?,?,?,?,?,?,?,?,?)', copy, review.pack, 'babysitting/' + copy, review.member, copy, review.snapshot,
+        job(state === 'reviewing' ? 'running' : 'completed'), state === 'reviewing' ? 'submitted' : state === 'repairing' ? 'engineering' : state, Date.now())
+      f.w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,review) values(?,?,?,?,'',?,?,?)",
+        id, f.pack.id, randomUUID(), f.watches[i]!.id, JSON.stringify({ kind: 'Watch poll stalled', watchNumber: 1 }), i + 1, copy)
+      if (state === 'repairing') f.w.run("insert into dexter_engineering values(?,?,null,null,?,'','assigned',1,?)", id, job('running'), Date.now(), Date.now())
+      return [state, id] as const
+    }))
+    f.scan(1)
+    assert.deepEqual(f.incidents().filter(i => !i.resolved).map(i => i.id), [ids.get(order[best]!)], order[best])
+  }
+})
+
 test('a blocked third repair raises one incident; a changed head or an ordinary CI wait does not', async (t) => {
   const { pack, w, packs, thread, member } = fixture(t)
   const now = Date.now(),

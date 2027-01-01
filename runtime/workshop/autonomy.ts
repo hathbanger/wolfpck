@@ -106,7 +106,7 @@ export function dispatchAutonomy(w: Pack, packs: Set<Pack>, now = Date.now()) {
     return
   const incident = w
     .rows(
-      'select i.* from dexter_watch_incidents i join dexter_babysitting_sources s on s.pack=i.pack where review is null order by detected,i.rowid',
+      'select i.* from dexter_watch_incidents i join dexter_babysitting_sources s on s.pack=i.pack where review is null and resolved is null order by detected,i.rowid',
     )
     .find((i) =>
       [...packs].some(
