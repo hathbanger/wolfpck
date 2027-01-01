@@ -1,3 +1,4 @@
+import { deliveryGuidance } from '../routine-review.ts'
 import { workWatchContext } from '../work-watches.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
 import { assignmentLimits } from '../toolkit/assignment-limits.ts'
@@ -225,6 +226,7 @@ export function writeInstructions(
         scheduled.slot +
         (scheduled.occurrences ? ' of ' + scheduled.occurrences : '') +
         '. Carry out the recurring instruction once now. Reply directly with its result. Honor constraints such as variety by checking recent deliveries. One-time actions in the original request are outside this delivery. The host manages the schedule.' +
+        (!principal.workWatch && scheduled.occurrences !== 1 ? deliveryGuidance(plan.routineReview?.focus) : '') +
         handoffRecoveryHint(p, scheduled.routine, scheduled.slot) +
         (principal.workWatch ? workWatchContext(p, t.id) : '')
       : toolkitAllowed && personal

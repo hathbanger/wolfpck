@@ -538,6 +538,7 @@ export function workshopHome(
     ...(options.routines && {
       blueprints: true,
       evidenceXP: true,
+      deliverables: true,
       routines: routineResults(byId.values(), now - days * day, now),
     }),
     lead: lead ?? null,

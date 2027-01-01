@@ -3,10 +3,11 @@ import Markdown, { type Components } from 'react-markdown'
 import type { WorkshopHomeView } from '../runtime/workshop/home'
 import { api } from './api'
 import { displayTime } from './display-time'
-import { CheckCircle2, ClipboardCheck, ChevronDown, LayoutGrid, Wrench } from 'lucide-react'
+import { CheckCircle2, ClipboardCheck, ChevronDown, Inbox, LayoutGrid, Wrench } from 'lucide-react'
 import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
 import { WorkshopBlueprint } from './WorkshopBlueprint'
 import { WorkshopEvidence } from './WorkshopEvidence'
+import { WorkshopDeliverables } from './WorkshopDeliverables'
 import { WorkshopRoutines } from './WorkshopRoutines'
 import { SkillDecision } from './agent-apps/SkillDecision'
 import type { Row } from './cards'
@@ -419,6 +420,7 @@ export function WorkshopHome({
   go: (page: string) => void
   chat: (thread: string, event?: string) => void
 }) {
+  const [deliverables, setDeliverables] = useState(false)
   const [blueprint, setBlueprint] = useState<false | 'grid' | 'list' | { review: string }>(false)
   const [days, setDays] = useState(7)
   const [view, setView] = useState<WorkshopHomeView>()
@@ -469,6 +471,8 @@ export function WorkshopHome({
         {offline ? 'Couldn’t open the Workshop. Trying again…' : 'Opening the Workshop…'}
       </p>
     )
+  if (deliverables && view.deliverables)
+    return <WorkshopDeliverables pack={pack} key={pack} back={() => setDeliverables(false)} />
   if (blueprint && view.blueprints)
     return (
       <WorkshopBlueprint
@@ -510,6 +514,11 @@ export function WorkshopHome({
               </button>
             ))}
           </div>
+        )}
+        {view.deliverables && (
+          <button type="button" className="shop-go" onClick={() => setDeliverables(true)}>
+            <Inbox size={15} /> Deliverables
+          </button>
         )}
         {view.blueprints && (
           <>

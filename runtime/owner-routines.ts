@@ -105,11 +105,25 @@ const control = z.discriminatedUnion('action', [
   }),
 ])
 
+// A busy thread can push next_at forward for a retry. The original grid and
+// consumed ordinals determine which times actually elapsed before the change.
+function holdElapsed(p: Pack, row: ReturnType<Pack['one']>, now: number, reason: 'Paused'|'Rescheduled'|'Replaced') {
+  if (row.next_at==null || row.occurrences===1 || row.watchStatus) return
+  const width=row.scheduleMinutes*60_000
+  const due=row.clock ? row.next_at : row.scheduleFirst+row.used*width
+  if (due>now) return
+  const elapsed=1+Math.floor((now-due)/width)
+  const slots=row.clock ? 1 : Math.min(elapsed,row.occurrences==null ? elapsed : row.occurrences-row.used)
+  if (slots>0) p.run(`insert or ignore into routine_delivery_holds(routine,due,reason,slots,interval_ms)
+    values(?,?,?,?,?)`,row.id,due,reason,slots,width)
+}
+
 export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Date.now()) {
   const request = control.parse(raw)
   return p.tx(() => {
     const row = p.rows(`select r.*,w.status watchStatus,coalesce(c.revision,0) revision,c.paused_next pausedNext,
-      coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,coalesce(c.first_at,r.first_at) scheduleFirst,s.clock,s.zone
+      coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,coalesce(c.first_at,r.first_at) scheduleFirst,s.clock,s.zone,
+      (select coalesce(max(slot),0) from chat_routine_ticks where routine=r.id) used
       from chat_routines r join active_threads t on t.id=r.thread and t.owner=r.member and t.peer is null
       join active_agents a on a.id=r.member
       left join chat_routine_controls c on c.routine=r.id
@@ -122,6 +136,8 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
     if (!row) throw Error('This routine has no editable schedule.')
     if (row.revision !== request.revision) throw Error('The schedule changed. Open the latest schedule and try again.')
     const paused = row.pausedNext !== null
+    if (request.action !== 'resume')
+      holdElapsed(p,row,now,request.action==='pause'?'Paused':'Rescheduled')
     if (request.action === 'pause') {
       if (paused) throw Error('This routine is already paused.')
       p.run('update chat_routines set next_at=null where id=?', id)
@@ -143,7 +159,7 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
       p.run('update chat_routine_controls set paused_next=null,revision=revision+1,first_at=? where routine=?', next, id)
       return chatRoutineList(p, undefined, id)[0]
     }
-    const used = p.one('select coalesce(max(slot),0) used from chat_routine_ticks where routine=?', id).used
+    const used = row.used
     const everyMinutes = request.action === 'edit' ? request.everyMinutes ?? row.scheduleMinutes : row.scheduleMinutes
     if (row.occurrences === 1 && everyMinutes !== row.scheduleMinutes) throw Error('Choose a new time for this one-time routine.')
     const width = everyMinutes * 60_000
@@ -174,7 +190,7 @@ export function controlOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
 export function rewriteOwnerRoutine(p: Pack, id: string, raw: unknown, now = Date.now(), signedOwner = false) {
   const instruction = input.shape.instruction.parse(raw)
   return p.tx(() => {
-    const row = p.rows(`select r.*,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,c.paused_next pausedNext,coalesce(c.revision,0) revision,
+    const row = p.rows(`select r.*,coalesce(c.first_at,r.first_at) scheduleFirst,coalesce(c.every_minutes,r.every_minutes) scheduleMinutes,c.paused_next pausedNext,coalesce(c.revision,0) revision,
       (select coalesce(max(slot),0) from chat_routine_ticks where routine=r.id) used,
       exists(select 1 from chat_routine_ticks x join tasks t on t.id=x.task where x.routine=r.id
         and t.state not in ('completed','blocked','interrupted','cancelled')) unfinished
@@ -190,6 +206,7 @@ export function rewriteOwnerRoutine(p: Pack, id: string, raw: unknown, now = Dat
     if (row.scheduleMinutes < 5) throw Error('Routines that repeat faster than every 5 minutes can only be changed by the agent in chat.')
     const next = Math.max(Number(row.next_at ?? row.pausedNext), now)
     const occurrences = row.occurrences === null ? null : Math.max(1, row.occurrences - row.used)
+    holdElapsed(p,row,now,'Replaced')
     p.run('update chat_routines set stopped=1,next_at=null where id=?', id)
     p.run('update chat_routine_controls set paused_next=null,revision=revision+1 where routine=?', id)
     const created = insertRoutine(p, input.parse({ member: row.member, instruction, everyMinutes: row.scheduleMinutes, firstAt: next, occurrences }), now, false, false, signedOwner)

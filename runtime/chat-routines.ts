@@ -130,6 +130,16 @@ export function chatRoutineList(p: Pack, thread?: string, id?: string, limit = 1
   ).map((r) => r.watchTitle && r.watchStatus !== 'done' && r.status !== 'stopped' ? { ...r, watchWakes: watchWakes(p, r as { id: string; member: string; thread: string }) } : r)
 }
 
+// Store a missed interval under its original cadence. One row covers even a long
+// outage, without synthesizing tasks, notifications or delivery attempts.
+function saveIntervalGap(p: Pack,id: string,firstAt: number,width: number,last: number,final: boolean) {
+  if (last < 1) return
+  const first = Number(p.one('select coalesce(max(slot),0)+1 n from chat_routine_ticks where routine=?',id).n)
+  if (first <= last)
+    p.run('insert into routine_missed_slots values(?,?,?,?,?,?)',id,first,last,
+      firstAt+(first-1)*width,width,Number(final))
+}
+
 export function stopChatRoutine(p: Pack, id: string, thread?: string) {
   p.tx(() => {
     const r = p.rows(
@@ -145,6 +155,20 @@ export function stopChatRoutine(p: Pack, id: string, thread?: string) {
       )
     const state = chatRoutineList(p, thread, id)[0]?.status
     if (state && !['scheduled','finishing','paused','watching'].includes(state)) return
+    const now=Date.now()
+    const due = p.rows(`select r.next_at, r.occurrences, s.clock,
+      coalesce(c.first_at,r.first_at) firstAt, coalesce(c.every_minutes,r.every_minutes) minutes
+      from chat_routines r left join chat_routine_controls c on c.routine=r.id
+      left join slack_report_routines s on s.routine=r.id
+      where r.id=? and r.next_at is not null and r.stopped=0 and (r.occurrences is null or r.occurrences>1)
+        and not exists(select 1 from work_watches where routine=r.id)`,id)[0]
+    if (due && !due.clock && due.minutes>0) {
+      const width=due.minutes*minute
+      const elapsed=1+Math.floor((now-due.firstAt)/width)
+      saveIntervalGap(p,id,due.firstAt,width,Math.min(elapsed,due.occurrences??elapsed),true)
+    } else if (due?.clock && due.next_at<=now) {
+      p.run("insert or ignore into routine_delivery_holds(routine,due,reason) values(?,?,'Stopped')",id,due.next_at)
+    }
     p.run('update chat_routines set stopped=1,next_at=null where id=?', id)
     p.run('update chat_routine_controls set paused_next=null,revision=revision+1 where routine=?', id)
     for (const t of p.rows(
@@ -314,6 +338,7 @@ export function dispatchChatRoutine(p: Pack, now = Date.now(), only?: string) {
       return
     const wall = !!r.clock
     if (wall && !slackReportRoutineAllowed(p, r.id, r.owner_event, slackReportDestination.parse(JSON.parse(r.destination)))) {
+      p.run("insert or ignore into routine_delivery_holds(routine,due,reason) values(?,?,'Restricted')",r.id,r.next_at)
       p.run('update chat_routines set next_at=? where id=?', occurrence(now, r.clock, r.zone, false), r.id)
       return
     }
@@ -322,7 +347,12 @@ export function dispatchChatRoutine(p: Pack, now = Date.now(), only?: string) {
       : 1 + Math.floor((now - r.scheduleFirst) / width)
     const end =
       r.occurrences === null ? null : r.scheduleFirst + (r.occurrences - 1) * width
+    const saveGap = (last: number, final: boolean) => {
+      if (!r.workWatch && !wall && r.occurrences!==1)
+        saveIntervalGap(p,r.id,r.scheduleFirst,width,last,final)
+    }
     if (end !== null && now > end + 30_000) {
+      saveGap(r.occurrences, true)
       p.run('update chat_routines set next_at=null where id=?', r.id)
       return
     }
@@ -344,6 +374,7 @@ export function dispatchChatRoutine(p: Pack, now = Date.now(), only?: string) {
       return
     }
     const root = randomUUID()
+    saveGap(slot-1, false)
     const instruction = wall ? `${r.instruction}\n\nScheduled slot: ${new Date(scheduled).toISOString()} UTC; `+
       `daily at ${r.clock} ${r.zone}. Report window [start inclusive, end exclusive): `+
       `${new Date(scheduled-24*3600_000).toISOString()} to ${new Date(scheduled).toISOString()}. `+

@@ -391,6 +391,8 @@ export const commands = {
   workshopCreate: { surface: 'runtime', role: 'operator' },
   workshopCrewFeed: { surface: 'runtime', role: 'viewer', read: true },
   workshopDecide: { surface: 'runtime', role: 'operator' },
+  workshopDeliverables: { surface: 'runtime', role: 'admin', read: true },
+  workshopDeliveryReview: { surface: 'runtime', role: 'admin' },
   workshopDependencyItems: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   workshopDependencyScan: { surface: 'runtime', role: 'admin' },
   workshopDependencySourceRemove: { surface: 'runtime', role: 'admin' },

@@ -217,3 +217,17 @@ test('native report bridge verifies membership and reads the receiving side afte
   assert.equal(f.p.one('select state from slack_report_deliveries where tick=?',tick).state,'confirmed')
   assert.equal(f.p.one("select json_extract(body,'$.slackReportReceipt.routine') routine from events where task=? and json_type(body,'$.slackReportReceipt')='object'",f.grant.task).routine,s.id)
 })
+
+test('a clock delivery records a restricted occurrence before advancing without sending',t=>{
+  const f=fixture(t)
+  const schedule=registerSlackReportRoutine(f.p,f.grant,winter-60_000)
+  f.reset('C999')
+  assert.equal(dispatchChatRoutine(f.p,winter),undefined)
+  f.reopen()
+  assert.equal(dispatchChatRoutine(f.p,winter),undefined)
+  const holds=f.p.rows('select due,reason from routine_delivery_holds where routine=?',schedule.id)
+  assert.equal(holds.length,1)
+  assert.equal(holds[0].due,winter)
+  assert.equal(holds[0].reason,'Restricted')
+  assert.equal(f.p.rows('select task from chat_routine_ticks where routine=?',schedule.id).length,0)
+})

@@ -264,6 +264,24 @@ export const migrations: Record<string, Migration> = {
     },
   },
   // Routines saved or run by hand before their text was marked. A message that is not exactly that text stays the owner's.
+  'routine-deliverables': {
+    up(p) {
+      p.db.exec(`create table routine_missed_slots(
+        routine text not null references chat_routines on delete cascade, first_slot integer not null,
+        last_slot integer not null, first_due integer not null, interval_ms integer not null,
+        final integer not null, primary key(routine,last_slot));
+        create table routine_delivery_holds(
+          routine text not null references chat_routines on delete cascade, due integer not null,
+          reason text not null, slots integer not null default 1, interval_ms integer not null default 0,
+          primary key(routine,due));
+        create table routine_baselines(
+        routine text primary key references chat_routines on delete cascade, at integer not null, report text not null);
+        create table routine_delivery_reviews(
+        routine text not null references chat_routines on delete cascade, slot integer not null,
+        task text references chat_routine_ticks on delete cascade, revision text unique not null,
+        artifact text not null, focus text not null, at integer not null, primary key(routine,slot));`)
+    },
+  },
   'routine-text-messages': {
     up(p) {
       p.db.exec(`update events set body=json_set(body,'$.routineText',1) where author='owner' and kind='text'

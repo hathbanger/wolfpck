@@ -13,6 +13,7 @@ import { alphaReplyAccess, chiefChat } from '../command-center.ts'
 import { slackDMReplies, slackDMVerdict } from '../slack-dm.ts'
 import { acknowledgeSlackChannelReport, slackChannelMessage, slackChannelReplies, slackChannelReports, slackChannelScope, slackUser } from '../slack-channel.ts'
 import { setMessageReaction } from '../message-reactions.ts'
+import { workshopDeliverables, reviewDelivery } from '../workshop/deliverables.ts'
 import { replyFeedback, setReplyFeedback } from '../reply-feedback.ts'
 import { routineLeadershipReports } from '../routine-page-reports.ts'
 import { agentInteract, assignPageLead, embedPoll, operatorRoom, pageInteract } from '../page-interactions.ts'
@@ -315,6 +316,14 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
       throw Error('Choose a reply or Blueprint edit to rate.')
     }
     return saveBlueprint(source,{member:a.member,key:a.key,revision:a.revision,reason:a.reason,changes:a.changes})
+  }
+  if (action === 'workshopDeliverables' || action === 'workshopDeliveryReview') {
+    if (p !== rt.workshop || a.connectedOwner !== true) throw Error('Open Workshop as the owner.')
+    const sources = [...new Set([p,...workshopPacks(p),...(rt.commandCenter ? [rt.commandCenter] : [])])]
+    if (action === 'workshopDeliverables') return workshopDeliverables(sources,a)
+    const source = sources.find(s=>s.id===uid(a.source))
+    if (!source) throw Error('This Pack is no longer available.')
+    return reviewDelivery(source,a)
   }
   if (action === 'workshopHome' || action === 'workshopAct') {
     if (p !== rt.workshop) throw Error('Open the Workshop first.')

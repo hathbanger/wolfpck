@@ -1,3 +1,4 @@
+import { previousDeliveryReview } from '../workshop/deliverables.ts'
 import { packResidentContext } from '../pack-resident.ts'
 import { issueCheckpointContext } from '../issue-autonomy.ts'
 import { sessionAllows } from '../toolkit/contracts.ts'
@@ -168,6 +169,7 @@ export async function describeManifest(
     'select x.slot,x.routine,r.occurrences,original.input request from chat_routine_ticks x join chat_routines r on r.id=x.routine join tasks original on original.id=r.request_task where x.task=?',
     t.id,
   )[0]
+  const routineReview = scheduled ? previousDeliveryReview(p, scheduled.routine, scheduled.slot) : undefined
   const browserHandoff = toolkitAllowed && !!principal.xBrowserHandoff && sessionAllows(principal, 'desktop.app')
   const homebaseIndex =
     toolkitAllowed && workspace.manifest.homebase
@@ -180,7 +182,8 @@ export async function describeManifest(
     checkpoint,
     replyOptions,
     replyIds,
-    manifest,
+    manifest: { ...manifest, ...(routineReview && { routineReview }) },
+    routineReview,
     residentContext,
     builds,
     issueQueue,
