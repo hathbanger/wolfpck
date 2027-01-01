@@ -1191,24 +1191,39 @@ test('incidents that older versions opened for each watch become one, with one r
   assert.equal(open[0].facts.watchesAffected, 6)
 })
 
-test('a delay that outlasts its review is looked at again every six hours', t => {
+test('a delay that stays is looked at again, each time later, until it clears', t => {
   const f = lateChecks(t, 4), reviews = () => f.w.rows('select 1 from improvement_reviews').length
+  const endRepair = () => {
+    decideReviews(f, 'engineering')
+    f.scan(1)
+    f.w.run("update tasks set state='completed' where id in (select task from dexter_engineering)")
+    f.scan(1)
+  }
+  const waits = (hours: number[], end: () => void) => {
+    for (const wait of hours) {
+      const before = reviews()
+      end()
+      f.scan(wait * 60 - 30)
+      assert.equal(reviews(), before, `not within ${wait} hours`)
+      f.scan(40)
+      assert.equal(reviews(), before + 1, `after ${wait} hours`)
+    }
+  }
   f.scan(20)
-  decideReviews(f, 'no-change')
-  f.scan(300)
-  assert.equal(reviews(), 1)
-  f.scan(60)
-  assert.equal(reviews(), 2)
-  f.scan(400)
-  assert.equal(reviews(), 2, 'nobody starts another one while this one is open')
-  // The repair ends now, hours after its review, and the line stays.
-  decideReviews(f, 'engineering')
+  waits([6, 12, 24, 24], endRepair)
+  f.scan(30 * 60)
+  assert.equal(reviews(), 5, 'nobody starts another one while this one is open')
+  endRepair()
+  f.watches.forEach((_, i) => f.done(i))
   f.scan(2)
-  f.w.run("update tasks set state='completed' where id in (select task from dexter_engineering)")
-  f.scan(300)
-  assert.equal(reviews(), 2)
-  f.scan(70)
-  assert.equal(reviews(), 3)
+  f.watches.forEach(({ id, task }) => {
+    f.pack.run("update tasks set state='queued' where id=?", task)
+    f.pack.run('update github_watches set next_at=1 where id=?', id)
+  })
+  f.scan(2)
+  assert.equal(reviews(), 6)
+  waits([6], endRepair)
+  waits([24, 24], () => decideReviews(f, 'no-change'))
   assert.equal(f.incidents().filter(i => !i.resolved).length, 1)
 })
 

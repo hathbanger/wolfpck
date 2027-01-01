@@ -54,6 +54,27 @@ const repairing = `exists(select 1 from dexter_engineering e join tasks t on t.i
 const reviewing = `exists(select 1 from improvement_reviews r join tasks t on t.id=r.task where r.id=i.review and r.status='submitted' and t.state in ${openJob})`
 /** A cause that is still there this long after its review or repair ended is looked at again. */
 const lookAgainAfter = 6 * 3_600_000
+const lookAgainAtMost = 24 * 3_600_000
+/**
+ * Twice as long each time it is still there, up to a day, and a day at once when a review found nothing to change. An
+ * incident that took over from another starts the moment that one ends, so those in a row are the times it never cleared.
+ */
+function lookAgainWait(w: Pack, i: Row, cause: string) {
+  if (i.verdict === 'no-change') return lookAgainAtMost
+  let wait = lookAgainAfter
+  for (let start = i.detected; wait < lookAgainAtMost; wait *= 2) {
+    const before = w.rows(
+      `select detected from dexter_watch_incidents where pack=? and resolved=? and detected<resolved
+        and json_extract(facts,'$.cause')=? order by detected limit 1`,
+      i.pack,
+      start,
+      cause,
+    )[0]
+    if (!before) break
+    start = before.detected
+  }
+  return wait
+}
 /** SQL: when the last work on this incident ended. */
 const workEnded = `max(i.detected,coalesce((select max(checked) from dexter_engineering where incident=i.id),0),
   coalesce((select max(at) from events where task in (select task from improvement_reviews where id=i.review
@@ -144,7 +165,8 @@ export function noteSharedIncidents(
     const ids = rows.map((row) => row.id as string)
     // One that cleared for a moment goes on while it is still in hand.
     const i = w.rows(
-      `select i.id,i.watch,i.facts,i.resolved,${inHand} in_hand,${workEnded} ended from dexter_watch_incidents i
+      `select i.id,i.pack,i.watch,i.facts,i.detected,i.resolved,
+        (select status from improvement_reviews where id=i.review) verdict,${inHand} in_hand,${workEnded} ended from dexter_watch_incidents i
       where i.pack=? and json_extract(i.facts,'$.cause')=? and (i.resolved is null or ${inHand})
       order by i.resolved is null desc,i.detected desc limit 1`,
       p.id,
@@ -154,11 +176,11 @@ export function noteSharedIncidents(
     const fresh = ids.filter((id) => !known.includes(id))
     // After the review and repair are done nobody looks at it again, so a problem that returned or grew is a new one. A
     // line changes all the time and has to double. Few checks run at once, so any other one that hangs counts. One that
-    // just stays is looked at again after some hours.
+    // just stays is looked at again, each time later.
     const isNew =
       !i ||
       (!i.in_hand &&
-        (now - i.ended >= lookAgainAfter ||
+        (now - i.ended >= lookAgainWait(w, i, key) ||
           fresh.length === ids.length ||
           (kind === hanging ? fresh.length > 0 : ids.length >= 2 * known.length)))
     if (isNew) {
