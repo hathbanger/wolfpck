@@ -1,3 +1,5 @@
+import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
+import { visibleReply } from '../runtime/reply-samples.ts'
 import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -343,4 +345,90 @@ test('replacing instructions during a busy retry keeps old due times only on the
   assert.deepEqual(next.holds, [])
   assert.equal(next.task, null)
   assert.equal(next.baseline, null)
+})
+
+test('a saved report survives a shared note edit only for the owner and closes on access loss', (t) => {
+  const { p, dir, tick, finish, member, read, ref } = setup(t)
+  const task = tick()
+  const event = finish(task, 'A prior count.')!
+  const note = randomUUID()
+  p.run("insert into kit_memory values(?,?,'shared',1)", note, member)
+  for (const version of [1, 2])
+    p.run(
+      "insert into kit_versions values(?,?,?,'fact','Title','old text','active',?,1,'edited')",
+      note,
+      version,
+      member,
+      randomUUID(),
+    )
+  const resource = 'directory-memory/' + note
+  p.run('insert into kit_exposure values(?,?,?,0)', task, member, resource)
+  const before = read()
+  assert.equal(before.historical, false)
+  p.run('update kit_memory set head=2 where id=?', note)
+  assert.equal(p.one('select expired_task(?) expired', task).expired, 1)
+  assert.equal(p.rows('select 1 from events e ' + visibleReply + ' and e.id=?', event).length, 0)
+  assert.equal(read().historical, true)
+  assert.equal(read().artifact, before.artifact)
+  p.db.close()
+  const reopened = new Pack(dir, p.id)
+  try {
+    const current = () => workshopDeliverables([reopened], ref).items[0]
+    assert.equal(current().content, 'A prior count.')
+    const saved = reviewDelivery(reopened, { ...ref, task, artifact: before.artifact, focus: 'proof', expected: null })
+    assert.ok(saved && 'revision' in saved)
+    assert.equal(previousDeliveryReview(reopened, ref.routine, 2)?.revision, saved.revision)
+    reopened.run('insert into kit_denials values(?,?)', member, resource)
+    assert.equal(current().kind, 'Restricted')
+    assert.equal(current().historical, false)
+    assert.equal(current().content, '')
+    assert.equal(previousDeliveryReview(reopened, ref.routine, 2), undefined)
+    reopened.run('delete from kit_denials where member=? and resource=?', member, resource)
+    reopened.run("update kit_versions set state='withdrawn' where memory=? and version=1", note)
+    assert.equal(current().kind, 'Restricted')
+    reopened.run("update kit_versions set state='active' where memory=?", note)
+    reopened.run("insert into kit_exposure values(?,?,'another-resource',0)", task, member)
+    reopened.run("insert into kit_epoch values(?,'another-resource',1)", member)
+    assert.equal(current().kind, 'Restricted')
+    reopened.run('delete from kit_epoch where resource=?', 'another-resource')
+    assert.equal(current().historical, true)
+    reopened.run('insert into hidden_messages(event) values(?)', event)
+    assert.equal(current().kind, 'Restricted')
+    assert.equal(current().content, '')
+  } finally {
+    reopened.db.close()
+  }
+})
+
+test('verified reads belong to this exact task, failed proof is visible and owner feedback stays independent', async (t) => {
+  const { p, thread, tick, read, finish, ref } = setup(t)
+  assert.equal(read().outcome.level, 'attention')
+  for (const [i, confirmed] of [false, true].entries()) {
+    const task = tick(i)
+    assert.equal(read().outcome.level, 'waiting')
+    const claimed = p.claim()!
+    assert.equal(claimed.id, task)
+    const run = randomUUID()
+    p.run("insert into segments(id,thread,task,manifest) values(?,?,?,'{}')", run, thread, task)
+    const agent = agentPrincipal(p, claimed, run)
+    const receipt = await invoke(p, agent, 'pack.query', { sql: 'select 1 as fixture' })
+    assert.equal(receipt.outcome, 'ok', receipt.summary)
+    const proof = await invoke(p, agent, 'work.proof', {
+      target: 'private target',
+      status: confirmed ? 'confirmed' : 'unconfirmed',
+      evidence: [receipt.id],
+      observation: 'private detail',
+    })
+    assert.equal(proof.outcome, 'ok', proof.summary)
+    finish(task, 'Checked the work.')
+    const { outcome, artifact } = read()
+    assert.equal(outcome.label, confirmed ? 'Evidence attached' : 'Check failed')
+    assert.ok(!JSON.stringify(outcome).includes('private'))
+    reviewDelivery(p, { ...ref, task, artifact, expected: null, focus: 'keep' })
+    assert.deepEqual(read().outcome, outcome)
+    p.run("update kit_activity set outcome='failed' where id=?", receipt.id)
+    assert.equal(read().outcome.level, 'unverified')
+  }
+  finish(tick(2), 'Everything worked.')
+  assert.equal(read().outcome.level, 'unverified')
 })

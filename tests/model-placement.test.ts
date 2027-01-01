@@ -1,3 +1,4 @@
+import {workshopDeliverables} from '../runtime/workshop/deliverables.ts'
 import test, {type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync} from 'node:fs'
@@ -10,7 +11,7 @@ import {acceptConversationMessage} from '../runtime/fast-conversation.ts'
 import {createWorkshop,connectWorkshop,developmentCheckout} from '../runtime/workshop/workspace.ts'
 import {installReviews} from '../runtime/workshop/reviews.ts'
 import {installSkillTables} from '../runtime/workshop/skills.ts'
-import {registeredModelEvaluator} from '../runtime/workshop/model-evaluations.ts'
+import {modelEvaluations,registeredModelEvaluator} from '../runtime/workshop/model-evaluations.ts'
 import {agentPrincipal,invoke} from '../runtime/toolkit/host.ts'
 import {modelPlacementPolicies,modelPlacementReceipts,setModelPlacementPolicy} from '../runtime/model-placement.ts'
 import {createOwnerRoutine} from '../runtime/owner-routines.ts'
@@ -345,7 +346,7 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   assert.notEqual(denied.outcome,'ok')
   assert.equal(w.rows('select id from tasks where parent=?',ordinary).length,0)
   w.finish(ordinaryTask,'completed')
-  createOwnerRoutine(w,{...schedule,firstAt:now+3000},now,true)
+  const recurring=createOwnerRoutine(w,{...schedule,occurrences:2,firstAt:now+3000},now,true)
   const lead=dispatchChatRoutine(w,now+4000)!
   let leadCalls=0
   const answers:Record<string,string>={[baseline]:'Incumbent: 18 passed and two failed.',[contender]:'Candidate: 18 passed and two failed.'}
@@ -436,16 +437,20 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',grade)).outcome,'ok')
   w.run('update model_usage set model=? where task=?',models[contender],questions[1].task)
   assert.notEqual((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,cohort:{...grade.cohort,pack:f.first.id}})).outcome,'ok')
+  const scoped=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,cohort:{...grade.cohort,pack:w.id,member:baseline}})
+  assert.notEqual(scoped.outcome,'ok')
   const overcounted=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,candidate:{...grade.candidate,accepted:2}})
   assert.match(overcounted.summary,/candidate: Measurements must fit the matching fixture count/)
   // The host replaces these measurements from receipts, so an evaluator's
   // placeholders for unreported values must not reject the grade.
   const placeholders={p50Ms:1,p90Ms:0,tokens:0,referenceUsd:0,referencePricedCases:0,reportedUsd:0,reportedCostCalls:0}
-  const graded=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,
+  const graded=await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,key:'run-01T10Z',cohort:{...grade.cohort,pack:w.id},
     baseline:{...grade.baseline,...placeholders},candidate:{...grade.candidate,...placeholders}})
   assert.equal(graded.outcome,'ok',graded.summary)
   assert.match((await invoke(w,gradePrincipal,'workshop.model_evaluation',{...grade,key:'duplicate-pair'})).summary,/Use the existing comparison key/)
   const saved=JSON.parse(w.one('select body from model_evaluation_records where task=?',lead).body)
+  assert.equal(saved.key,'run-01t10z')
+  assert.deepEqual(saved.cohort,{...grade.cohort,pack:w.id})
   assert.equal(saved.candidate.p50Ms,w.one('select ms from model_usage where task=?',questions[1].task).ms)
   assert.equal(saved.baseline.referenceUsd,undefined)
   assert.equal(saved.candidate.referencePricedCases,undefined)
@@ -454,4 +459,22 @@ test('an owner-enabled Gauge routine sends one matched read-only comparison and 
   await engine.run(w,continuation,new AbortController())
   assert.equal(state(),'completed')
   assert.equal(w.one("select json_extract(body,'$.text') text from events where task=? and author=? and kind='text'",lead,evaluator.member).text,final)
+  const cohort={taskClass:'report-draft' as const,pack:w.id,member:baseline,baseline:accountPrimary.provider,model:models[baseline]}
+  assert.equal(modelEvaluations(w,cohort).length,1)
+  assert.equal(modelEvaluations(w,{...cohort,pack:f.first.id}).length,0)
+  const check=()=>workshopDeliverables([w],{source:w.id,routine:recurring.id}).items[0].outcome
+  // The fake providers omitted usage. A saved grade cannot establish measurement on its own.
+  assert.equal(check().level,'attention')
+  for(const q of questions)
+    w.run("update model_usage set measured=1,input=8,output=2,total=10 where task=?",q.task)
+  assert.equal(check().level,'confirmed')
+  w.run("update model_usage set tier='light' where task=?",questions[1].task)
+  assert.equal(check().level,'attention')
+  w.run("update model_usage set tier='standard' where task=?",questions[1].task)
+  w.run('insert into removed_members values(?,?)',contender,Date.now())
+  assert.equal(check().level,'attention')
+  w.run('delete from removed_members where member=?',contender)
+  assert.equal(check().level,'confirmed')
+  w.run('insert into hidden_messages(event) select answer from consultations where child=?',questions[1].task)
+  assert.equal(check().level,'attention')
 })

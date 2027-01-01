@@ -57,3 +57,21 @@
   .wd-reader {overflow:visible}
   .wd-tabs {flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;padding-bottom:4px}
 }
+.wd-meta {flex-wrap:wrap}
+.wd-meta small {font-size:12px;font-weight:550;color:var(--signal,var(--shop-soft))}
+.wd [data-level=confirmed] {--signal:light-dark(#087354,#77daba)}
+.wd [data-level=checked] {--signal:var(--shop-accent)}
+.wd [data-level=attention] {--signal:light-dark(#984800,#ffc27d)}
+.wd-signals {display:grid;grid-template-columns:repeat(5,minmax(max-content,1fr));gap:5px;overflow-x:auto;padding:2px}
+.shop.wd .wd-signals button {display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:10px;font-size:12px;padding:8px 10px;color:var(--shop-soft);white-space:nowrap;background:var(--surface)}
+.wd-signals strong {font-variant-numeric:tabular-nums;color:var(--ink);font-size:15px}
+.wd-signals svg,.wd-evidence svg,.wd-evidence strong {color:var(--signal,var(--shop-soft))}
+.shop.wd .wd-signals button:is([aria-pressed=true],:enabled:hover) {background:var(--shop-tint);border-color:var(--signal,var(--shop-accent))}
+.wd-evidence {display:flex;gap:9px;align-items:flex-start;color:var(--shop-soft);font-size:13px;border-radius:10px;background:color-mix(in srgb,var(--signal,var(--shop-soft)) 7%,transparent);padding:10px 12px;margin:12px 0}
+.wd-evidence>svg {margin-top:2px;flex-shrink:0}
+.wd-evidence strong {display:block}
+.wd-evidence div div {margin-top:4px;font-size:12px}
+.wd-evidence div svg {vertical-align:middle}
+@container shop (min-width:761px) {
+  .shop.wd:has(.wd-signals) .wd-body {height:max(375px,calc(100dvh - 302px))}
+}

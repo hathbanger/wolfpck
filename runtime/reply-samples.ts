@@ -1,17 +1,21 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FeedbackFocus, ReplyVerdict } from './reply-verdicts.ts'
 
-// Use the same visibility checks for writes, the owner queue and offline evaluation.
-export const visibleReply = `join active_threads h on h.id=e.thread
+// Used only for personal transcript history. A caller must separately check
+// the source context before disclosing or reusing an event.
+export const personalReply = `join active_threads h on h.id=e.thread
   join active_agents a on a.id=e.author
   where h.peer is null and e.kind='text'
     and json_type(e.body,'$.text')='text' and length(trim(json_extract(e.body,'$.text')))>0
     and json_extract(e.body,'$.appBuild') is null
-    and not context_expired(json_extract(e.body,'$.segment')) and not context_expired(e.task)
     and not exists(select 1 from hidden_messages x where x.event=e.id)
     and not exists(select 1 from issue_build_chat b where b.task=e.task)
     and not exists(select 1 from issue_build_tasks b where b.task=e.task)
     and (json_extract(e.body,'$.pair') is null or json_extract(e.body,'$.pair') in (select id from active_threads))`
+
+// Use the same visibility checks for writes, the owner queue and offline evaluation.
+export const visibleReply = `${personalReply}
+    and not context_expired(json_extract(e.body,'$.segment')) and not context_expired(e.task)`
 
 export type ReplySample = {
   event: string

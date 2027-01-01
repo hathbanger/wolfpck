@@ -33,7 +33,16 @@ const evidence = pack.event(thread, task, member, 'text', {
 })
 pack.run("update tasks set state='completed' where id=?", task)
 const firstAt = Date.now() - 9 * 86400000
-const scheduled = createOwnerRoutine(pack, {member, instruction:'Check handoff delivery. Keep private details here.', firstAt, everyMinutes:20160},firstAt-1000)
+const interval = 14 * 86400000
+const start=firstAt-10*interval
+const scheduled = createOwnerRoutine(pack, {member, instruction:'Check handoff delivery. Keep private details here.', firstAt:start, everyMinutes:20160},start-1000)
+const history:string[]=[]
+for(let at=start;at<firstAt;at+=interval){
+  const previous=dispatchChatRoutine(pack,at,scheduled.id)!
+  history.push(pack.event(thread,previous,member,'text',{text:'Previous delivery '+(history.length+1)}))
+  pack.run('update events set at=? where task=?',at,previous)
+  pack.run("update tasks set state='completed' where id=?",previous)
+}
 const tick = dispatchChatRoutine(pack,firstAt,scheduled.id)!
 pack.event(thread,tick,member,'text',{text:'The fixture arrived.'})
 pack.run("update tasks set state='completed' where id=?",tick)
@@ -374,12 +383,32 @@ try {
   await feed.getByRole('group',{name:'Routine feed'}).getByRole('button',{name:/Rivet/}).click()
   const reader = feed.getByRole('region',{name:'Routine report'})
   await expect(reader).toContainText('The fixture arrived.')
+  const unverified=feed.getByRole('group',{name:'Run evidence'}).getByRole('button',{name:/Unverified/})
+  await unverified.click()
+  await expect(unverified).toHaveAttribute('aria-pressed','true')
+  await feed.getByRole('group',{name:'Routine feed'}).getByRole('button',{name:/Rivet/}).click()
+  await expect(reader).toContainText('No supporting evidence')
+  await expect(reader).toContainText('no linked source read')
+  await reader.getByRole('button',{name:'Load earlier runs'}).click()
+  const oldest=reader.locator('details').last()
+  await oldest.locator('summary').click()
+  await expect(oldest).toContainText('Previous delivery 1')
+  const historyDb=new DatabaseSync(join(base,id,'state.sqlite'))
+  try {historyDb.prepare('insert into hidden_messages(event) values(?)').run(history[0])}
+  finally {historyDb.close()}
+  await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))})
+  await expect(oldest).toContainText('Source unavailable')
+  await expect(oldest).not.toContainText('Previous delivery 1')
+  await expect(reader).toContainText('The fixture arrived.')
   await expect(feed).not.toContainText('Keep private details')
   await reader.getByRole('button',{name:'Show evidence'}).click()
   await expect(reader.getByRole('status')).toContainText('Saved')
   await feed.getByRole('button',{name:'Refresh deliverables'}).click()
   await expect(reader.getByRole('button',{name:'Show evidence'})).toHaveAttribute('aria-pressed','true')
   await expect.poll(async()=> (await cmd('workshopDeliverables',{pack:info.id,source:id,routine:scheduled.id})).items[0].review?.focus).toBe('proof')
+  await expect(reader).toContainText('No supporting evidence')
+  await reader.getByRole('button',{name:'Show evidence'}).click()
+  await expect.poll(async()=> (await cmd('workshopDeliverables',{pack:info.id,source:id,routine:scheduled.id})).items[0].review).toBeNull()
   await feed.getByRole('button',{name:'Workshop',exact:true}).click()
   console.log('Deliverables opened the correct report and saved feedback to its source Pack.')
   const routines = dashboard.getByRole('region',{name:'Routines',exact:true})

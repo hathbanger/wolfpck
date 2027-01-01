@@ -15,7 +15,8 @@ export const placementCohort = z.strictObject({
   member: z.uuid().optional(),
 }).refine(value => !value.member || !!value.pack, 'A member-specific evaluation must identify its Pack.')
 export const modelEvaluationInput = z.strictObject({
-  key: z.string().regex(/^[a-z0-9][a-z0-9-]{0,59}$/), subject: z.string().trim().min(1).max(120),
+  // Timestamp keys may use ISO T/Z. Persist one canonical key per spelling.
+  key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/).toLowerCase().describe('1–60 letters, digits or hyphens, starting with a letter or digit. Saved in lowercase.'), subject: z.string().trim().min(1).max(120),
   cohort: placementCohort.optional(),
   cases: z.number().int().min(1).max(100), baseline: sample, candidate: sample,
   acceptance: z.string().trim().min(1).max(300), finding: z.string().trim().min(1).max(500),

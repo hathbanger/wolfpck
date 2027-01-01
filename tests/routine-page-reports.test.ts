@@ -12,6 +12,7 @@ import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 import { publishPage } from '../runtime/pages.ts'
 import { createWorkshop, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { workshopAlpha } from '../runtime/workshop/alpha.ts'
+import { workshopDeliverables } from '../runtime/workshop/deliverables.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from '../runtime/routine-page-reports.ts'
 import { mayRun } from '../server/roles.ts'
 import { launch, exited, serverEnv } from './fixtures/wolfpackd.ts'
@@ -70,6 +71,29 @@ test('owner-enabled report goes exactly once to the current Alpha and Chief, wit
   assert.equal(received(source,otherThread).length,0)
   source.run("update tasks set state='completed' where id=?",task)
 
+  const evidence=()=>workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0].outcome
+  assert.equal(evidence().level,'confirmed')
+  const later=publishPage(source,member(vesperThread),task,{title:'Later draft',summary:'A different Page from the same run.',sections:[{heading:'Draft',body:'Not sent.'}]})
+  const original=workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0]
+  assert.equal(original.page?.url,page.url)
+  assert.equal(original.outcome.level,'confirmed')
+  const request=source.one("select e.id from chat_routines r join events e on e.task=r.request_task where r.id=? and e.author='owner' limit 1",routine.id)
+  // Temporarily add a second route to this occurrence. The next interval uses the original schedule.
+  source.db.exec('savepoint second_route')
+  const target={team:'T123',thread:vesperThread,channel:'C123',name:'test-report',app:'A123',bot:'U123'}
+  source.run("insert into slack_report_routines values(?,?,'09:00','UTC',?)",routine.id,request.id,JSON.stringify(target))
+  source.run("insert into slack_report_deliveries values(?,?,'confirmed',?,0,1,'123.456')",task,later.token,now)
+  const routed=workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0]
+  assert.equal(routed.page?.url,page.url)
+  assert.equal(routed.slackPage?.url,later.url)
+  assert.equal(routed.outcome.label,'All copies delivered')
+  source.run("update slack_report_deliveries set state='uncertain' where tick=?",task)
+  assert.equal(evidence().level,'attention')
+  source.run("update slack_report_deliveries set state='confirmed' where tick=?",task)
+  source.db.exec('rollback to second_route; release second_route')
+  center.run('insert into hidden_messages(event) values(?)',received(center,chief.thread)[0].id)
+  assert.equal(evidence().level,'attention')
+  assert.match(evidence().reason,/Chief/)
   // A new daily occurrence follows the newly designated Alpha.
   const next=dispatchChatRoutine(source,now+1440*60000)!
   const nextPage=publishPage(source,member(vesperThread),next,{

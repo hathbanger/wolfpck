@@ -79,7 +79,11 @@ function withoutClaimedMeasurements(raw:unknown):unknown {
 function verifyScheduledComparison(w:Pack,task:string,input:Evaluation) {
   const workers=w.rows(`select t.id,t.state,b.binding,c.answer from model_evaluation_workers b
     join tasks t on t.id=b.task join consultations c on c.child=t.id where t.parent=?`,task)
-  if(workers.length!==2 || input.cases!==1 || input.cohort?.pack)
+  // The workers ran in this Workshop. Keep its explicit scope so that this
+  // grade cannot become shared evidence for placement in another Pack.
+  if(input.cohort?.member || (input.cohort?.pack && input.cohort.pack!==w.id))
+    throw new KitError('failed','Scheduled comparisons can target only this Workshop or a shared task class, never a member.')
+  if(workers.length!==2 || input.cases!==1)
     throw new KitError('failed','Record this occurrence as one shared matched comparison with both worker receipts.')
   if(w.rows("select 1 from model_evaluation_records where task=? and provenance='gauge_recorded' and key<>?",task,input.key).length)
     throw new KitError('failed','Use the existing comparison key to update this occurrence’s grade.')

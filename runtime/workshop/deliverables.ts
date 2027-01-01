@@ -5,7 +5,9 @@ import { scrub } from '../credential-redaction.ts'
 import { readOwnerReportPage } from '../owner-report-page.ts'
 import { pageLinks } from '../pages.ts'
 import { deliveryFocus, type DeliveryFocus } from '../routine-review.ts'
-import { visibleReply } from '../reply-samples.ts'
+import { historicalRoutineAvailable } from './routine-history.ts'
+import { routineOutcome } from './routine-outcome.ts'
+import { personalReply } from '../reply-samples.ts'
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
 const terminal = new Set(['completed', 'failed', 'cancelled', 'blocked', 'interrupted'])
@@ -36,7 +38,7 @@ function sourcePacks(packs: Pack[], id: string) {
 function deliveries(
   p: Pack,
   now: number,
-  options: { routine?: string; before?: number; ended?: boolean; detail?: boolean } = {},
+  options: { routine?: string; before?: number; ended?: boolean; detail?: boolean; packs?: Pack[] } = {},
 ) {
   const { routine, before, ended, detail } = options
   const comparing = p.rows("select 1 from sqlite_master where type='table' and name='model_evaluation_records'").length
@@ -61,8 +63,14 @@ function deliveries(
       (select count(*) from segments s join kit_activity k on k.run=s.id where s.task=t.id and k.member=r.member and k.outcome='ok') tools,
       exists(select 1 from events o where o.task=r.request_task and o.author='owner' and json_extract(o.body,'$.modelEvaluationRoutine')=1) comparison,
       ${comparing ? "exists(select 1 from model_evaluation_records m where m.task=t.id and m.evaluator=r.member and m.provenance='gauge_recorded')" : '0'} recorded,
-      slack.routine slack,delivery.state slack_state,
-      (t.id is not null and (expired_task(t.id) or exists(select 1 from events e join hidden_messages h on h.event=e.id where e.task=t.id and e.author=r.member))) restricted
+      exists(select 1 from routine_leadership_reports l where l.routine=r.id and l.enabled=1 and x.slot>=l.first_slot) leadership,
+      slack.routine slack,delivery.state slack_state,delivery.ts slack_ts,slack_page.token slack_token,slack_page.title slack_title,
+      (t.id is not null and expired_task(t.id)) expired,
+      (t.id is not null and (
+        exists(select 1 from events e join hidden_messages h on h.event=e.id where e.task=t.id)
+        or exists(select 1 from pages g where g.task=t.id and g.member=r.member and g.revoked is not null)
+        or (context_expired(reply.body->>'segment') and not exists(
+          select 1 from segments s where s.id=reply.body->>'segment' and s.task=t.id and s.thread=r.thread)))) restricted
     from chat_routines r cross join pack
       join active_threads th on th.id=r.thread and th.owner=r.member and th.peer is null
       join active_agents a on a.id=r.member
@@ -77,13 +85,18 @@ function deliveries(
       left join work_brief_runs b on b.task=t.id
       left join routine_delivery_reviews v on v.routine=r.id and v.slot=coalesce(x.slot,0)
       left join routine_baselines base on base.routine=r.id
-      left join events reply on reply.id=(select e.id from events e ${visibleReply}
+      left join events reply on reply.id=(select e.id from events e ${personalReply}
         and e.task=t.id and e.author=r.member and e.thread=r.thread
         and not coalesce(json_extract(e.body,'$.draft'),0) and not coalesce(json_extract(e.body,'$.heldReceipt'),0)
         order by e.at desc,e.rowid desc limit 1)
-      left join pages page on page.token=(select g.token from pages g where g.task=t.id and g.member=r.member and g.revoked is null order by g.published desc,g.rowid desc limit 1)
+      left join pages page on page.task=t.id and page.member=r.member and page.revoked is null
+        and page.token=coalesce(
+          (select sent.token from routine_leadership_deliveries sent where sent.task=t.id limit 1),
+          (select sent.page from slack_report_deliveries sent where sent.tick=t.id),
+          (select g.token from pages g where g.task=t.id and g.member=r.member and g.revoked is null order by g.published desc,g.rowid desc limit 1))
       left join slack_report_routines slack on slack.routine=r.id
-      left join slack_report_deliveries delivery on delivery.tick=t.id and delivery.page=page.token
+      left join slack_report_deliveries delivery on delivery.tick=t.id and slack.routine is not null
+      left join pages slack_page on slack_page.token=delivery.page and slack_page.task=t.id and slack_page.member=r.member and slack_page.revoked is null
     where (r.occurrences is null or r.occurrences>1)
       and not exists(select 1 from work_watches w where w.routine=r.id)
       ${routine ? 'and r.id=?' : 'and (r.stopped or (r.next_at is null and c.paused_next is null))=?'}
@@ -97,12 +110,17 @@ function deliveries(
       r.title ||
       (r.den ? r.instruction.slice(r.instruction.indexOf('\n') + 1) : r.instruction).split(/\r?\n|(?<=[.!?])\s/)[0]
     const complete = r.state === 'completed'
-    const expired = !!r.restricted || (!!r.task && !r.state)
+    const historical = !!r.expired && complete && !r.restricted && historicalRoutineAvailable(p, r.task)
+    const expired = !!r.restricted || (!!r.task && !r.state) || (!!r.expired && !historical)
     const body = !expired && r.body ? JSON.parse(r.body) : undefined
     const ownerPage =
       typeof body?.ownerPage === 'string' ? readOwnerReportPage(p, body.ownerPage, { thread: r.thread }) : undefined
     const restricted = expired || (body?.ownerPage != null && (!ownerPage || ownerPage.task !== r.task))
     const page = !restricted && r.token ? { title: scrub(r.page_title), url: pageLinks(r.token).url } : null
+    const slackPage =
+      !restricted && r.slack_state === 'confirmed' && r.slack_ts && r.slack_token && r.slack_token !== r.token
+        ? { title: scrub(r.slack_title), url: pageLinks(r.slack_token).url }
+        : null
     const reply = restricted ? undefined : (ownerPage?.result ?? body?.text)
     const brief = !restricted && r.codex ? String(r.codex) : ''
     const content = scrub([brief, reply].filter(Boolean).join('\n\n'))
@@ -114,7 +132,7 @@ function deliveries(
       if (!terminal.has(r.state)) return 'In progress'
       if (!complete) return 'Stopped early'
       if (r.comparison && !r.recorded) return 'No evaluation'
-      if (r.slack && r.slack_state !== 'confirmed') return 'Unconfirmed'
+      if (r.slack && (r.slack_state !== 'confirmed' || !r.slack_ts || !r.slack_token)) return 'Unconfirmed'
       if (page) return 'Page'
       if (brief && r.changed) return 'Brief'
       if (reply) return 'Reply'
@@ -125,7 +143,18 @@ function deliveries(
     const fromBaseline = (!r.task || restricted) && !!r.report
     const artifact = fromBaseline
       ? digest([r.id, r.task, r.baselineAt, r.report])
-      : digest([r.task, r.state, r.event, reply, body?.ownerPage, brief, page, r.recorded, r.slack_state])
+      : digest([
+          r.task,
+          r.state,
+          r.event,
+          reply,
+          body?.ownerPage,
+          brief,
+          page,
+          r.recorded,
+          r.slack_state,
+          ...(slackPage ? [slackPage] : []),
+        ])
     const applied = r.applied ? JSON.parse(r.applied) : null
     const leading = r.first_slot == null ? Number(r.skipped ?? 0) : r.last_slot - r.first_slot + 1
     const trailing = r.tail_start == null ? 0 : r.tail_end - r.tail_start + 1
@@ -181,6 +210,16 @@ function deliveries(
       paused: !!r.paused,
       ended: !!r.ended,
       fromBaseline,
+      historical: historical && !restricted,
+      outcome: routineOutcome(p, options.packs ?? [p], {
+        task: r.task,
+        member: r.member,
+        kind,
+        page: page ? r.token : null,
+        comparison: !!r.comparison,
+        slack: !!r.slack,
+        leadership: !!r.leadership,
+      }),
       overdue,
       skipped: leading + trailing,
       ranges,
@@ -194,6 +233,7 @@ function deliveries(
       reviewable,
       content: detail ? content : content.slice(0, 240),
       page: detail ? page : null,
+      slackPage: detail ? slackPage : null,
       review:
         r.revision && r.reviewed === artifact
           ? { revision: String(r.revision), focus: r.focus as DeliveryFocus }
@@ -236,11 +276,11 @@ export type Deliverable = ReturnType<typeof deliveries>[number]
 export function workshopDeliverables(packs: Pack[], args: Record<string, unknown>, now = Date.now()) {
   if (args.routine !== undefined) {
     const req = history.parse(args)
-    const items = deliveries(sourcePacks(packs, req.source), now, { ...req, detail: true })
+    const items = deliveries(sourcePacks(packs, req.source), now, { ...req, detail: true, packs })
     if (!items.length && !req.before) throw Error('This routine is no longer available.')
     return { items: items.slice(0, pageSize), more: items.length > pageSize }
   }
-  const items = packs.flatMap((p) => deliveries(p, now, { ended: args.ended === true }))
+  const items = packs.flatMap((p) => deliveries(p, now, { ended: args.ended === true, packs }))
   items.sort(
     (a, b) =>
       (b.scheduled ?? 0) - (a.scheduled ?? 0) ||

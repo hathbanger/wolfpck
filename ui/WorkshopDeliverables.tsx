@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
+  BadgeCheck,
+  FileSearch,
+  CircleHelp,
+  History,
   ArrowUpRight,
   Check,
   ChevronRight,
@@ -22,6 +26,16 @@ import './workshop-deliverables.css'
 
 const key = (item: Deliverable) => item.source + '/' + item.routine
 const attention = new Set(['Missing', 'Stopped early', 'Overdue', 'Restricted', 'No evaluation', 'Unconfirmed'])
+const signals = {
+  confirmed: [BadgeCheck, 'Confirmed', 'Verified delivery or a recorded comparison with both worker receipts'],
+  checked: [FileSearch, 'Evidence', 'A Page, a successful source read or a linked verification step'],
+  unverified: [CircleHelp, 'Unverified', 'Output with no supporting read or receipt'],
+  attention: [TriangleAlert, 'Check needed', 'A failed check, unavailable source or missing result'],
+  waiting: [Clock3, 'Waiting', 'No finished run yet'],
+} as const
+type Level = keyof typeof signals
+const flag = (row: Deliverable) =>
+  attention.has(row.kind) || row.outcome?.level === 'attention' || row.latestHold || row.overdue || row.skipped > 0
 const reports = new Set(['Page', 'Reply', 'Brief'])
 const time = (ms: number | null) =>
   ms ? new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'
@@ -113,7 +127,31 @@ function Gaps({ row }: { row: Deliverable }) {
   )
 }
 
-function Result({ row }: { row: Deliverable }) {
+function Evidence({ row, previous }: { row: Deliverable; previous?: Deliverable }) {
+  if (!row.outcome || row.outcome.level === 'waiting') return null
+  const { level, label, reason } = row.outcome
+  const [Icon] = signals[level]
+  return (
+    <div className="wd-evidence" data-level={level}>
+      <Icon size={17} aria-hidden />
+      <div>
+        <strong>{label}</strong> {reason}
+        {row.historical && (
+          <div>
+            <History size={13} aria-hidden /> Saved report · A source has changed since this run.
+          </div>
+        )}
+        {previous?.outcome && previous.outcome.label !== label && (
+          <div>
+            Run {previous.slot} · {previous.outcome.label}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Result({ row, previous }: { row: Deliverable; previous?: Deliverable }) {
   return (
     <>
       <div className="wd-meta">
@@ -124,6 +162,7 @@ function Result({ row }: { row: Deliverable }) {
           </>
         )}
       </div>
+      <Evidence row={row} previous={previous} />
       {row.overdue && row.task && (
         <p className="wd-note">Overdue since {time(row.due)}. The last run is shown below.</p>
       )}
@@ -134,7 +173,12 @@ function Result({ row }: { row: Deliverable }) {
         </p>
       )}
       <Gaps row={row} />
-      {explanation[row.kind] && <p className="wd-note">{explanation[row.kind]}</p>}
+      {explanation[row.kind] &&
+        (!row.outcome ||
+          row.outcome.level === 'waiting' ||
+          ['Quiet brief', 'Stopped early', 'Overdue', 'Missing'].includes(row.kind)) && (
+          <p className="wd-note">{explanation[row.kind]}</p>
+        )}
       {row.content && <Report text={row.content} />}
       {row.page &&
         (row.page.url.startsWith('https://') ? (
@@ -142,6 +186,9 @@ function Result({ row }: { row: Deliverable }) {
         ) : (
           <p>{row.page.title}</p>
         ))}
+      {row.slackPage?.url.startsWith('https://') && (
+        <Report text={`[Open Page sent to Slack](${row.slackPage.url}) · ${row.slackPage.title}`} />
+      )}
       {!row.reviewable && row.review && (
         <p className="wd-feedback">Owner feedback · {deliveryFocus[row.review.focus][0]}</p>
       )}
@@ -153,39 +200,64 @@ type Results = { items: Deliverable[]; more: boolean }
 function Reader({
   pack,
   selected,
+  checking,
   back,
   refresh,
 }: {
   pack: string
   selected: Deliverable
+  checking: boolean
   back: () => void
   refresh: () => void
 }) {
-  const [data, setData] = useState<Results>()
+  const [data, setData] = useState<Results & { verified: Deliverable }>()
   const [failed, setFailed] = useState('')
   const [busy, setBusy] = useState(false)
   const [attempt, retry] = useState(0)
   const { source, routine } = selected
-  const top = useRef<HTMLDivElement>(null)
+  const [pages, setPages] = useState(1)
+  const [loading, setLoading] = useState(false)
   useEffect(() => {
     let live = true
-    top.current?.scrollTo(0, 0)
-    void api
-      .command('workshopDeliverables', { pack, source, routine })
-      .then((result: Results) => {
+    // Each feed poll or wake replaces selected, even when the latest result is unchanged.
+    // Revalidate all loaded history as an earlier reply or grant may have been withdrawn.
+    async function read() {
+      const items: Deliverable[] = []
+      let more = true
+      for (let i = 0; i < pages && more; i++) {
+        const before = items.at(-1)?.slot
+        const batch: Results = await api.command('workshopDeliverables', {
+          pack,
+          source,
+          routine,
+          ...(before && { before }),
+        })
+        if (!live) return
+        items.push(...batch.items)
+        more = batch.more && !!batch.items.length
+      }
+      setData({ items, more, verified: selected })
+      setFailed('')
+    }
+    setLoading(true)
+    void read()
+      .catch(() => {
         if (live) {
-          setData(result)
-          setFailed('')
+          setData(undefined)
+          setFailed('Couldn’t load the report.')
         }
       })
-      .catch(() => {
-        if (live) setFailed('Couldn’t load the report.')
+      .finally(() => {
+        if (live) setLoading(false)
       })
     return () => {
       live = false
     }
-  }, [pack, source, routine, attempt])
+  }, [pack, selected, source, routine, attempt, pages])
   const row = data?.items[0]
+  // Discard the rendered history as soon as a poll starts. Preserve the open
+  // disclosure controls so that an older withdrawal can be shown in place.
+  const currentHistory = !checking && !loading && data?.verified === selected
   const save = async (focus: DeliveryFocus) => {
     if (!row || busy) return
     setBusy(true)
@@ -208,26 +280,8 @@ function Reader({
       setBusy(false)
     }
   }
-  async function older() {
-    if (!data || busy) return
-    setBusy(true)
-    try {
-      const result: Results = await api.command('workshopDeliverables', {
-        pack,
-        source,
-        routine,
-        before: data.items.at(-1)?.slot,
-      })
-      setData({ items: [...data.items, ...result.items], more: result.more })
-      setFailed('')
-    } catch {
-      setFailed('Couldn’t load earlier runs.')
-    } finally {
-      setBusy(false)
-    }
-  }
   return (
-    <div className="wd-reader" ref={top} aria-label="Routine report" role="region">
+    <div className="wd-reader" aria-label="Routine report" role="region">
       <button className="wd-list-back" onClick={back}>
         <ArrowLeft size={15} /> All deliverables
       </button>
@@ -256,7 +310,7 @@ function Reader({
                   ? 'Overdue · ' + time(row.due)
                   : 'Next run · ' + time(row.due)}
           </div>
-          <Result row={row} />
+          <Result row={row} previous={currentHistory ? data.items[1] : undefined} />
           {row.fromBaseline && row.baseline && (
             <>
               <h3>Starting report · {time(row.baseline.at)}</h3>
@@ -301,14 +355,15 @@ function Reader({
           {data.items.slice(1).map((item) => (
             <details key={item.task}>
               <summary>
-                <ChevronRight size={15} /> {time(item.scheduled)} · {item.kind}
-                {item.review && ' · Reviewed'}
+                <ChevronRight size={15} /> {time(item.scheduled)} · {currentHistory ? item.kind : 'Checking access…'}
+                {currentHistory && item.outcome && ' · ' + item.outcome.label}
+                {currentHistory && item.review && ' · Reviewed'}
               </summary>
-              <Result row={item} />
+              {currentHistory && <Result row={item} />}
             </details>
           ))}
           {data.more && (
-            <button className="wd-link" disabled={busy} onClick={() => void older()}>
+            <button className="wd-link" disabled={busy || loading} onClick={() => setPages((n) => n + 1)}>
               Load earlier runs
             </button>
           )}
@@ -330,18 +385,22 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
   const [search, query] = useState('')
   const [source, scope] = useState('')
   const [filter, show] = useState('All')
+  const [level, inspect] = useState<Level | null>(null)
   const [selected, select] = useState('')
   const [refresh, reload] = useState(0)
   const [failed, setFailed] = useState(false)
+  const [checking, setChecking] = useState(false)
   const ended = filter === 'Ended'
   const update = () => reload((i) => i + 1)
   useEffect(
     () =>
       startVisibleRefresh(
         async (current) => {
+          setChecking(true)
           try {
             const result: Results = await api.command('workshopDeliverables', { pack, ended })
             if (current()) {
+              setChecking(false)
               setRows(result.items)
               setFailed(false)
             }
@@ -361,7 +420,15 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
   const matches = (rows ?? []).filter(
     (row) =>
       (!source || row.source === source) &&
-      [row.wolf, row.pack, row.title, row.content, row.baseline?.report]
+      [
+        row.wolf,
+        row.pack,
+        row.title,
+        row.content,
+        row.baseline?.report,
+        row.outcome?.label,
+        row.historical ? 'saved report' : ' ',
+      ]
         .join(' ')
         .toLowerCase()
         .includes(search.trim().toLowerCase()),
@@ -370,16 +437,15 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
   const filters: Record<string, Deliverable[]> = {
     All: active,
     Reports: active.filter((row) => !row.latestHold && !row.overdue && reports.has(row.kind)),
-    'Needs attention': active.filter(
-      (row) => row.latestHold || row.overdue || row.skipped > 0 || attention.has(row.kind),
-    ),
+    'Needs attention': active.filter(flag),
     Quiet: active.filter((row) => row.kind === 'Quiet brief'),
     Upcoming: active.filter((row) => row.kind === 'Upcoming'),
     Reviewed: active.filter((row) => row.review || row.applied),
     Paused: matches.filter((row) => row.paused),
     Ended: ended ? matches : [],
   }
-  const visible = filters[filter]
+  const subset = filters[filter]
+  const visible = level ? subset.filter((row) => row.outcome?.level === level) : subset
   const reading = visible.find((row) => key(row) === selected)
   const current = reading ?? visible[0]
   return (
@@ -435,6 +501,7 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
                 setRows(undefined)
                 scope('')
               }
+              inspect(null)
               show(name)
               select('')
             }}
@@ -444,6 +511,32 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
           </button>
         ))}
       </div>
+      {rows && (level || subset.some((row) => row.outcome)) && (
+        <div className="wd-signals" role="group" aria-label="Run evidence">
+          {(Object.keys(signals) as Level[]).map((id) => {
+            const [Icon, name, hint] = signals[id]
+            const total = subset.filter((row) => row.outcome?.level === id).length
+            return (
+              <button
+                type="button"
+                key={id}
+                title={hint}
+                data-level={id}
+                aria-pressed={level === id}
+                disabled={!total && level !== id}
+                onClick={() => {
+                  inspect(level === id ? null : id)
+                  select('')
+                }}
+              >
+                <Icon size={16} aria-hidden />
+                <strong>{total}</strong>
+                {name}
+              </button>
+            )
+          })}
+        </div>
+      )}
       {failed ? (
         <p role="alert">
           Couldn’t load deliverables.{' '}
@@ -459,7 +552,7 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
         <div className="shop-panel wd-body" data-reading={!!reading}>
           <div className="wd-items" role="group" aria-label="Routine feed">
             {visible.map((row) => {
-              const warn = attention.has(row.kind) || row.latestHold || row.overdue || row.skipped > 0
+              const warn = flag(row)
               const Icon = warn
                 ? TriangleAlert
                 : row.kind === 'Reply'
@@ -482,6 +575,9 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
                     <span data-warn={warn || undefined}>
                       {row.latestHold ? 'Held before dispatch' : row.overdue ? 'Overdue' : row.kind}
                     </span>
+                    {row.outcome && row.outcome.level !== 'waiting' && (
+                      <small data-level={row.outcome.level}>{row.outcome.label}</small>
+                    )}
                     {row.skipped > 0 && <span data-warn>{row.skipped} missed</span>}
                     {row.review
                       ? 'Feedback saved'
@@ -496,7 +592,17 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
             })}
           </div>
           <Reader
-            key={[key(current), current.artifact, current.review?.revision, current.baseline?.at, refresh].join('/')}
+            checking={checking}
+            key={[
+              key(current),
+              current.artifact,
+              current.review?.revision,
+              current.baseline?.at,
+              current.historical,
+              current.outcome?.label,
+              current.outcome?.reason,
+              refresh,
+            ].join('/')}
             pack={pack}
             selected={current}
             back={() => select('')}
