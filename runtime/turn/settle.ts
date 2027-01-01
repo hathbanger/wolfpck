@@ -23,13 +23,9 @@ import { submittedWorkBrief } from '../work-brief.ts'
 import { accessPreview } from '../access-proposals.ts'
 import { denPreview } from '../dens.ts'
 import { requestedWolfpage, saveWolfpage, wolfpageName } from '../wolfpage.ts'
-import {
-  matchingPublicReportPage,
-  ownerPageOutcome,
-  ownerReportDelivery,
-  saveOwnerReportPage,
-  substantialOwnerOutput,
-} from '../owner-report-page.ts'
+import { ownerReportDelivery, ownerReportReply } from '../owner-report-page.ts'
+import { checkFollowUp } from '../follow-through.ts'
+import { contextExpired, reconcileSources, taskExpired } from '../source-context.ts'
 import { isCouncil } from '../council.ts'
 import { agentWorking } from '../working-note.ts'
 import type {
@@ -51,6 +47,58 @@ import { confirmNews } from '../side-news.ts'
 import { confirmReturns } from '../side-returns.ts'
 import { settleRepair } from './pr-repair.ts'
 import { ReviewHeadChanged } from './review-head.ts'
+
+// A goal verdict can commit just before a crash. Reuse its exact answer, scope
+// and delivery route. Never run another model turn or repeat a public write.
+export function recoverGoalReply(p: Turn['p'], t: Turn['t']) {
+  const verdict = p.rows(
+    `select rowid, body from events where task=? and author='system'
+    and kind='goal_assessment' and json_extract(body,'$.verdict')='met' order by rowid desc limit 1`,
+    t.id,
+  )[0]
+  if (
+    !verdict ||
+    p.rows(`select 1 from events where task=? and author=? and kind='text' and rowid>?`, t.id, t.owner, verdict.rowid)
+      .length
+  )
+    return
+  const { finalText, run, nomination } = JSON.parse(verdict.body)
+  if (!finalText) return
+  // Older verdicts identified their segment only through the evidence nomination.
+  const segment =
+    run ??
+    (nomination?.startsWith('deliverable:')
+      ? nomination.slice('deliverable:'.length)
+      : p.rows(
+          `select json_extract(body,'$.run') run from events where task=? and id=? and kind='goal_evidence'`,
+          t.id,
+          nomination ?? null,
+        )[0]?.run)
+  const task = { id: t.id, thread: t.thread, root: t.root, owner: t.owner }
+  reconcileSources(p)
+  const delivery = ownerReportDelivery(p, task)
+  if (
+    !delivery ||
+    !segment ||
+    !p.rows('select 1 from segments where id=? and task=? and thread=?', segment, t.id, t.thread).length ||
+    contextExpired(p, segment) ||
+    taskExpired(p, t.id)
+  ) {
+    p.event(t.thread, t.id, 'system', 'error', {
+      text: 'This answer needs a fresh check of its sources and destination.',
+    })
+    return 'blocked'
+  }
+  const report = ownerReportReply(p, task, segment, finalText, delivery)
+  p.event(t.thread, t.id, t.owner, 'text', {
+    text: report.text,
+    segment,
+    defaultView: 'full',
+    ...(report.page && { ownerPage: report.page }),
+  })
+  if (report.blocked) return 'blocked'
+  checkFollowUp(p, task, finalText, t.input)
+}
 
 export function settleTurn(
   turn: Turn,
@@ -239,10 +287,6 @@ export function settleTurn(
           : undefined
       const delivery =
         !proposal && ownerPageEligible && !savedWorking && !draft ? ownerReportDelivery(p, reportTask) : undefined
-      const needsPage =
-        delivery &&
-        delivery.format !== 'chat' &&
-        (delivery.format === 'page' || delivery.format === 'public' || substantialOwnerOutput(result.text))
       const actionBlocked = 'replyBlocked' in actions && actions.replyBlocked === true
       const typed =
         wolfpage &&
@@ -253,14 +297,11 @@ export function settleTurn(
         requestedWolfpage(p, reportTask) === wolfpage
           ? saveWolfpage(p, reportTask, wolfpage, result.text)
           : undefined
-      const page =
-        !typed && needsPage && !actionBlocked
-          ? saveOwnerReportPage(p, reportTask, segment, delivery.source, result.text)
+      const report =
+        !typed && delivery && !actionBlocked
+          ? ownerReportReply(p, reportTask, segment, result.text, delivery)
           : undefined
-      const publicPage =
-        page && delivery?.format === 'public' ? matchingPublicReportPage(p, reportTask, result.text) : undefined
-      const publicBlocked = !!page && delivery?.format === 'public' && !publicPage
-      const pageBlocked = (!!needsPage || !!wolfpage) && !actionBlocked && !page && !typed
+      const pageBlocked = !!wolfpage && !actionBlocked && !report?.page && !typed
       const causal = p.event(ch.id, t.id, t.owner, 'text', {
         text:
           typed && wolfpage
@@ -271,14 +312,10 @@ export function settleTurn(
                 : `I couldn’t save that Wolf${wolfpage}. Please check the question and choices or the plan steps and try again.`
               : savedWorking
                 ? 'Updated my working note.'
-                : publicPage
-                  ? `${ownerPageOutcome(result.text)}[Open the full report on Wolfpack Pages](${publicPage}).`
-                  : page
-                    ? `${publicBlocked ? 'Full public publication could not be verified. ' : ownerPageOutcome(result.text)}[Open the full result on your Wolfpack Page](#owner-page/${page}).`
-                    : pageBlocked
-                      ? 'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.'
-                      : result.text,
-        ...(page ? { ownerPage: page } : {}),
+                : pageBlocked
+                  ? 'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.'
+                  : (report?.text ?? result.text),
+        ...(report?.page ? { ownerPage: report.page } : {}),
         ...(replyOrigin && {
           quote: { id: replyOrigin.id, author: 'owner', text: String(replyOrigin.text).slice(0, 160) },
         }),
@@ -302,6 +339,7 @@ export function settleTurn(
         ...(draft ? { draft } : {}),
         ...operatorLane,
       })
+      if (personal && !t.parent) checkFollowUp(p, reportTask, result.text, t.input)
       if (principal.workWatch) finishWorkWatchDelivery(p, t.id, segment)
       if (workFollowup && !replies.some((r) => JSON.parse(r.response).verbatim))
         p.run(
@@ -312,7 +350,7 @@ export function settleTurn(
           causal,
           t.id,
         )
-      if (actionBlocked || pageBlocked || publicBlocked) {
+      if (actionBlocked || pageBlocked || report?.blocked) {
         p.finish(t, 'blocked')
         return
       }

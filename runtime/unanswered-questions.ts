@@ -12,14 +12,14 @@ export const answerWindows = { owner: 2 * day, agent: day }
 export const unansweredContinuation =
   'The owner did not answer your question, and it has been withdrawn. Silence is not approval: do not take the action you asked about, and do not ask again. ' +
   'First check whether the blocker has already cleared. If it has, finish the work. Otherwise use the evidence you can read yourself, complete every part that does not need the answer, ' +
-  'and close with what you found and what is still open. Verify the destination before repeating any external effect.'
+  'and report the result. Verify the destination before repeating any external effect.'
 
 export const evidenceIsNotTheirs =
   'The owner did not start this work and does not hold its records, so this question was not posted. Find the evidence with your own tools or ask the teammate who assigned it. ' +
   'If it cannot be found, finish with what you verified and name the gap. If only the owner can decide or approve something, ask again with two or three answers to choose from.'
 
 export const alreadyUnanswered =
-  'The owner already left your question on this assignment unanswered, so another one was not posted. Finish with what you can verify and say what is still open.'
+  'The owner already left your question on this assignment unanswered, so another one was not posted. Finish with what you can verify.'
 
 // Work one agent handed to another, with nothing from the owner in it.
 export function startedByAgent(p: Pack, root: string) {

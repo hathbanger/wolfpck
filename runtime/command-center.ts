@@ -6,7 +6,7 @@ import { requestedReadOnlyScope, strictestReadOnlyScope, type ReadOnlyScope } fr
 import { lookupPeopleBindings } from './people.ts'
 import { addressedAlternatives, asksForAssignmentApproval, ownerCommandText, wantsQuestionDraft } from './consultation.ts'
 import { nativeXHandoffIntent } from './x-dm-intent.ts'
-import { ownerPageCopyIntent, ownerPageOutcome, ownerReportReceiptOnly, readOwnerReportPage, replaySelectedOwnerPage } from './owner-report-page.ts'
+import { ownerPageCopyIntent, ownerPageOutcome, ownerReportDelivery, ownerReportReceiptOnly, readOwnerReportPage, replaySelectedOwnerPage } from './owner-report-page.ts'
 import { slackAlphaOwner, slackChannelTask, slackOwnerPairing } from './slack-channel.ts'
 import { saveSlackForwards, type SlackForwards } from './slack-forwarding.ts'
 import type { SlackChannelInput } from './slack-attachments.ts'
@@ -372,9 +372,12 @@ export function chiefConnectorReplies(p: Pack, source: string, origins: string[]
       const saved = typeof row.page==='string' && readOwnerReportPage(p,row.page)
       let text = row.text
       if (saved && saved.source===row.origin && saved.task===row.task) {
-        text = typeof row.request==='string' && ownerReportReceiptOnly(row.request)
-          ? `${ownerPageOutcome(saved.result)}Saved to your Wolfpack Page.`
-          : saved.result
+        const delivery = ownerReportDelivery(p,{id:row.task,root:saved.root,thread:chief.thread,owner:chief.member})
+        // A private Page link only resolves inside the app. Keep the report body private.
+        if (delivery?.linkOnly) text = 'Open your saved Page in Chief’s Wolfpack chat.'
+        else if (delivery?.receiptOnly || (typeof row.request==='string' && ownerReportReceiptOnly(row.request)))
+          text = `${ownerPageOutcome(saved.result,true)}Saved to your Wolfpack Page.`
+        else text = saved.result
       }
       return {id:row.id,origin:row.origin,text:scrub(text)}
     })

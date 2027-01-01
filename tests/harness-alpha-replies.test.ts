@@ -77,16 +77,17 @@ test('multiple cases and repetitions use fresh agents, select canonical Alpha, a
 test('iPhone-style direct sends retain the owner reply policy for old and new agents across Alpha reassignment', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-alpha-policy-'))
   const p = new Pack(dir, randomUUID())
-  const thread = p.agent('Anvil', 'Lead engineer', 'A', binding)
+  const thread = p.agent('Anvil', 'Lead engineer. Use dry humor at 30%.', 'A', binding)
   const member = p.one('select owner from threads where id=?', thread).owner
   let observed = ''
+  let answer = 'Owner-facing fixture reply.'
   const fast = new FastConversation(new Set([p]), async () => { throw Error('Unexpected broker call') }, () => {},
     async (_p, _turn, _binding, system) => {
       observed = system
-      return { text: JSON.stringify({ action: 'reply', text: 'Owner-facing fixture reply.' }) }
+      return { text: JSON.stringify({ action: 'reply', text: answer }) }
     })
   t.after(() => { fast.stop(); p.db.close(); rmSync(dir, { recursive: true, force: true }) })
-  const send = async (target: string, text = 'Morning. All quiet here.') => {
+  const send = async (target: string, text = 'Morning. All quiet here.', expected = answer) => {
     const { id, worker } = p.tx(() => acceptConversationMessage(p, target, randomUUID(), text,
       { connectedOwner: true, mobile: { desktopConnected: false } }))
     assert.equal(worker, false)
@@ -95,7 +96,7 @@ test('iPhone-style direct sends retain the owner reply policy for old and new ag
     while (p.one('select state from conversation_turns where id=?', id).state !== 'completed' && Date.now() < deadline) await sleep(10)
     assert.equal(p.one('select state from conversation_turns where id=?', id).state, 'completed')
     assert.equal(p.one("select json_extract(body,'$.text') text from events where thread=? and json_extract(body,'$.conversationTurn')=?", target, id).text,
-      'Owner-facing fixture reply.')
+      expected)
     return observed
   }
   assert.match(await send(thread), policy)
@@ -103,11 +104,20 @@ test('iPhone-style direct sends retain the owner reply policy for old and new ag
   const otherMember = p.one('select owner from threads where id=?', other).owner
   assert.match(await send(thread), policy)
   setPackAlpha(p, member)
+  answer = 'This detail belongs here. '.repeat(50).trim()
   const long = await send(thread, 'Please give me the full, detailed onboarding note, in four sections.')
-  assert.match(long, /explicit request for detail in chat overrides the default/)
-  assert.match(long, /in the owner voice/)
-  assert.match(long, /Owner voice, for every chat message the owner reads/)
-  assert.match(await send(other), policy)
+  const clean = answer
+  answer += ' Bearer example.invalidValue'
+  await send(thread, 'And the other details?', clean + ' [redacted]')
+  assert.equal(p.rows('select 1 from tasks where thread=?', thread).length, 0)
+  assert.equal(p.rows("select 1 from events where thread=? and json_extract(body,'$.ownerPageRequired')=1", thread).length, 0)
+  answer = 'Owner-facing fixture reply.'
+  assert.match(long, /Use dry humor at 30%/)
+  assert.match(long, /Honor the requested delivery format/)
+  assert.doesNotMatch(long, /On it\. I['’]m reading that task first\.|80% humor|Outcome: \.\.\./)
+  const otherPrompt = await send(other)
+  assert.match(otherPrompt, policy)
+  assert.doesNotMatch(otherPrompt, /dry humor at 30%/)
   assert.equal(ownerConversationReplyStyle(p, member, other), '')
   setPackAlpha(p, otherMember)
   assert.match(await send(thread), policy)

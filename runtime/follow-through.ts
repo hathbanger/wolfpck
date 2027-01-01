@@ -8,7 +8,11 @@ const conditional =
   /\b(?:once|when|after|as soon as)\b[^.!?\n]{0,160}?\b(?:i(?:'|’)ll|i will|we(?:'|’)ll)\s+(?:then\s+|also\s+)?(?:check|report|merge|verify|confirm|send|post|close|ship|deploy|let you know|update you|ping you)\b/i
 const open = /\b(?:i(?:'|’)ll|i will)\s+(?:report back|follow up|circle back|let you know|keep you posted|check back|get back to you)\b/i
 
-export const followThroughNote = 'Follow-up has no confirmed action.'
+// A host warning must never change the answer or the bytes used to match a published report.
+export function checkFollowUp(p: Pack, task: {id:string; thread:string; owner:string}, text: string, request: string) {
+  if (promisesFollowUp(text) && unbackedPromise(text,followThrough(p,task),request))
+    p.event(task.thread,task.id,'system','text',{text:'This follow-up needs a schedule or an assignment.'})
+}
 
 export function promisesFollowUp(text: string) {
   return future.test(text) || conditional.test(text) || open.test(text)

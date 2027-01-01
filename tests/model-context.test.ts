@@ -42,14 +42,13 @@ test('the system prompt carries a long role once and drops unfilled record lines
   assert.ok(text.length - role.length < 24_000, String(text.length - role.length))
 })
 
-test('owner chat carries the shared owner voice and peer replies keep full precision', () => {
+test('owner chat defers to the agent profile and keeps internal details in the work record', () => {
   const text = system()
   assert.ok(text.includes(ownerReplyStyle))
   assert.ok(ownerReplyStyle.length < 1_400, String(ownerReplyStyle.length))
-  for (const rule of [/“On it\. I’m reading that task first\.”/, /only when something lands, when you need a specific decision or approval \(give the link and any deadline\)/,
-    /say once that it only messages when something lands/, /up to about 1,200 characters/, /Keep commit SHAs, receipt and task IDs, tool names and teammate bookkeeping out of the message/,
-    /Name a teammate only when the owner needs to know/, /Do not restate the request, narrate checks, reassure or add filler/, /Replies to teammates, handoffs and receipts keep their full precision/])
-    assert.match(ownerReplyStyle, rule)
+  assert.match(text, /requested tone and format, then your profile/)
+  assert.match(text, /routine checks in the work record/)
+  assert.doesNotMatch(text, /On it\. I’m reading that task first|1,200 characters|Publish one whenever|what remains unchanged/)
   const peer = instructions({ agent_name: 'Dibs', role_name: 'Reviewer', pack_name: 'Wolfpack', membership_id: 'm', root_job_id: 'r' }, 'Reviewer', true)
   assert.ok(!peer.includes(ownerReplyStyle))
 })

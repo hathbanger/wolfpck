@@ -1,5 +1,4 @@
 import { assessOwnerGoal, goalAssessmentInstructions } from '../owner-goal-assessment.ts'
-import { goalGap } from '../durable-goals.ts'
 import { toolId } from '../toolkit/contracts.ts'
 import { access } from '../toolkit/host.ts'
 import { join } from 'node:path'
@@ -7,7 +6,6 @@ import { accountTurn } from '../codex-account.ts'
 import { nativeTurn } from '../codex-turn.ts'
 import { claudeCodeReply } from '../claude-code.ts'
 import { runAntigravityTask } from '../antigravity.ts'
-import { followThrough, followThroughNote, promisesFollowUp, unbackedPromise } from '../follow-through.ts'
 import { metered } from '../model-usage.ts'
 import { taskExpired } from '../source-context.ts'
 import { awakeNow } from '../awake-clock.ts'
@@ -44,8 +42,6 @@ export async function refineReply(
     claudeMode,
     nativeMode,
     antigravityMode,
-    personal,
-    composing,
   } = plan
   const { binding } = live
   // A model can drop punctuation or a prefix when reading even a single
@@ -62,10 +58,10 @@ export async function refineReply(
       throw Error('The source of the teammate’s reply changed. Retry the lookup.')
     result.text = `I heard back from ${followup!.teammate}. Their exact words were “${expectedQuote}”`
   }
-  if (path.assessment && !path.assessment.ready(principal)) {
-    result.text += path.assessment.missing
-  } else if (ownerGoal && ownerGoal.state !== 'done') {
-    const assessment = await assessOwnerGoal(
+  // The goal record owns the verdict and any gaps. Keep the agent's answer intact
+  // for chat, exact report matching and replay after a restart.
+  if (ownerGoal && ownerGoal.state !== 'done' && (!path.assessment || path.assessment.ready(principal))) {
+    await assessOwnerGoal(
       p,
       t,
       segment,
@@ -178,19 +174,5 @@ export async function refineReply(
       result.text,
       () => path.assessment?.ready(principal) ?? true,
     )
-    if (assessment === 'met') result.text += '\n\n_Wolfpack assessed the scoped evidence and closed this goal._'
-    else if (assessment === 'waiting') {
-      const { missing } = goalGap(p, t.id)
-      result.text +=
-        '\n\n_Not proven yet' + (missing ? ': ' + missing : '. Wolfpack is still checking the result.') + '_'
-    }
   }
-  if (
-    personal &&
-    !t.parent &&
-    !composing &&
-    promisesFollowUp(result.text) &&
-    unbackedPromise(result.text, followThrough(p, { id: t.id, thread: t.thread, owner: t.owner }), t.input)
-  )
-    result.text = result.text.trimEnd() + '\n\n_' + followThroughNote + '_'
 }

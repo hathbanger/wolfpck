@@ -41,7 +41,7 @@ import { failTurn } from './turn/failure.ts'
 import type { Turn } from './turn/plan.ts'
 import { ReviewHeadChanged } from './turn/review-head.ts'
 import { selectBinding } from './turn/select-binding.ts'
-import { settleTurn } from './turn/settle.ts'
+import { recoverGoalReply, settleTurn } from './turn/settle.ts'
 import { returnUnusedAnswer } from './authority/card-answer.ts'
 import { runSpecialJob } from './turn/special-job.ts'
 export type Broker = (op: string, args: Record<string, any>, signal?: AbortSignal) => Promise<any>
@@ -401,11 +401,7 @@ export class Engine {
       try {
         p.tx(()=>{
           p.guard(t)
-          const verdict = p.rows(`select rowid, json_extract(body,'$.finalText') text from events
-            where task=? and kind='goal_assessment' and json_extract(body,'$.verdict')='met' order by rowid desc limit 1`,t.id)[0]
-          if (verdict?.text && !p.rows(`select 1 from events where task=? and author=? and kind='text' and rowid>?`,t.id,t.owner,verdict.rowid).length)
-            p.event(t.thread,t.id,t.owner,'text',{text:verdict.text+'\n\n_Wolfpack assessed the scoped evidence and closed this goal._'})
-          p.finish(t,finishOwnerGoalTurn(p,t.id))
+          p.finish(t,recoverGoalReply(p,t) ?? finishOwnerGoalTurn(p,t.id))
         })
       } finally { this.active.delete(t) }
       return

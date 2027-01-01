@@ -455,7 +455,7 @@ export async function accountAppServerTurn(input: AccountInput) {
     opts:{cwd:home,model:input.model,modelProvider:'openai',approvalPolicy:'never',sandbox:'read-only',...(input.ephemeral && {ephemeral:true}),
       baseInstructions:input.system+'\n'+(input.workspaceInstructions ?? '')+
         '\nUse the available Wolfpack tools while an authorized step can advance the assignment. Return the final answer as text.'+
-        (input.thought ? ' Before you start a new step with tools, write one very short sentence, under 12 words, about what you are checking. The owner sees these as breadcrumbs while you work, so dry humor is welcome. Never name tools or commands.' : '')},
+        (input.thought ? ' The owner sees progress updates. When something meaningful changes, share a brief update in your own voice. Keep tool names and commands in the work record.' : '')},
     open:(notify,dynamic)=>codexServer(bin,home,home,[...accountConfig(catalog,home),'-c','cli_auth_credentials_store="file"'],
       notify,home,dynamic,args=>{
         const child = spawnAccount(input,bin,profile,lock,home,home,args)

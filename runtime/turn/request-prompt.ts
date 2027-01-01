@@ -110,7 +110,7 @@ export function writeRequest(
   )
   const taskBoundary =
     (t.conversationRevision
-      ? '\nThis is a background assignment. Only the assigned request and its recorded updates define the work. Other owner conversation messages are context. Report verified outcomes and identify any unconfirmed actions. The revision is ' +
+      ? '\nThis is a background assignment. Only the assigned request and its recorded updates define the work. Other owner conversation messages are context. Describe only results supported by the evidence. The revision is ' +
         t.conversationRevision +
         '.'
       : '') +
@@ -191,12 +191,12 @@ export function writeRequest(
             : missingWorkReply
               ? 'The specialist did not return a reply (' +
                 unavailable(followup!) +
-                '). Continue the original owner request using your own permitted evidence and tools. Explain any work that still needs specialist input. Original request: ' +
+                '). Continue the original owner request using your own permitted evidence and tools. Mention the specialist only if their input is essential to the answer. Original request: ' +
                 JSON.stringify(ownerQuestion)
               : retiredAnswer
                 ? 'The specialist evidence is unavailable (' +
                   unavailable(followup!) +
-                  '). Explain the limitation and what remains unresolved. Original owner request: ' +
+                  '). Answer from available evidence. Explain the limitation only if it affects the answer. Original owner request: ' +
                   JSON.stringify(JSON.parse(followup!.request).text)
                 : followup
                   ? 'My original request was: ' +

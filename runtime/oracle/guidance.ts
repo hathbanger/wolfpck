@@ -48,7 +48,7 @@ export function oraclePath(p: Pack, t: { thread: string }): Partial<JobPath> | u
     savesSession: false,
     keepsNoSession: true,
     // The whole argument stays in the chat beside the map.
-    longRepliesOnPages: false,
+    ownerReportPages: false,
     ...(role.kind === 'strategist' && {
       guidance: () => strategist + connectedGuidance(p) + (Math.random() < sparkChance ? spark : noSpark),
     }),

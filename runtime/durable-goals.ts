@@ -176,8 +176,8 @@ const selfChecking = `exists(select 1 from durable_goal_wakes w where w.task=t.i
 // Before a goal waits on a person, its own agent gets two turns to produce the missing evidence.
 export const selfCheckLimit = 2
 export const selfCheckNote = 'Your goal is not verified yet and nothing is running that would prove it. Get the evidence yourself: '
-  + 'run the check, read the destination, or start a work.watch if the result needs time. Then cite the receipts. '
-  + 'If a criterion cannot be met or checked from here, say which one and why. Do not ask the owner to supply evidence you can read.'
+  + 'run the check, read the destination, or start a work.watch if the result needs time. Record the receipts with the work. '
+  + 'Describe the verified result. Ask only for a decision or access the owner must provide.'
 
 export type GoalGap = { missing?: string; check?: string }
 
@@ -200,12 +200,10 @@ function selfCheck(p:Pack, task:string) {
 
 function blockForEvidence(p:Pack, task:string, thread:string, epoch:number) {
   p.event(thread,task,'system','goal_wait_blocked',{epoch})
-  const {missing,check} = goalGap(p,task)
-  const sentence = (text:string) => /[.!?]$/.test(text) ? text : text+'.'
-  p.event(thread,task,'system','error',{cause:'unproven',text:'This goal is not proven, so it is not marked done. '
-    + 'Unproven: '+sentence(missing ?? goalForTask(p,task)!.original_criteria.replace(/\s+/g,' ').slice(0,240))
-    + ' Next step: '+(check ? sentence(check)+' The agent could not get that result itself. Once it is available, retry this task.'
-      : 'tell the agent where the result can be read, or retry this task once it is there.')})
+  const {check} = goalGap(p,task)
+  p.event(thread,task,'system','error',{cause:'unproven',text:'Verification paused. '
+    + (check ? 'Next check — “'+check+'” ' : '')
+    + 'Retry when the result is available, or tell the agent where to check.'})
   noteStop(p,p.one('select * from tasks where id=?',task),'unproven')
 }
 

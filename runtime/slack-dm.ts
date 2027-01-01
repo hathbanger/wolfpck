@@ -39,7 +39,7 @@ export function isSlackConversation(p: Pack, thread: string) {
   return p.rows('select 1 from slack_conversations where thread=?', thread).length > 0
 }
 
-export const slackConciseStyle = 'Keep Slack replies very brief by default: one to three short sentences, or up to three compact bullets. Use dry TARS-like wit (80% humor when appropriate), especially in casual chat. Keep incident, customer and security replies straightforward. Include the actual result, link or specific blocker. Use a longer reply only when the user requests detail or the evidence requires it; link to full reports instead of repeating them.'
+export const slackConciseStyle = 'Use your own voice and the requested level of detail. Keep Slack replies easy to scan. Link to requested reports instead of repeating them.'
 
 export function slackReplyGuidance(p: Pack, thread: string) {
   return isSlackConversation(p, thread)

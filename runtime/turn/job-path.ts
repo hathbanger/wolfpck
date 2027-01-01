@@ -68,8 +68,8 @@ export type JobPath = {
   keepsTools: boolean
   // Is offered the review-execution skill first.
   reviewSkill: boolean
-  // A long reply is saved as a Wolfpack Page and the chat gets a link to it.
-  longRepliesOnPages: boolean
+  // The host can deliver a requested report as an authenticated Page.
+  ownerReportPages: boolean
   // Its reply is kept out of the briefs written for other teammates.
   privateReply: boolean
   // Runs at the light tier whatever tier was asked for.
@@ -127,8 +127,8 @@ export type JobPath = {
   swarmRole?: ReturnType<typeof swarmRole>
   // Added to the instructions for this task's part in a swarm.
   roleGuidance?: string
-  // Holds the goal's assessment until teammates' findings are in, and says so in the reply.
-  assessment?: { ready: (principal: SwarmPrincipal) => boolean; missing: string }
+  // Holds the goal's assessment until teammates' findings are in.
+  assessment?: { ready: (principal: SwarmPrincipal) => boolean }
   // How a task ends when its turn stopped while waiting on a teammate. Undefined leaves it to the ordinary error.
   interrupted?: () => ReturnType<typeof finishInterruptedSwarmWait>
   // How a finished worker's task ends. Undefined leaves it to the ordinary reply.
@@ -177,7 +177,7 @@ const ordinaryPath: Omit<JobPath, 'channel' | 'batch' | 'routine'> = {
   readsToolLimits: true,
   keepsTools: false,
   reviewSkill: false,
-  longRepliesOnPages: true,
+  ownerReportPages: true,
   privateReply: false,
   light: false,
   changesModel: true,

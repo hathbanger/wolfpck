@@ -10,7 +10,7 @@ import { forkRuntime } from './fixtures/headless.ts'
 import { runtimeCommands } from '../runtime/command-surface.ts'
 import { slackDM, slackInbox } from '../server/slack.ts'
 import { slackReplyParts } from '../server/slack-format.ts'
-import { slackConversation, slackDMReplies, slackDMVerdict } from '../runtime/slack-dm.ts'
+import { slackConversation, slackDMReplies, slackDMVerdict, slackReplyGuidance } from '../runtime/slack-dm.ts'
 import { Pack } from '../runtime/store.ts'
 import { createCouncil } from '../runtime/council.ts'
 
@@ -340,6 +340,10 @@ test('schema 78 upgrades preserve the original linked chat and create the Slack 
   assert.ok(migrated.one('pragma user_version').user_version >= 93)
   assert.deepEqual(migrated.rows('select * from slack_conversations'),[])
   const thread = migrated.tx(() => slackConversation(migrated, 'T123', home))
+  assert.equal(slackReplyGuidance(migrated, home), '')
+  const guidance = slackReplyGuidance(migrated, thread)
+  assert.match(guidance, /your own voice/)
+  assert.doesNotMatch(guidance, /TARS|80%|three short sentences/)
   assert.equal(migrated.tx(() => slackConversation(migrated, 'T123', home)),thread)
   assert.equal(migrated.one('select thread from events where id=?',saved).thread,home)
   assert.equal(migrated.one('select id from app_threads where owner=(select owner from threads where id=?)',home).id,home)

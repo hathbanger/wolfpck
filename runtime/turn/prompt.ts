@@ -170,7 +170,7 @@ export function fitPrompt(
       '\nThis is a durable owner goal. The original task defines its finish criteria; steering does not replace them. ' +
       'For a textual deliverable, supply the deliverable in your final answer. For an external result, collect fresh receiving-side evidence. The host assesses current receipts automatically. For a precise selection of receipts, use work.proof with goalCompletion=true, ' +
       'status=confirmed, fresh receiving-side evidence, and an observation explaining how the evidence satisfies all criteria. ' +
-      'Do not claim the goal closed: the host reports the assessment separately. Otherwise report what remains and wait on authorized evidence. A teammate or watch report can wake this task, but cannot close it.'
+      'The host records goal closure and evidence gaps separately. Describe the concrete result without claiming the goal closed or listing outstanding checks. Ask for a decision only when it is needed to continue. A teammate or watch report can wake this task, but cannot close it.'
   sys += path.roleGuidance ?? ''
   const extraContext = () =>
     (ownerGoal && t.input.trim().replace(/^\/goal\s+/i, '') !== ownerGoal.original_criteria

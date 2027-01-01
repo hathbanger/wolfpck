@@ -132,7 +132,7 @@ export function writeInstructions(
     (groupCheckIn
       ? '\nThis is a read-only group check-in. Members in the room: ' +
         JSON.stringify(roster.filter((member) => groupMembers!.includes(member.id)).map(({ name }) => name)) +
-        '. Summarize each teammate’s actual status separately from your own. State who has no current update. Treat earlier status reports as history and distinguish what was freshly observed from what still needs checking.'
+        '. Attribute current updates to the right teammate. Treat earlier reports as history. Mention gaps only when they affect the answer.'
       : '') +
     (residentContext
       ? '\nVerified Pack operations state: ' +

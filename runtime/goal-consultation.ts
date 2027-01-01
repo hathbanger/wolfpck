@@ -1014,7 +1014,7 @@ export function prepareConsultation(
       if (question.length > envelopeTextLimit)
         throw new KitError('limited', 'The complete named issue handoff exceeds the message limit. Use a shorter issue brief.')
     } else if (checkIn) {
-      question = member.name + ', give a short update on your own work for this group. Report recent progress, the next step, and any blocker. Say what you checked this turn and what is still unverified. Keep this check-in read-only. The owner asked: “' + topic + '”'
+      question = member.name + ', give a short update on your own work for this group. Share recent progress grounded in current evidence. Mention a blocker if it affects the group. Keep this check-in read-only. The owner asked: “' + topic + '”'
       criteria = 'Return a concise first-person update grounded in current evidence.'
     } else if (spec.answerAs === 'recipient') {
       question = member.name + ', answer the part of the owner’s request that asks for your own answer or preference. ' +

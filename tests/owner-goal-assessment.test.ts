@@ -13,7 +13,7 @@ test('Engine goal turn rejects a worker claim, goes back for its own evidence wi
   const dir = mkdtempSync(join(tmpdir(),'owner-goal-assessment-')), packId = randomUUID()
   let p = new Pack(dir,packId,'Goal assessment')
   t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
-  const thread = p.agent('Verifier','Verify task evidence','V',{provider:'ollama',model:'fixture'})
+  const thread = p.agent('Verifier','Verify task evidence. Use dry humor at 30%.','V',{provider:'ollama',model:'fixture'})
   const request = '/goal Verify this Pack has exactly one running task.'
   const goal = p.tx(()=>{
     const id = p.message(thread,request)
@@ -43,8 +43,11 @@ test('Engine goal turn rejects a worker claim, goes back for its own evidence wi
         await new Promise(resolve=>setTimeout(resolve,10))
         input.signal?.throwIfAborted()
         await input.request('{}')
-        return output(JSON.stringify({verdict:turn===1?'waiting':'met',evidence:[readId]}))
+        return output(JSON.stringify({verdict:turn===1?'waiting':'met',evidence:[readId],
+          ...(turn===1 && {missing:'The query selected a literal.',check:'Count the running rows.'})}))
       }
+      assert.match(input.instructions,/Use dry humor at 30%/)
+      assert.doesNotMatch(input.instructions,/Outcome: \.\.\.|identify any unconfirmed actions|Otherwise report what remains|what remains unchanged/)
       workers++
       input.opened?.(join(dir,'fixture-session'),randomUUID())
       await input.request('{}')
@@ -59,6 +62,8 @@ test('Engine goal turn rejects a worker claim, goes back for its own evidence wi
     const task = p.claim()!
     assert.equal(task.id,goal)
     await engine.run(p,task,new AbortController())
+    const reply = p.one("select body from events where task=? and author=? and kind='text' order by rowid desc limit 1",goal,task.owner)
+    assert.equal(JSON.parse(reply.body).text,'I submitted the fixture evidence.')
     assert.equal(p.rows("select body from events where task=? and kind='error' and json_extract(body,'$.text') not like 'Goal not yet verified,%'",goal).length,0,
       JSON.stringify(p.rows("select body from events where task=? and kind='error'",goal)))
   }
@@ -67,6 +72,7 @@ test('Engine goal turn rejects a worker claim, goes back for its own evidence wi
   assert.equal(assessments,1)
   assert.equal(p.one('select state from tasks where id=?',goal).state,'queued')
   assert.equal(goalForTask(p,goal)?.state,'waiting')
+  assert.equal(p.one("select json_extract(body,'$.missing') gap from events where task=? and kind='goal_assessment'",goal).gap,'The query selected a literal.')
   p.db.close();p = new Pack(dir,packId)
   const key = randomUUID()
   assert.equal(continueOwnerGoal(p,thread,goal,key,'Use a read of actual task rows, not a literal.'),goal)
@@ -112,32 +118,50 @@ test('exact issue criterion uses the host result; scope loss during qualitative 
 })
 
 
-test('a purely textual goal is assessed from the actual delivered answer and recovers after the verdict commits', async t=>{
+for (const mode of ['chat','private report','summary','link only','hidden request','legacy verdict']) test(`recovery after a committed goal assessment respects the destination (${mode})`, async t=>{
   const dir=mkdtempSync(join(tmpdir(),'owner-goal-text-')), packId=randomUUID()
   let p=new Pack(dir,packId)
   t.after(()=>{p.db.close();rmSync(dir,{recursive:true,force:true})})
   const thread=p.agent('Verifier','Verify task evidence','V',{provider:'ollama',model:'fixture'})
-  const criteria='Write one sentence containing the exact phrase Cedar Lantern.'
+  const summary=mode==='summary' || mode==='link only'
+  const report=summary || mode==='private report'
+  const criteria=report ? 'Write a short report on an authenticated Wolfpack Page about Cedar Lantern.' +
+    (summary?' Send just a short summary here.':'') : 'Write one sentence containing the exact phrase Cedar Lantern.'
   const request='/goal '+criteria
   const taskId=p.tx(()=>{const id=p.message(thread,request);registerOwnerGoal(p,id,request);return id})
   const task=p.claim()!,run=randomUUID()
   p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)',run,thread,task.id,'{}')
   const {assessOwnerGoal}=await import('../runtime/owner-goal-assessment.ts')
-  const answer='The Cedar Lantern glowed in the dusk.'
+  if (mode==='summary') p.event(thread,taskId,'owner','text',{text:'Don’t send just the link; send only a short summary here.'})
+  if (mode==='link only') p.event(thread,taskId,'owner','text',{text:'Actually, just the link.'})
+  if (summary) p.event(thread,taskId,'owner','text',{text:'Include the location too.'})
+  const answer='The Cedar Lantern glowed in the dusk.'+(summary?'\n\nIt was by the gate.':'')
   assert.equal(await assessOwnerGoal(p,task,run,()=>false,async prompt=>{
     const input=JSON.parse(prompt)
     assert.deepEqual(input,{criteria,receipts:[],deliverable:answer})
     return JSON.stringify({verdict:'met',evidence:[]})
   },answer),'met')
   assert.equal(goalForTask(p,taskId)?.state,'done')
+  if (mode==='legacy verdict') {
+    p.run("update events set body=json_set(json_remove(body,'$.run'),'$.finalText',?) where task=? and kind='goal_assessment'",answer+' Bearer example.invalidValue',taskId)
+  }
   p.db.close();p=new Pack(dir,packId)
   if (p.one('select state from tasks where id=?',taskId).state==='interrupted') p.retry(taskId)
   const resumed=p.claim()!
   assert.equal(resumed.id,taskId)
+  if (mode==='hidden request') p.run("insert into hidden_messages select id from events where task=? and author='owner' and kind='text'",taskId)
   const engine=new Engine(new Set([p]),async()=>{throw Error('A confirmed goal should not make another model call.')})
   engine.active.set(resumed,{p,t:resumed,abort:new AbortController()})
   await engine.run(p,resumed,new AbortController())
   assert.equal(engine.active.size,0)
-  assert.equal(p.one('select state from tasks where id=?',taskId).state,'completed')
-  assert.equal(p.rows("select 1 from events where task=? and author=? and kind='text' and json_extract(body,'$.text') like ?",taskId,task.owner,'%'+answer+'%').length,1)
+  const replies=p.rows("select body from events where task=? and author=? and kind='text'",taskId,task.owner).map(row=>JSON.parse(row.body))
+  assert.equal(p.one('select state from tasks where id=?',taskId).state,mode==='hidden request'?'blocked':'completed')
+  if (mode==='hidden request') assert.deepEqual(replies,[])
+  else if (report) {
+    assert.equal(replies.length,1)
+    assert.match(replies[0].text,/#owner-page\//)
+    assert.equal(replies[0].text.startsWith('The Cedar Lantern glowed in the dusk.'),mode==='summary')
+    assert.ok(!replies[0].text.includes(answer))
+    assert.equal(p.one('select result from owner_report_pages where id=? and task=? and segment=?',replies[0].ownerPage,taskId,run).result,answer)
+  } else assert.deepEqual(replies.map(row=>row.text),[mode==='legacy verdict'?answer+' [redacted]':answer])
 })

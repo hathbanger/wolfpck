@@ -1,4 +1,5 @@
 import { choosesCommand } from './chat-commands.ts'
+import { scrub } from './credential-redaction.ts'
 import { nextRecoveryBinding, noteSubscriptionQuota } from './subscription-recovery.ts'
 import type { CopiedChatQuote } from './issue-chat-context.ts'
 import { mentionedPeople } from './people.ts'
@@ -41,7 +42,7 @@ import type { Row } from './toolkit/contracts.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 import { withoutTagMarks, type AgentMention } from './mention-text.ts'
 import { ownerReportIntent, saveOwnerReportPreference } from './report-intent.ts'
-import { captureOwnerReportReply, ownerReportDirective, replaySelectedOwnerPage, substantialOwnerOutput } from './owner-report-page.ts'
+import { captureOwnerReportReply, ownerReportDirective, replaySelectedOwnerPage } from './owner-report-page.ts'
 import { wateringFacts } from './watering-facts.ts'
 import { storedWorkspace } from './pack-config.ts'
 import { wateringSource } from './watering-source.ts'
@@ -359,8 +360,8 @@ export function retryConversationTurn(p: Pack, id: string, thread: string, attem
 
 const rules = `You are the same Wolfpack agent the owner selected, answering in a conversation independently of your existing worker.
 Reply in character. Return exactly one JSON object.
-{"action":"reply","text":"..."} for greetings, conversation, grounded status, simple questions, or one essential clarification.
-{"action":"work","text":"...","title":"Verify the iPhone build"} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. In text, tell the owner in one short sentence what you will do first, for example "On it. I'm reading that task first." Name teammates only when the owner needs to know. Never claim a result or that anything is already done. Give title as a short plain action sentence, usually 4–8 words, specific to the requested outcome. It labels the assignment; omit operational boilerplate and timestamps. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
+{"action":"reply","text":"..."} for greetings, conversation, grounded status, simple questions, or one essential clarification. Also use reply for self-contained writing in chat that needs only the supplied facts, even for a long answer. Honor requests for a separate report or Page through work.
+{"action":"work","text":"...","title":"Verify the iPhone build"} for a clear request to take action, use tools, or do research or substantial work, including a request for a report, write-up, breakdown or page. A late instruction to put an identifiable active report on a page is steering, not a second assignment or a conversational acknowledgement. Never infer authorization for a public page from a request for a page. Natural language is sufficient to start tracked work. The worker receives the original message and will reply here. Use text for a useful update in your own voice if the work will take time. Never claim a result or that anything is already done. Give title as a short plain action sentence, usually 4–8 words, specific to the requested outcome. It labels the assignment; omit operational boilerplate and timestamps. Leave text empty when there is nothing useful to add. Do not promise dispatch inside a reply.
 {"action":"steer","task":"UUID"} when the owner corrects, narrows, or adds a requirement to one identifiable open task. Short follow-ups such as "keep this to diagnosis" can update the current task when the context identifies it. Conditional instructions such as "wait for CI before merging" steer the task without pausing it.
 {"action":"pause","task":"UUID"} when the owner explicitly asks to wait, hold, or temporarily stop one identifiable open task. This durably pauses the task and its descendants.
 {"action":"resume","task":"UUID","update":true} when the owner asks one identifiable paused task to continue, also when the same message changes or limits it. update adds the message to the task before it continues. Set it to false only when the message says nothing except to continue. Do not start new work for this. When you steer a paused task, always add "continue": true if the owner wants it to go on, false if they only add information. False leaves it paused and tells them so.
@@ -1176,10 +1177,6 @@ export class FastConversation {
           turn.member,
         ).length)
           decision = { action: 'work' }
-        if (personal && decision.action === 'reply' && ownerReportDirective(text) !== 'chat' && substantialOwnerOutput(decision.text)) {
-          p.run("update events set body=json_set(body,'$.ownerPageRequired',1) where id=? and thread=? and author='owner'",turn.id,turn.thread)
-          decision = { action: 'work' }
-        }
         const say = (reply: string, task: string | null = null, extra: Row = {}) =>
           p.event(turn.thread, task, turn.member, 'text', {
             text: reply,
@@ -1193,7 +1190,7 @@ export class FastConversation {
         if (decision.action === 'reply') {
           if (memoryRevision)
             p.rememberOwnerContext(turn.member, agent.name, turn.id, text)
-          say(decision.text)
+          say(personal ? scrub(decision.text) : decision.text)
         }
         if (decision.action === 'work') {
           startWork(checks, decision.title)

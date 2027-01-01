@@ -319,11 +319,8 @@ test('a goal goes back for exactly the proof that is missing, then ends with a p
   assert.equal(f.state(), 'blocked')
   assert.match(prompts[1], /Nothing shows the importer answering in production/)
   const [stop] = f.errors()
-  assert.match(
-    stop.text,
-    /Unproven: Nothing shows the importer answering in production\. Next step: Open the live health page\./,
-  )
-  assert.doesNotMatch(stop.text, /\/goal/)
+  assert.match(stop.text, /Verification paused.*Open the live health page.*Retry/)
+  assert.doesNotMatch(stop.text, /\/goal|Unproven:|Nothing shows the importer/)
   assert.equal(goalForTask(f.p, f.id)?.state, 'waiting')
   assert.equal(f.later(5 * hour), 0, 'an unproven goal is not retried in a loop')
 })

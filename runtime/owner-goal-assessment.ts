@@ -102,7 +102,7 @@ export async function assessOwnerGoal(p:Pack, t:Row, run:string, mayRead:(tool:s
   const {result,gap} = await goalVerdict(prompt,swarm,evaluate)
   return p.tx(()=>{
     if (current()!==prompt) return 'waiting'
-    const event = p.event(t.thread,t.id,'system','goal_assessment',{nomination:nominationId,verdict:result,deliverable,...(result==='met' && finalText && {finalText}),...(result==='waiting' && gap)})
+    const event = p.event(t.thread,t.id,'system','goal_assessment',{run,nomination:nominationId,verdict:result,deliverable,...(result==='met' && finalText && {finalText:scrub(finalText)}),...(result==='waiting' && gap)})
     recordDurableGoalCheck(p,t.root,goal.generation,[{check:'owner-criteria',event,verdict:result}])
     return result
   })

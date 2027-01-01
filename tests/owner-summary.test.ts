@@ -100,7 +100,7 @@ test('a long report gets one grounded summary, saved once per result beside the 
   assert.equal(first?.method, 'model')
   assert.equal(first?.model, 'light-fixture')
   assert.ok(first!.words <= summaryWordLimit)
-  assert.match(m.calls[0], /The verified outcome is "finished"/)
+  assert.match(m.calls[0], /The recorded state is "finished"/)
   assert.deepEqual(await ownerSummary(p, row(), m.complete), first)
   assert.equal(m.calls.length, 1)
   assert.equal(p.one("select json_extract(body,'$.text') text from events where id=?", result).text, longReport)
@@ -274,14 +274,15 @@ test('a delivery receipt moving from waiting to verified yields a new summary, n
   assert.equal(p.one('select count(*) n from conversation_work_events where task=?', task).n, 1)
 })
 
-test('adjectives and nouns are not action claims, and the voice stays out of non-success outcomes', async () => {
+test('summaries preserve the agent’s voice and supported claims without supplying a canned joke', async () => {
   const record = { result: 'The #212 fix was reverted. Production health is unverified.', title: 'Why double charges', outcome: 'finished' as const }
   assert.equal(validateSummary('The #212 fix was reverted, and live production health is unchecked.', record).ok, true)
   assert.match(validateSummary('Fixed it: #212 is back.', record).reasons.join(), /claim "fix" not asserted/)
   const { summaryPrompt } = await import('../runtime/owner-summary.ts')
   const prompt = summaryPrompt({ request: 'r', title: 't', result: 'x', outcome: 'failed' })
-  assert.match(prompt, /No wit on incidents, failures, blockers or anything unverified/)
-  assert.match(prompt, /never reuse them or their facts/)
+  assert.match(prompt, /Preserve the agent’s voice/)
+  assert.match(prompt, /recorded state is "failed"/)
+  assert.doesNotMatch(prompt, /deadpan|sidebar has agreed|competent operative/)
 })
 
 

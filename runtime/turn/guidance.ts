@@ -160,7 +160,7 @@ export async function addGuidance(
   }
   const ownerPageEligible =
     personal &&
-    path.longRepliesOnPages &&
+    path.ownerReportPages &&
     !t.parent &&
     !principal.externalConversation &&
     !sender &&
@@ -173,16 +173,18 @@ export async function addGuidance(
       ? requestedWolfpage(p, reportTask)
       : undefined
   if (wolfpage) sys += wolfpagePrompt(wolfpage)
-  else if (reportDirective) {
+  else if (reportDirective?.format === 'chat')
     sys +=
-      '\nGive the complete requested result, with sources and any limits, in your final answer. For reports start it with a short `Outcome: ...` line and a blank line. The host stores reports and substantial results as authenticated owner Pages and sends the link unless the owner explicitly requests detail in chat. Do not publish private content. Do not add a greeting, process narration, or a duplicate acknowledgement.'
-    if (reportDirective.format === 'chat')
-      sys +=
-        '\nReturn the requested content directly in this chat in the requested format, including any code blocks. Do not replace it with a Page link.'
-    if (reportDirective.format === 'public')
-      sys +=
-        '\nThe owner requested a public Page for this specific report. Use pages.publish only for information cleared to share publicly. Save its full Markdown in sections, then return the exact same section bodies separated by blank lines as your final answer. A partial Page cannot satisfy the request.'
-  }
+      '\nReturn the requested content directly in this chat in the requested format, including any code blocks. Do not replace it with a Page link.'
+  else if (reportDirective?.format === 'page')
+    sys +=
+      '\nWrite the requested report in your final answer. The host saves it to an authenticated owner Page and sends the link. Do not publish a second copy.' +
+      (reportDirective.receiptOnly
+        ? ' Start with the requested short summary as one plain sentence followed by a blank line.'
+        : '')
+  else if (reportDirective?.format === 'public')
+    sys +=
+      '\nThe owner requested a public Page for this specific report. Use pages.publish only for information cleared to share publicly. Save its full Markdown in sections, then return the exact same section bodies separated by blank lines as your final answer. A partial Page cannot satisfy the request.'
 
   return {
     attachedContext,

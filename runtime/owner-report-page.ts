@@ -14,18 +14,24 @@ export const ownerReportPageSchema = `
   );
 `
 
-export const substantialOwnerOutput = (text: string) => text.trim().split(/\s+/u).length > 180
-
 function reportInstruction(text: string) {
   return text.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`|^>[^\n]*/gmu, ' ')
 }
 
+function reportReceipt(text: string) {
+  // Only an affirmative request can steer delivery. Read the last such clause.
+  for (const clause of reportInstruction(text).split(/[.!?;\n]+/u).reverse()) {
+    const request = clause.trim()
+      .replace(/^(?:in (?:this|the) (?:(?:slack|telegram) )?(?:thread|chat)|here|for (?:slack|telegram))\s*,?\s*/iu, '')
+      .replace(/^(?:(?:please|initially|actually|instead|now|then|also),?\s+)+/iu, '')
+    const delivery = /^(?:(?:can|could|will|would)\s+you\s+)?(?:send|post|reply|respond|return|give|provide)\s+(?:(?:me|here|with)\s+)*(.*)$/iu.exec(request)?.[1]
+    if (/^(?:(?:only|just) (?:the |a )?(?:page )?link|link only|no summary)\b/iu.test(delivery ?? request)) return 'link'
+    if (delivery && /^(?:just|only)\s+(?:(?:a|an|the)\s+)?(?:(?:one[- ]line|single[- ]line|short|brief|concise)\s+)?(?:outcome|summary|confirmation|receipt|acknowledg(?:e)?ment)\b/iu.test(delivery)) return 'summary'
+  }
+}
+
 export function ownerReportReceiptOnly(text: string) {
-  const instruction = reportInstruction(text)
-  return instruction.split(/[.!?;\n]+/u).some(clause => {
-    const request = clause.trim().replace(/^(?:in (?:this|the) (?:(?:slack|telegram) )?(?:thread|chat)|here|for (?:slack|telegram))\s*,?\s*/iu, '')
-    return /^(?:(?:please|initially|now|then|also)\s+)*(?:(?:can|could|will|would)\s+you\s+)?(?:send|post|reply|respond|return|give|provide)\s+(?:(?:me|here|with)\s+)*(?:just|only)\s+(?:(?:a|an|the)\s+)?(?:(?:one[- ]line|single[- ]line|short|brief|concise)\s+)?(?:outcome|summary|confirmation|receipt|acknowledg(?:e)?ment)\b/iu.test(request)
-  })
+  return reportReceipt(text) === 'summary'
 }
 
 export function ownerReportDirective(text: string) {
@@ -39,7 +45,7 @@ export function ownerReportDirective(text: string) {
   const publicPageRequest = publicPageCreationIntent(instruction)
   const explicitPage = publicPageRequest || /\b(?:in|on|as|to|into|create|make|publish|write|deliver)\s+(?:me\s+)?(?:(?:a|an|the|my)\s+)?(?:(?:authenticated|private|public)\s+)?(?:wolfpack\s+)?page\b/iu.test(instruction)
   const chatOutput = /\b(?:in (?:this )?chat(?: only| instead)?|here in (?:the )?chat)\b/iu.test(instruction)
-  if (chatOutput && !(explicitPage && ownerReportReceiptOnly(text))) return 'chat'
+  if (chatOutput && !(explicitPage && reportReceipt(text))) return 'chat'
   if ((publicDestination || publicPageRequest) &&
       !/\b(?:not|never|private|internal|owner.only|if|unless|provided(?: that)?|subject to|(?:once|after|when) (?:approved|approval|authorized|authorization|confirmed|confirmation)|do not|don['’]t)\b/iu.test(instruction)) return 'public'
   const inlineOutput = /\b(?:simple|quick)\s+(?:request|question|ask)\b/iu.test(instruction) ||
@@ -60,11 +66,31 @@ export function ownerReportDelivery(p: Pack, task: Task) {
     order by e.rowid`, task.owner, task.id, task.thread)
   if (!events.length) return
   let format: ReturnType<typeof ownerReportDirective> = events[0].required === 1 ? 'page' : undefined
+  let receiptOnly = false, linkOnly = false
   for (const event of events) if (typeof event.text === 'string') {
-    const next = ownerReportDirective(event.text)
+    const next = ownerReportDirective(event.text.replace(/^\s*\/goal\s+/iu,''))
     format = next === 'public' && event.authorized !== 1 ? 'page' : next ?? format
+    // A follow-up about the content does not change how to deliver it.
+    const receipt = reportReceipt(event.text)
+    if (next || receipt) {
+      receiptOnly = format === 'page' && receipt === 'summary'
+      linkOnly = receipt === 'link'
+    }
   }
-  return { source: String(events[0].id), format: format ?? (events[0].connector ? 'chat' as const : undefined) }
+  return { source: String(events[0].id), format: format ?? (events[0].connector ? 'chat' as const : undefined), receiptOnly, linkOnly }
+}
+
+/** Settle the same owner-visible text on a normal turn and after a committed goal verdict. */
+export function ownerReportReply(p: Pack, task: Task, segment: string, result: string, delivery: NonNullable<ReturnType<typeof ownerReportDelivery>>) {
+  if (delivery.format !== 'page' && delivery.format !== 'public') return { text:scrub(result), blocked:false }
+  const page = saveOwnerReportPage(p,task,segment,delivery.source,result)
+  if (!page) return { text:'The full result could not be saved to an authenticated Wolfpack Page. No report was delivered.', blocked:true }
+  const published = delivery.format === 'public' ? matchingPublicReportPage(p,task,result) : undefined
+  const blocked = delivery.format === 'public' && !published
+  const lead = blocked ? 'Full public publication could not be verified. ' : delivery.linkOnly ? '' : ownerPageOutcome(result,delivery.receiptOnly)
+  const link = published ? `[Open the full report on Wolfpack Pages](${published}).`
+    : `[Open the full result on your Wolfpack Page](#owner-page/${page}).`
+  return { text:lead+link, page, blocked }
 }
 
 export function matchingPublicReportPage(p: Pack, task: Task, result: string) {
@@ -77,8 +103,12 @@ export function matchingPublicReportPage(p: Pack, task: Task, result: string) {
   }
 }
 
-export function ownerPageOutcome(full: string) {
-  const line = /^Outcome: ([^\n]+)\n(?:\n|#)/u.exec(full)?.[1]
+export function ownerPageOutcome(full: string, receiptOnly = false) {
+  // Read old labelled reports. Only quote an unlabelled lead when the owner
+  // explicitly asked for a short receipt alongside the private report.
+  const lead = /^Outcome: ([^\n]+)\n(?:\n|#)/u.exec(full)?.[1] ??
+    (receiptOnly ? /^([\p{L}\p{N}][^\n]*[.!?])\n\n/u.exec(full)?.[1] : undefined)
+  const line = lead
     ?.replace(/\[([^\[\]\n]+)\]\([^()\s]+\)/gu, '$1').replace(/`([^`\n]*)`/gu, '$1').trim()
   if (!line) return ''
   // Quote whole leading sentences only, and stop at the first that is too long or unsafe to show in chat.

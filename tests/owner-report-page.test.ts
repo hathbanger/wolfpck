@@ -122,7 +122,9 @@ for (const fixture of [
   {label:'simple image extraction in two code blocks stays in chat even above the Page threshold',request:'wat up chief simple request, will you grab all the sentences out of this pic and all the actions and separate them into two code blocks',result:'**Sentences**\n```text\n'+'Fixture sentence was extracted. '.repeat(60)+'\n```\n**Actions**\n```text\n'+'Fixture action was extracted. '.repeat(60)+'\n```',deliver:false,blocked:false},
   {label:'an explicit authenticated Page can still contain two code blocks',request:'Give me a report in two code blocks on an authenticated Wolfpack Page.',result:'**Sentences**\n```text\nFixture sentence.\n```\n**Actions**\n```text\nFixture action.\n```',deliver:true,blocked:false},
   {label:'explicit detail stays in chat',request:'Give me a report on the deployment and put it in chat only.',result:'Verified stage. '.repeat(130).trim(),deliver:false,blocked:false},
-  {label:'a substantial non-report gets an owner Page',request:'Compare both rollout plans.',result:'Verified stage. '.repeat(130).trim(),deliver:true,blocked:false},
+  {label:'a long comparison stays in chat without a report request',request:'Compare both rollout plans.',result:'Verified stage. '.repeat(130).trim(),deliver:false,blocked:false},
+  {label:'moving a long reply into chat keeps credentials private',request:'Compare both rollout plans.',result:'Stage passed. '.repeat(130)+'Bearer example.invalidValue',expected:'Stage passed. '.repeat(130)+'[redacted]',deliver:false,blocked:false},
+  {label:'an explicit question about outstanding work gets the direct answer',request:'Which checks have you not run?',result:'I haven’t run the Mac tests.',deliver:false,blocked:false},
   {label:'a failed Page save blocks completion without echoing the result',request:'Give me a report on the deployment.',result:'Fixture: Bearer ' + 'example.invalidValue',deliver:false,blocked:true},
 ]) test(fixture.label, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'wolfpack-page-policy-'))
@@ -139,7 +141,10 @@ for (const fixture of [
   assert.equal(!!reply.ownerPage,fixture.deliver)
   if (fixture.deliver) assert.equal(readOwnerReportPage(p,reply.ownerPage)?.result,fixture.result)
   if (fixture.blocked) assert.match(reply.text,/No report was delivered/)
-  if (!fixture.blocked && !fixture.deliver) assert.equal(reply.text,fixture.result)
+  if (!fixture.blocked && !fixture.deliver) {
+    assert.equal(reply.text,fixture.expected ?? fixture.result)
+    assert.equal(p.rows('select 1 from owner_report_pages where task=?',task.id).length,0)
+  }
 })
 
 test('Chief keeps requested two-block output in the chat and can return an exact selected Page without another task', async t => {
@@ -229,7 +234,7 @@ test('Chief answers quick Slack requests inline and returns a saved same-thread 
   const recovered=await run(followup,'Model must not reconstruct the saved result.',false)
   assert.equal(recovered.reply[0].text,content)
   assert.equal(center.rows('select id from owner_report_pages where task=?',recovered.task.id).length,0)
-  const structured = 'Outcome: 42 of 45 Atlas smoke checks passed.\n\n**Evidence:** Two validation checks timed out and one formatting check failed.\n\n**Impact:** No production impact was measured.\n\n**Next steps:** Rerun the timeout cases and inspect the formatting diff.'
+  const structured = '42 of 45 Atlas smoke checks passed.\n\n**Evidence:** Two validation checks timed out and one formatting check failed.\n\n**Impact:** No production impact was measured.\n\n**Next steps:** Rerun the timeout cases and inspect the formatting diff.'
   const receiptRequest = 'For this fictional Atlas smoke test, write a short report on an authenticated Wolfpack Page with four sections. In this Slack thread, initially send just a one-line outcome and confirmation that the report is saved. I will ask for the complete text separately.'
   const receiptOrigin=chiefConnectorMessage(center,source,uuid(),receiptRequest)
   const receipt=await run(receiptOrigin,structured)
@@ -240,6 +245,9 @@ test('Chief answers quick Slack requests inline and returns a saved same-thread 
   const copy=await run(copyOrigin,'Model must not reconstruct the saved result.',false)
   assert.equal(copy.reply[0].text,structured)
   assert.equal(center.rows('select id from owner_report_pages where task=?',copy.task.id).length,0)
+  const linkOrigin=chiefConnectorMessage(center,source,uuid(),'Write a short report on a private Wolfpack Page. Send just the link.')
+  const linkReply=await run(linkOrigin,structured)
+  assert.equal(linkReply.reply[0].text,'Open your saved Page in Chief’s Wolfpack chat.')
   assert.deepEqual(chiefConnectorReplies(center,'slack:TOTHER:UOWNER123',[receiptOrigin,copyOrigin]),[])
   const noPageOrigin=chiefConnectorMessage(center,source,uuid(),'Write a short report in this chat only. Do not create a private Wolfpack Page. Reply with only a short summary.')
   const noPage=await run(noPageOrigin,'Short inline summary.')
@@ -265,6 +273,8 @@ test('contextual report requests preserve explicit chat and private Page deliver
   assert.equal(ownerReportDirective('Given these results, do not write a report.'),undefined)
   assert.equal(ownerReportDirective('For this translation exercise, translate "write a report on a Wolfpack Page".'),undefined)
   assert.equal(ownerReportReceiptOnly('In this Slack thread, initially send just a one-line outcome.'),true)
+  assert.equal(ownerReportReceiptOnly('Don’t send just the link; send only a short summary here.'),true)
+  assert.equal(ownerReportReceiptOnly('Send only a short summary here. Actually, just the link.'),false)
   assert.equal(ownerReportReceiptOnly('Do not send just a one-line outcome; send the full report.'),false)
   assert.equal(ownerReportReceiptOnly('Translate "send only a short summary".'),false)
   assert.equal(ownerReportReceiptOnly('Document that the supervisor asked to send only a short summary.'),false)
@@ -312,7 +322,7 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
     const accepted = p.tx(() => acceptConversationMessage(p,thread,uuid(),'Give me a report on yesterday on a public Wolfpack Page.',{connectedOwner:fixture.authorized}))
     const task = p.tx(()=>p.claim())!
     assert.equal(task.id,accepted.id)
-    const full = 'Outcome: Nine fixtures passed.\n\n# Details\nAll nine assertions passed on the candidate.'
+    const full = 'Outcome: Nine fixtures passed.\n\n# Details\nAll nine assertions passed on the candidate. I’ll check back in 30 minutes.'
     let url = ''
     const engine = new Engine(new Set([p]),async () => {
       url = publishPage(p,task.owner,task.id,{title:'Public fixture',summary:'Fixture outcome for public route verification.',sections:[
@@ -325,6 +335,7 @@ for (const fixture of [{authorized:true,exact:true},{authorized:true,exact:false
     const status = p.one('select state from tasks where id=?',task.id).state
     assert.equal(readOwnerReportPage(p,result.ownerPage)?.result,full)
     if (fixture.authorized && fixture.exact) {
+      assert.equal(p.rows("select 1 from events where task=? and author='system' and kind='text' and json_extract(body,'$.text') like '%needs a schedule%'",task.id).length,1)
       assert.equal(status,'completed')
       assert.equal(result.text,`Nine fixtures passed. [Open the full report on Wolfpack Pages](${url}).`)
       const deliveries=reportFeed.collect(p)
@@ -519,4 +530,7 @@ test('a long outcome keeps its leading sentences instead of posting a bare link'
   assert.equal(ownerPageOutcome('Outcome: Ask @casey about it.' + rest), '')
   assert.equal(ownerPageOutcome('Outcome: ' + 'word '.repeat(60).trim() + '.' + rest), '')
   assert.equal(ownerPageOutcome('No outcome line.' + rest), '')
+  assert.equal(ownerPageOutcome('A clean lead.\n\nBody.'), '')
+  assert.equal(ownerPageOutcome('A clean lead.\n\nBody.',true), 'A clean lead. ')
+  assert.equal(ownerPageOutcome('Ask @casey.\n\nBody.',true), '')
 })

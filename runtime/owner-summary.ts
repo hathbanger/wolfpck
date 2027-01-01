@@ -99,10 +99,10 @@ export function summaryPrompt(input: { request: string; title: string; result: s
   return [
     'Rewrite an agent’s finished work report as the owner-facing chat line.',
     `Rules: at most ${summaryWordLimit} words, one or two short sentences, outcome first. Plain prose, no lists, headings or preamble.`,
-    'Voice: a calm, dry, competent operative. On a clean success, one understated deadpan line is welcome when it fits naturally, for example "The sidebar has agreed to stay put." Those words only show the voice: never reuse them or their facts. No wit on incidents, failures, blockers or anything unverified, and no filler.',
+    'Preserve the agent’s voice. Skip boilerplate and lists of actions left undone. Do not invent jokes or commentary.',
     'Use only facts in the report. Keep any link to the deliverable exactly. Keep numbers exact or leave them out.',
-    'Never upgrade a claim: if the report says something was not merged, deployed, sent or verified, keep that negative or leave it out.',
-    `The verified outcome is "${input.outcome}". Only "verified" means an external effect was confirmed. If it failed or is blocked, say plainly why.`,
+    'State only what the evidence supports. Preserve any qualification that changes the meaning of the answer.',
+    `The recorded state is "${input.outcome}". Only "verified" confirms an external effect. Name a failure or blocker when it changes the result.`,
     'Return only the line.',
     '',
     'Owner request: ' + input.request.slice(0, 2000),

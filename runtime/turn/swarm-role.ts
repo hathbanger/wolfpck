@@ -11,9 +11,6 @@ const coordinatorGuidance =
 const workerGuidance =
   '\nYou are a worker on the current Pack swarm. Do the delegated work yourself and post a concise finding with exact evidence using work.swarm_post and a stable key. Use work.swarm_read to get peer findings and member IDs, then pass the returned next cursor to read only new notes. Mention another worker only when they can act on a concrete finding. Do not poll or create new assignments for board coordination. Reply normally when done. Only if a specific peer is expected to unblock you, call work.swarm_wait and end the turn if it returns waiting=true. On a resumed turn, read the board before acting.'
 
-const unverified =
-  '\n\n_Swarm completion is unverified: the host needs authorized board reads and tracked replies from every enrolled worker (at least two)._'
-
 // The teammates in an owner-enabled swarm: one coordinates, the others each report a finding.
 export function swarmRolePath(p: Pack, t: Record<string, any>): Partial<JobPath> | undefined {
   const role = swarmRole(p, t.root, t.id)
@@ -22,7 +19,7 @@ export function swarmRolePath(p: Pack, t: Record<string, any>): Partial<JobPath>
       ...shared,
       swarmRole: role,
       roleGuidance: coordinatorGuidance,
-      assessment: { ready: (principal) => swarmReadyForAssessment(p, principal), missing: unverified },
+      assessment: { ready: (principal) => swarmReadyForAssessment(p, principal) },
     }
   if (role === 'worker')
     return {
