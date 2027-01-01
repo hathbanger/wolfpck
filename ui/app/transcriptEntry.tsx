@@ -28,6 +28,8 @@ import type { Row } from '../cards'
 import { handoffEntry } from './handoffEntry'
 import { entryFrame } from './entryFrame'
 import { entryContent } from './entryContent'
+import { QuestEntry } from './QuestEntry'
+import { questPhase } from '../side-lines'
 
 export type TranscriptProps = {
   shell: ShellState
@@ -131,6 +133,7 @@ export function transcriptEntry({
   const inlineResult = liveTask?.result ? visibleEvents.get(liveTask.result) : undefined
   if (liveTask && !inlineResult && dockedTask(liveTask)) return null
   const e = inlineResult ?? slot
+  if (questPhase(e)) return <QuestEntry key={slot.id} shell={shell} event={e} actions={forwarding.messageActions} />
   const messageKey = e.body.requestKey ?? e.id
   const followUp = followUps.get(e.id)
   const received = e.author === 'owner' && (sentMessages.has(messageKey) || sendingKey === messageKey)

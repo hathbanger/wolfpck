@@ -5,9 +5,8 @@ import { CodingResult } from '../CodingTools'
 import { ChatAttachments } from '../FileUploads'
 import { commandCenterPack } from '../../runtime/command-center-id'
 import { ChatReply } from '../ChatReply'
-import { useChatSides } from '../SideSessions'
 import { Face } from '../Chrome'
-import { ArrowUpRight, CircleCheck } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { DossierUpdate } from '../DossierUpdate'
 import { TaughtNote } from '../TaughtNote'
 import { TuningNote } from '../LiveProfile'
@@ -32,42 +31,6 @@ import type { RelayRecoveryState } from './relayRecovery'
 import { contactContent } from './contactContent'
 import { textContent } from './textContent'
 import { noticeContent } from './noticeContent'
-
-function QuestResult({ shell, event }: { shell: ShellState; event: Row }) {
-  const side = useChatSides()?.sides.find((item) => item.id === event.body.side)
-  const result = side?.chatReturn
-  const open = (
-    <button type="button" className="side-record-link" onClick={() => shell.openSide(event.body.side)}>
-      Open record
-    </button>
-  )
-  if (!result || result.id !== event.body.sideReturn)
-    return (
-      <p className="message">
-        {event.body.text} {open}
-      </p>
-    )
-  return (
-    <>
-      <div className="quest-result">
-        <CircleCheck size={15} aria-hidden />
-        <strong>{side?.title}</strong>
-        <span>Done</span>
-        {open}
-      </div>
-      <ChatReply
-        text={result.text}
-        pack={shell.pack}
-        before={null}
-        initiallyExpanded
-        agentReply
-        linkPreviews={false}
-        sharedOnly={false}
-        onError={shell.E}
-      />
-    </>
-  )
-}
 
 export function entryContent({
   shell,
@@ -235,8 +198,6 @@ export function entryContent({
               : 'Open destination task'}
       </button>
     </div>
-  ) : e.kind === 'outcome' && e.body.sideReturn && e.body.side ? (
-    <QuestResult shell={shell} event={e} />
   ) : e.kind === 'outcome' && e.body.pair && e.body.artifact ? (
     (() => {
       const teammate = member(e.body.from ?? tasks.find((t) => t.id === e.task)?.owner)

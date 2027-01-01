@@ -3364,7 +3364,13 @@ private struct PackTimeline {
             }
             if event.kind == "outcome" {
                 if let text = event.text, !text.isEmpty, let side = event.body["side"]?.string {
-                    rows.append(.init(id: event.id, content: .sideOutcome(text, side: side), timestamp: event.date))
+                    let returnID = event.body["sideReturn"]?.string
+                    let phase = event.body["questPhase"]?.string ?? (
+                        text.hasPrefix("Started a side quest: ") ? "start" :
+                            (returnID != nil || text.hasPrefix("Done: ") || text.hasPrefix("Ended before it was done: ") ? "end" : nil)
+                    )
+                    rows.append(.init(id: event.id, content: .sideOutcome(text, side: side, phase: phase, returnID: returnID),
+                                      timestamp: event.date))
                 }
                 continue
             }

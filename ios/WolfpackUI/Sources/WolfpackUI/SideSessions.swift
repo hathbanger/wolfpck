@@ -170,13 +170,12 @@ private struct SideLine: View {
 
 /// The open side sessions, right above the chat box. Nothing when there are none.
 struct SideSessionStrip: View {
-    let actions: SideSessionActions
+    let sides: [SideSession]
     let focused: Bool
     let typing: Bool
     let palette: WolfpackPalette
     let open: (SideTarget) -> Void
 
-    @State private var reading = SideReading<SideSessionList>()
     @State private var held: Int?
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var rowHeight: CGFloat = 36
@@ -184,7 +183,6 @@ struct SideSessionStrip: View {
     private var most: Int { typeSize.isAccessibilitySize ? 1 : 3 }
 
     var body: some View {
-        let sides = reading.value?.open ?? []
         // At these sizes the keyboard leaves room for the chat box only.
         let hidden = focused && typeSize.isAccessibilitySize
         let strip = SideSessions.strip(hidden ? [] : sides, held: typing && !hidden ? held : nil, most: most)
@@ -221,10 +219,6 @@ struct SideSessionStrip: View {
             UIAccessibility.post(notification: .announcement,
                                  argument: now == 1 ? "1 side session needs attention" : "\(now) side sessions need attention")
         }
-        .onChange(of: actions.revision, initial: true) { _, _ in
-            reading.refresh(after: reading.value == nil ? .zero : .milliseconds(400), actions.list)
-        }
-        .onDisappear { reading.stop() }
     }
 }
 
@@ -593,23 +587,28 @@ private struct SideEntryView: View {
     }
 }
 
-/// The line a side session leaves in the chat when it starts or ends.
+/// A quest status or a verified answer; the record is available on long press.
 struct SideOutcomeRow: View {
     let text: String
+    var answer: Bool = false
+    var singleLine: Bool = false
     let palette: WolfpackPalette
     let open: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(text).foregroundStyle(palette.quiet).lineLimit(4)
-            if let open {
-                Button("Open record", action: open)
-                    .buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(palette.accent)
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                    .padding(.vertical, -8)
+        Group {
+            if answer {
+                WolfpackMarkdown(blocks: LibraryMarkdown.blocks(in: text, webLinksOnly: true), palette: palette, chat: true, eager: true)
+            } else {
+                Text(text).foregroundStyle(palette.quiet).lineLimit(singleLine ? 1 : 4)
+                    .font(WolfpackType.font(13, relativeTo: .footnote))
             }
         }
-        .font(WolfpackType.font(13, relativeTo: .footnote))
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            if let open {
+                Button("Open record", systemImage: "sidebar.right", action: open)
+            }
+        }
     }
 }

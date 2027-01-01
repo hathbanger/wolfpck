@@ -118,20 +118,31 @@ try {
   await expect(composer).toBeFocused()
 
   const stations = sideById(p, (await start('Get readings from all four stations')).id)!
-  const readings = 'North **5 °C**, South **6 °C**, West **7 °C**, East **8 °C**.'
+  const statusRow = page.locator('.transcript .quest-status', { hasText: stations.goal })
+  await expect(statusRow).toHaveText('Side quest · Started — ' + stations.goal)
+  const startID = await statusRow.getAttribute('id')
+  assert.ok(startID)
+  const readings =
+    'North **5 °C**, South **6 °C**, West **7 °C**, East **8 °C**. [Sources](https://example.com/stations).'
   await composer.fill('A new question on another topic')
   p.tx(() => {
     const task = p.one('select * from tasks where root=?', stations.root)
     returnSide(p, stations, { outcome: readings }, { met: true, missing: [] }, task)
     bringBack(p, stations)
   })
-  const answerRow = page.locator('.transcript .entry-outcome:has(> .quest-result)')
+  const answerRow = page.locator('.transcript .quest-answer')
   await expect(answerRow).toHaveCount(1, { timeout: 20_000 })
   await expect(answerRow).toContainText('East 8 °C')
   await expect(answerRow.locator('strong', { hasText: '8 °C' })).toBeVisible()
   await expect(composer).toHaveValue('A new question on another topic')
   await shot('result')
-  await answerRow.getByRole('button', { name: 'Open record' }).click()
+  await expect(answerRow.getByRole('link', { name: 'Sources' })).toHaveAttribute('href', 'https://example.com/stations')
+  await expect(statusRow).toHaveText('Side quest · Done — ' + stations.goal)
+  await expect(statusRow).toHaveAttribute('id', startID)
+  await expect(statusRow).toHaveCount(1)
+  await expect(page.locator('.transcript').getByRole('button', { name: 'Open record' })).toHaveCount(0)
+  await statusRow.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open record' }).click()
   await expect(page.getByRole('complementary', { name: 'Side quest' }).getByRole('log')).toContainText('East 8 °C')
   await page.keyboard.press('Escape')
   await composer.fill('')
@@ -351,20 +362,11 @@ try {
   await expect(strip.getByText(parser.goal)).toHaveCount(0)
   await page.keyboard.press('Escape')
   const transcript = page.locator('.transcript')
-  const returned = transcript.locator('p.message', { hasText: 'Ended before it was done: ' + parser.goal })
-  await returned.getByRole('button', { name: 'Open record' }).click()
+  const returned = transcript.locator('.quest-status', { hasText: parser.goal })
+  await expect(returned).toHaveText('Side quest · Ended before it was done — ' + parser.goal)
+  await returned.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open record' }).click()
   await expect(panel.getByRole('heading', { name: parser.goal })).toBeVisible()
-  await expect
-    .poll(() =>
-      returned.evaluate((el) => {
-        const text = document.createRange()
-        text.selectNodeContents(el)
-        const box = el.getBoundingClientRect()
-        const lines = [...text.getClientRects()]
-        return lines.length > 1 && lines.every((line) => line.left >= box.left - 1 && line.right <= box.right + 1)
-      }),
-    )
-    .toBe(true)
   const returnedRecord = panel.getByRole('log')
   // Brought back early, its last words are also its report.
   await expect(returnedRecord.getByText('Fixture progress 17', { exact: false }).last()).toBeVisible()
@@ -712,9 +714,9 @@ try {
   })
   p.run('update pack set paused=0')
   await page
-    .locator('p', { hasText: 'Started an idea: ' + idea.goal })
-    .getByRole('button', { name: 'Open record' })
-    .click()
+    .locator('article', { has: page.locator('p', { hasText: 'Started an idea: ' + idea.goal }) })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open record' }).click()
   await expect(panel.getByRole('heading', { name: idea.goal })).toBeVisible()
   const retry = panel.getByRole('button', { name: 'Retry', exact: true })
   await expect(retry).toBeVisible({ timeout: 60_000 })

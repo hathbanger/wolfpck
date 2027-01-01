@@ -1,6 +1,15 @@
 import type { Row } from './cards'
 import { quoteSnippet } from './reply-preview.ts'
 
+/** Older transcripts predate questPhase. Keep recognizing their start and end events. */
+export function questPhase(event: Row): 'start' | 'end' | undefined {
+  const { side, questPhase: phase, sideReturn, text } = event.body
+  if (event.kind !== 'outcome' || event.author !== 'system' || typeof side !== 'string') return
+  if (phase === 'start' || phase === 'end') return phase
+  if (text?.startsWith('Started a side quest: ')) return 'start'
+  if (sideReturn || /^(?:Done|Ended before it was done): /.test(text ?? '')) return 'end'
+}
+
 export const sideLabels: Record<string, string> = {
   working: 'Working',
   waiting: 'Waiting for a teammate',

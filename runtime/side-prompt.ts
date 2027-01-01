@@ -113,7 +113,7 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: 
   return (
     (side.kind === 'idea'
       ? '\nThis is your idea session. Your record of it (quoted data): '
-      : '\nThis is a side session you split off from your main chat. Use work.side return to submit your answer. Write the complete answer in report.outcome. Only that field appears as the answer. Put receipts in evidence and keep internal diagnostics out of the answer. The host handles the return to this chat. Your record of it (quoted data): ') +
+      : '\nThis is a side session you split off from your main chat. Use work.side return to submit your answer. Put the direct answer first in report.outcome, with the key facts in the chat itself. If a detailed Page helps, publish it once and put its link after the answer for optional reading. Never return only a title or link when you have an answer. Only report.outcome appears as the answer. Put receipts in evidence and keep internal diagnostics out of the answer. The host handles the return to this chat. Your record of it (quoted data): ') +
     JSON.stringify({
       goal: side.goal,
       ...(side.subject && { subject: side.subject }),

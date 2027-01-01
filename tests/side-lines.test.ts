@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { needsAttention, openSides, sideElapsed, sideLabel, sideWait, stripLines } from '../ui/side-lines.ts'
+import {
+  needsAttention,
+  openSides,
+  questPhase,
+  sideElapsed,
+  sideLabel,
+  sideWait,
+  stripLines,
+} from '../ui/side-lines.ts'
 
 const sides = ['sleeping', 'working', 'stuck', 'needs you', 'working'].map((state, id) => ({ id, state }))
 
@@ -82,4 +90,15 @@ test('waiting on a teammate shows who, how long and what is happening', () => {
   const side = { state: 'waiting', waitingOn: [{ name: 'Porter', state: 'queued', at: 100 }] }
   assert.equal(sideLabel(side, 100 + 143 * 60000), 'Waiting on Porter · 2h 23m')
   assert.equal(sideWait(side), 'Question queued')
+})
+
+test('quest status and result events stay distinct from other record notices', () => {
+  const event = (body: object, author = 'system') => ({ kind: 'outcome', author, body: { side: 'quest', ...body } })
+  assert.equal(questPhase(event({ questPhase: 'start' })), 'start')
+  assert.equal(questPhase(event({ questPhase: 'end', sideReturn: 'answer' })), 'end')
+  assert.equal(questPhase(event({ text: 'Started a side quest: Weather' })), 'start')
+  assert.equal(questPhase(event({ text: 'Ended before it was done: Weather' })), 'end')
+  assert.equal(questPhase(event({ text: 'Started an idea: Weather' })), undefined)
+  assert.equal(questPhase(event({ text: 'Carried on by itself: Weather' })), undefined)
+  assert.equal(questPhase(event({ questPhase: 'end' }, 'owner')), undefined)
 })

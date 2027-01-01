@@ -242,6 +242,7 @@ export function startSide(
   p.event(origin.thread, origin.id, 'system', 'outcome', {
     text: (kind === 'idea' ? 'Started an idea: ' : 'Started a side quest: ') + wanted.goal,
     side: id,
+    ...(kind === 'work' && { questPhase: 'start' }),
   })
   return { side: sideById(p, id)!, existing: false }
 }
@@ -275,6 +276,7 @@ export function stopSide(p: Pack, side: SideSession, why: string, now = Date.now
   p.event(side.parent, null, 'system', 'outcome', {
     text: `${side.kind === 'idea' ? 'Stopped' : endedAs(0)}: ${side.goal}. ${why}`,
     side: side.id,
+    ...(side.kind === 'work' && { questPhase: 'end' }),
   })
   return true
 }

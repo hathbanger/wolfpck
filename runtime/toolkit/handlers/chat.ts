@@ -1,4 +1,4 @@
-import { ownerSinceFork, sideOfJob, signedMessages } from '../../side-origin.ts'
+import { mainChat, openedBy, ownerSinceFork, sideOfJob, signedMessages } from '../../side-origin.ts'
 import type { ToolHandler } from './index.ts'
 import { agentLiveMessage } from '../../live-messages.ts'
 import { manageChatRoutines } from '../../chat-routines.ts'
@@ -21,13 +21,16 @@ export async function pagesPublishTool(inv: InvokeState): Promise<void> {
         const page = inv.p.tx(() => {
           inv.c.guard()
           const task = inv.p.rows("select t.id,t.root,t.thread,t.owner from tasks t join segments s on s.task=t.id where s.id=?", inv.c.run)[0]
-          const report = task && !inv.c.externalConversation
-            ? ownerReportDelivery(inv.p,{ id:task.id,root:task.root,thread:task.thread,owner:task.owner }) : undefined
+          const side = task && sideOfJob(inv.p, task)
+          const reportSource = side?.kind === 'work' ? openedBy(inv.p, task) : task
+          const report = reportSource && !inv.c.externalConversation
+            ? ownerReportDelivery(inv.p,{ id:reportSource.id,root:reportSource.root,thread:reportSource.thread,owner:reportSource.owner }) : undefined
           if (task && requestedWolfpage(inv.p,{id:task.id,root:task.root,thread:task.thread,owner:task.owner}))
             throw new KitError('denied','Return the requested Wolfpage as final Markdown. The host saves it privately.')
           const { audience, ...body } = inv.a
           const requested = agentPageAccess(inv.p, audience)
-          const access = report && report.format !== 'public' && effectiveAccess(requested, packPageAccess(inv.p)).mode === 'link'
+          const privateQuest = side?.kind === 'work' && inv.p.rows(mainChat, side.parent, side.member).length > 0
+          const access = (report || privateQuest) && report?.format !== 'public' && effectiveAccess(requested, packPageAccess(inv.p)).mode === 'link'
             ? { mode: 'signed-in' as const, allow: [] } : requested
           return publishPage(inv.p, inv.c.member, task?.id ?? null, body, access)
         })

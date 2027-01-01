@@ -129,7 +129,7 @@ public struct WolfpackChatEntry: Identifiable, Sendable, Equatable {
         case approval(WolfpackMember, WolfpackAssignmentApproval)
         case teammates([WolfpackMember], state: TeammateState)
         case consultation([WolfpackConsultationParticipant])
-        case sideOutcome(String, side: String)
+        case sideOutcome(String, side: String, phase: String?, returnID: String?)
     }
 
     public struct Reaction: Identifiable, Sendable, Equatable {
@@ -446,6 +446,8 @@ public struct WolfpackChat: View {
     @State private var savingDraft = false
     @State private var sendError: String?
     @State private var sideTarget: SideTarget?
+    @State private var questReading = SideReading<SideSessionList>()
+    @State private var questChat: String?
     private let model: String?
     private let entries: [WolfpackChatEntry]
     private let personalWork: [WolfpackChatWorkItem]?
@@ -795,6 +797,16 @@ public struct WolfpackChat: View {
                 GroupRoomPanel(group: group, actions: room, palette: palette) { showsGroupRoom = false }
             }
         })
+        .onChange(of: actions.sides?.chat, initial: true) { _, chat in
+            questReading.stop()
+            questReading = SideReading<SideSessionList>()
+            questChat = chat
+            if let sides = actions.sides { questReading.refresh(after: .zero, sides.list) }
+        }
+        .onChange(of: actions.sides?.revision) { _, _ in
+            if let sides = actions.sides { questReading.refresh(after: .milliseconds(400), sides.list) }
+        }
+        .onDisappear { questReading.stop() }
         .onChange(of: location) { _, _ in
             returnsToWork = false
             searchLocation = nil
@@ -2150,8 +2162,19 @@ public struct WolfpackChat: View {
             }
         case .sentMessages(let messages):
             SentMessagesView(messages: messages, palette: palette)
-        case .sideOutcome(let text, let side):
-            SideOutcomeRow(text: text, palette: palette, open: actions.sides == nil ? nil : { openSide(.init(side: side)) })
+        case .sideOutcome(let text, let side, let phase, let returnID):
+            let listing = questList
+            let session = listing?.ended.first(where: { $0.id == side }) ?? listing?.open.first(where: { $0.id == side })
+            let open: (() -> Void)? = actions.sides == nil ? nil : { openSide(.init(side: side)) }
+            if phase == "start" {
+                let goal = session?.goal ?? String(text.dropFirst("Started a side quest: ".count))
+                let status = session?.ended != true ? "Started" : session?.goalMet == true ? "Done" : "Ended before it was done"
+                SideOutcomeRow(text: "Side quest · \(status) — \(goal)", singleLine: true, palette: palette, open: open)
+            } else if phase == "end", let answer = session?.chatReturn, answer.id == returnID {
+                SideOutcomeRow(text: answer.text, answer: true, palette: palette, open: open)
+            } else if phase != "end" || (listing != nil && session == nil) {
+                SideOutcomeRow(text: text, palette: palette, open: open)
+            }
         case .question(let member, let question):
             VStack(alignment: .leading, spacing: 6) {
                 byline(member, timestamp: entry.timestamp, palette: palette)
@@ -2788,9 +2811,13 @@ public struct WolfpackChat: View {
         }
     }
 
+    private var questList: SideSessionList? {
+        questChat == actions.sides?.chat ? questReading.value : nil
+    }
+
     @ViewBuilder private func sideStrip(_ palette: WolfpackPalette) -> some View {
         if let sides = actions.sides {
-            SideSessionStrip(actions: sides, focused: composerFocused, typing: composerFocused && !composerDraft.text.isEmpty,
+            SideSessionStrip(sides: questList?.open ?? [], focused: composerFocused, typing: composerFocused && !composerDraft.text.isEmpty,
                              palette: palette, open: openSide)
                 .id(sides.chat)
                 .padding(.horizontal, sizeClass == .compact ? 12 : 24)

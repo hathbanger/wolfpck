@@ -68,11 +68,14 @@ export function reportNotifications() {
       for (const page of newOwnerPages) p.run('insert or ignore into report_push_pending(token,owner_page) values(?,1)',page.id)
       if (newOwnerPages.length) p.run('update report_push_cursor set owner_page_row=? where id=1',newOwnerPages.at(-1)!.page_row)
       const notices: {token:string; notice:ReportNotice}[] = []
-      const pending = p.rows(`select q.thread,q.event,g.token,g.member,g.task,g.title,g.published,g.revoked,t.state,t.thread sourceThread
-        from report_push_pending q join pages g using(token) left join tasks t on t.id=g.task where q.owner_page=0
+      const pending = p.rows(`select q.thread,q.event,g.token,g.member,g.task,g.title,g.published,g.revoked,t.state,t.thread sourceThread,s.id quest
+        from report_push_pending q join pages g using(token) left join tasks t on t.id=g.task
+        left join side_sessions s on s.root=t.root and s.kind='work' where q.owner_page=0
         order by g.published,g.rowid limit 25`)
       for (const page of pending) {
-        if (page.revoked !== null) {
+        // A quest returns the answer and its optional links together. Publishing an attachment
+        // must never synthesize an earlier report-only message in the parent chat.
+        if (page.revoked !== null || page.quest) {
           discard(p,page.token)
           continue
         }

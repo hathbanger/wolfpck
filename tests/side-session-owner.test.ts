@@ -6,6 +6,7 @@ import { chatCommands } from '../runtime/chat-commands.ts'
 import { transactionCommands } from '../runtime/commands/transaction.ts'
 import { requestFiles } from '../runtime/request-files.ts'
 import { newSideMessages } from '../runtime/side-news.ts'
+import { reportNotifications } from '../runtime/report-notifications.ts'
 import { listSides, showSide } from '../runtime/side-owner.ts'
 import { bringBack } from '../runtime/side-returns.ts'
 import { endSide, steerSide, unansweredThere, wakeSides } from '../runtime/side-work.ts'
@@ -74,6 +75,56 @@ test('a verified answer is readable on the original DM outcome before any later 
     assert.ok(prompt.includes(answer))
     return 'All four stations reported.'
   })
+})
+
+test('a typed quest keeps Pages private and returns the answer once without report-only chat posts', async (t) => {
+  const f = app(t)
+  const feed = reportNotifications()
+  feed.watch(f.p)
+  await f.type('/quest Compare two station readings')
+  const [{ id }] = f.open()
+  let outcome = ''
+  await f.run(async (call, prompt) => {
+    assert.match(prompt, /Put the direct answer first in report.outcome/)
+    const report = {
+      title: 'Station readings',
+      summary: 'North and South reported.',
+      sections: [{ heading: 'Readings', body: 'North: 10 cm; South: 0 cm.' }],
+    }
+    const first = await call('pages.publish', report)
+    const second = await call('pages.publish', report)
+    assert.equal(first.outcome, 'ok', JSON.stringify(first))
+    assert.equal(second.outcome, 'ok', JSON.stringify(second))
+    for (const { data } of [first, second])
+      assert.deepEqual(JSON.parse(f.p.one('select access from pages where token=?', data.token).access), {
+        mode: 'signed-in',
+        allow: [],
+      })
+    assert.notEqual(first.data.token, second.data.token)
+    assert.deepEqual(feed.collect(f.p, Date.now() + 31_000), [])
+    outcome = `North reported 10 cm; South reported 0 cm. [Sources](${second.data.url}).`
+    assert.deepEqual((await call('work.side', { action: 'return', report: { outcome } })).data, { met: true })
+    return 'Done.'
+  })
+  const p = f.pack.reopen()
+  assert.deepEqual(reportNotifications().collect(p, Date.now() + 60_000), [])
+  assert.equal(
+    p.rows(
+      "select 1 from events where thread=? and json_extract(body,'$.pageReportNotification') is not null",
+      f.thread,
+    ).length,
+    0,
+  )
+  const markers = p.rows(
+    "select json_extract(body,'$.questPhase') phase from events where thread=? and json_extract(body,'$.side')=? order by rowid",
+    f.thread,
+    id,
+  )
+  assert.deepEqual(
+    markers.map((m) => m.phase),
+    ['start', 'end'],
+  )
+  assert.equal(listSides(p, f.thread, true).sides[0].chatReturn?.text, outcome)
 })
 
 test('a new DM topic leaves a sleeping quest intact, a steer adds the fourth lookup, and revoked evidence hides the result', async (t) => {

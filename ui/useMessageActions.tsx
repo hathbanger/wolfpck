@@ -2,7 +2,7 @@ import { api } from './api'
 import { ownerInput, setOwnerInput } from './owner-inputs'
 import { useEffect, useState, type RefObject, type MouseEvent } from 'react'
 import { PackIcon, iconLabel, defaultPackIcon } from './PackIcon'
-import { Copy, Reply, Send, Trash2 } from 'lucide-react'
+import { Copy, PanelRight, Reply, Send, Trash2 } from 'lucide-react'
 import { ActionMenu, type MenuAnchor } from './ActionMenu'
 import type { Row } from './cards'
 
@@ -19,6 +19,7 @@ export function useMessageActions({
   sendToAgent,
   canSendToAgent,
   fail,
+  openSide,
   panel = false,
 }: {
   thread: string
@@ -33,6 +34,7 @@ export function useMessageActions({
   sendToAgent?: (message: Row) => void
   canSendToAgent?: (message: Row) => boolean
   fail: (text: string) => void
+  openSide?: (id: string) => void
   /** Beside the chat: only its own messages and composer answer keys, and its messages are not removed. */
   panel?: boolean
 }) {
@@ -127,10 +129,15 @@ export function useMessageActions({
     select(message.id)
     open({ message, trigger, x, y })
   }
+  const sideRecord = (message: Row) =>
+    openSide && message.author === 'system' && message.kind === 'outcome' && typeof message.body.side === 'string'
+      ? message.body.side as string
+      : undefined
   function props(message: Row) {
-    if (message.kind !== 'text') return {}
+    const record = sideRecord(message)
+    if (message.kind !== 'text' && !record) return {}
     return {
-      tabIndex: -1,
+      tabIndex: record ? 0 : -1,
       'data-message': message.id,
       'data-highlighted': selected === message.id || undefined,
       onContextMenu: (e: MouseEvent<HTMLElement>) => {
@@ -155,7 +162,14 @@ export function useMessageActions({
     const value = ownerInput(pack, reactionKey(id))
     return value && <span role="img" aria-label={'Reaction: ' + (value.startsWith('Gi') ? iconLabel(value) : value)}>{badge(value)}</span>
   }
-  const actions = active &&
+  const recordId = menu && sideRecord(menu.message)
+  const actions = active && menu && recordId && openSide ? (
+    <ActionMenu label="Side quest actions" anchor={menu} close={() => open(null)}>
+      <button role="menuitem" onClick={() => { open(null); openSide(recordId) }}>
+        <PanelRight />Open record
+      </button>
+    </ActionMenu>
+  ) : active &&
     menu &&
     messages.some((m) => m.id === menu.message.id) && (
       <ActionMenu

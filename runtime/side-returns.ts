@@ -187,7 +187,12 @@ function close(p: Pack, side: SideSession, now: number) {
   // The outcome is also the handoff to the owner's chat. Keep just a reference here.
   // A reopened quest has a different return, and access to a source can expire.
   const result = met ? p.rows("select id from side_returns where side=? and kind='return'", side.id)[0]?.id : undefined
-  p.event(side.parent, null, 'system', 'outcome', { text, side: side.id, ...(result && { sideReturn: result }) })
+  p.event(side.parent, null, 'system', 'outcome', {
+    text,
+    side: side.id,
+    questPhase: 'end',
+    ...(result && { sideReturn: result }),
+  })
 }
 
 export function closeReturned(p: Pack, side: SideSession, t: Row, text: string, now: number) {

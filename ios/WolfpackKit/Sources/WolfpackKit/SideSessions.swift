@@ -46,6 +46,12 @@ public struct SideSession: Equatable, Identifiable, Sendable {
     public let goal: String
     public let state: State
     public let ended: Bool
+    public let goalMet: Bool?
+    public struct ChatReturn: Equatable, Sendable {
+        public let id: String
+        public let text: String
+    }
+    public let chatReturn: ChatReturn?
     let missing: String?
     let lastSaid: String?
     let waits: [Wait]
@@ -90,6 +96,12 @@ public struct SideSession: Equatable, Identifiable, Sendable {
         self.goal = goal
         self.state = state
         ended = value["ended"]?.string != nil
+        goalMet = value["met"]?.bool
+        if let result = value["chatReturn"], let id = result["id"]?.string, let text = result["text"]?.string {
+            chatReturn = .init(id: id, text: text)
+        } else {
+            chatReturn = nil
+        }
         question = state == .waiting ? Question(value["waitingOn"]?.array ?? []) : nil
         missing = value["missing"]?.string
         lastSaid = value["lastSaid"]?.string
@@ -260,7 +272,7 @@ public enum SideSessions {
 
 extension WolfpackClient {
     public func sideSessions(pack: String, thread: String) async throws -> SideSessionList {
-        guard let list = SideSessionList(try await command(.sideList, ["pack": .string(pack), "thread": .string(thread)], timeout: 12))
+        guard let list = SideSessionList(try await command(.sideList, ["pack": .string(pack), "thread": .string(thread), "chat": .bool(true)], timeout: 12))
         else { throw WolfpackError.invalidResponse }
         return list
     }

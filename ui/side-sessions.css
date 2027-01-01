@@ -3,7 +3,7 @@
 .side-strip li { display: flex; align-items: center; min-width: 0; }
 .side-line { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 28px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; text-align: start; color: var(--quiet); }
 .side-line:hover, .side-more:hover { background: var(--hover); }
-:is(.side-line, .side-more, .side-panel button, .side-panel summary, .side-record, .side-record-link):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+:is(.side-line, .side-more, .side-panel button, .side-panel summary, .side-record):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .side-line > svg, .side-line > .side-dot { flex: none; }
 .side-line > svg { width: 16px; height: 16px; }
 .side-line > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -370,7 +370,6 @@
   color: var(--quiet);
 }
 .side-panel > .side-empty { padding-inline: 16px; }
-.side-record-link { margin-inline-start: 8px; color: var(--blue); font-weight: 600; }
 .side-list li { border-bottom: 1px solid var(--line); }
 .side-list .side-panel-row {
   display: grid;
@@ -410,6 +409,7 @@
   background: var(--canvas);
 }
 .pack-shell[data-pack-chat] .side-actions > .composer { background: var(--pack-chat-composer); }
-.entry-outcome:has(> .quest-result) { align-items: flex-start !important; }
-.quest-result { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--quiet); font-size: 13px; }
-.quest-result strong { color: var(--ink); overflow-wrap: anywhere; }
+.entry-outcome.quest-answer { align-items: flex-start !important; }
+.quest-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); font-size: 13px; }
+.quest-answer { min-width: 0; max-width: 100%; }
+.entry-outcome.quest-status:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }

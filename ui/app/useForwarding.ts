@@ -50,6 +50,7 @@ export function useForwarding({
   }, [pack, thread, page, centerAccess.chief])
   const messageActions = useMessageActions({
     packIcon: data?.pack.icon,
+    openSide: shell.openSide,
     senderName: (author) => (author === 'owner' ? 'You' : (member(author)?.name ?? 'Wolfpack')),
     reply: setReplyDraft,
     canSendToAgent: (message) =>
