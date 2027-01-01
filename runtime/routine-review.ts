@@ -1,7 +1,7 @@
 // Owner input is a choice among fixed reporting preferences. No artifact text,
 // references, permissions or task instructions are replayed into another run.
 export const deliveryFocus = {
-  keep: ['Useful', 'Keep the useful format and refresh the evidence.'],
+  keep: ['Keep format', 'Keep the useful format and refresh the evidence.'],
   proof: ['Show evidence', 'Name the source and what you verified. Identify any missing confirmation.'],
   change: ['Show changes', 'Lead with what changed since the last comparable check, or say what stayed the same.'],
   next: ['Give a next step', 'Finish with the next concrete check and who can do it.'],

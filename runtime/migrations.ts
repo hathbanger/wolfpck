@@ -300,6 +300,18 @@ export const migrations: Record<string, Migration> = {
       p.db.exec(routineTitleSchema)
     },
   },
+  'routine-usefulness': {
+    after: ['routine-deliverables'],
+    up(p) {
+      // Only the owner rates a particular report. Keep a revision on undo
+      // so a delayed write from another window cannot restore the rating.
+      p.db.exec(`create table routine_usefulness(
+        task text primary key references chat_routine_ticks(task) on delete cascade,
+        report text not null, revision text not null unique, at integer not null,
+        verdict text check(verdict in ('useful','missed')), reason text);
+        create index routine_usefulness_at on routine_usefulness(at) where verdict is not null`)
+    },
+  },
   'run-stops': {
     after: ['self-continuations'],
     up(p) {

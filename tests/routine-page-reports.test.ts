@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Pack } from '../runtime/store.ts'
 import { createOwnerRoutine } from '../runtime/owner-routines.ts'
 import { dispatchChatRoutine, chatRoutineList } from '../runtime/chat-routines.ts'
@@ -12,7 +12,7 @@ import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 import { publishPage } from '../runtime/pages.ts'
 import { createWorkshop, workshopIdentity } from '../runtime/workshop/workspace.ts'
 import { workshopAlpha } from '../runtime/workshop/alpha.ts'
-import { workshopDeliverables } from '../runtime/workshop/deliverables.ts'
+import { previousDeliveryReview, reviewDelivery, workshopDeliverables } from '../runtime/workshop/deliverables.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from '../runtime/routine-page-reports.ts'
 import { mayRun } from '../server/roles.ts'
 import { launch, exited, serverEnv } from './fixtures/wolfpackd.ts'
@@ -77,6 +77,10 @@ test('owner-enabled report goes exactly once to the current Alpha and Chief, wit
   const original=workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0]
   assert.equal(original.page?.url,page.url)
   assert.equal(original.outcome.level,'confirmed')
+  const rated=reviewDelivery(source,{source:source.id,routine:routine.id,usefulness:{task,report:original.usefulness!.report,expected:null,verdict:'useful',reason:'time'}})
+  reviewDelivery(source,{source:source.id,routine:routine.id,task,artifact:original.artifact,expected:null,focus:'proof'})
+  const preference=previousDeliveryReview(source,routine.id,2)
+  assert.equal(preference?.focus,'proof')
   const request=source.one("select e.id from chat_routines r join events e on e.task=r.request_task where r.id=? and e.author='owner' limit 1",routine.id)
   // Temporarily add a second route to this occurrence. The next interval uses the original schedule.
   source.db.exec('savepoint second_route')
@@ -85,10 +89,12 @@ test('owner-enabled report goes exactly once to the current Alpha and Chief, wit
   source.run("insert into slack_report_deliveries values(?,?,'confirmed',?,0,1,'123.456')",task,later.token,now)
   const routed=workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0]
   assert.equal(routed.page?.url,page.url)
+  assert.deepEqual(routed.usefulness,rated)
   assert.equal(routed.slackPage?.url,later.url)
   assert.equal(routed.outcome.label,'All copies delivered')
   source.run("update slack_report_deliveries set state='uncertain' where tick=?",task)
   assert.equal(evidence().level,'attention')
+  assert.deepEqual(workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0].usefulness,rated)
   source.run("update slack_report_deliveries set state='confirmed' where tick=?",task)
   source.db.exec('rollback to second_route; release second_route')
   center.run('insert into hidden_messages(event) values(?)',received(center,chief.thread)[0].id)
@@ -106,6 +112,29 @@ test('owner-enabled report goes exactly once to the current Alpha and Chief, wit
   assert.equal(nextReceipts.find(row=>row.role==='alpha')?.thread,otherThread)
   assert.ok(nextReceipts.every(row=>row.token===nextPage.token))
   source.run("update tasks set state='completed' where id=?",next)
+
+  // A late confirmation for run one cannot invalidate a preference already received by run two.
+  source.run('insert into segments(id,task,thread,manifest) values(?,?,?,?)',randomUUID(),next,vesperThread,JSON.stringify({routineReview:preference}))
+  const nextReport=workshopDeliverables([...packs],{source:source.id,routine:routine.id}).items[0]
+  reviewDelivery(source,{source:source.id,routine:routine.id,usefulness:{task:next,report:nextReport.usefulness!.report,expected:null,verdict:'missed',reason:null}})
+  const prior=()=>workshopDeliverables([...packs],{}).ratings!.find(item=>item.routine===routine.id && item.slot===2)?.prior
+  assert.equal(prior()?.verdict,'useful')
+  source.db.exec('savepoint late_confirmation')
+  source.run("insert into slack_report_routines values(?,?,'09:00','UTC',?)",routine.id,request.id,JSON.stringify(target))
+  source.run("insert into slack_report_deliveries values(?,?,'confirmed',?,0,1,'123.456')",task,later.token,now)
+  assert.deepEqual(prior(),{slot:1,focus:'proof',verdict:'useful'})
+  // Earlier versions stored the delivery state in the preference. The worker
+  // received the same revision before the second route was confirmed.
+  const legacy=createHash('sha256').update(JSON.stringify([task,'completed',null,null,null,'',original.page,0,null])).digest('hex')
+  source.run('update routine_delivery_reviews set artifact=? where task=?',legacy,task)
+  source.db.exec('savepoint old_report')
+  source.run('delete from slack_report_deliveries where tick=?',task)
+  assert.equal(previousDeliveryReview(source,routine.id,2)?.revision,preference?.revision)
+  source.db.exec('rollback to old_report; release old_report')
+  assert.deepEqual(prior(),{slot:1,focus:'proof',verdict:'useful'})
+  source.run('update routine_delivery_reviews set revision=? where task=?',randomUUID(),task)
+  assert.equal(prior(),null)
+  source.db.exec('rollback to late_confirmation; release late_confirmation')
 
   // Disabling the route leaves normal Page publishing available, with no report delivery.
   routineLeadershipReports(source,routine.id,false)

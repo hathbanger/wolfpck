@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ratingSummary } from '../runtime/routine-usefulness.ts'
 import { previousDeliveryReview } from '../runtime/workshop/deliverables.ts'
 import { packQuery } from '../runtime/pack-query.ts'
 import { Pack } from '../runtime/store.ts'
@@ -19,12 +20,11 @@ import type { RuntimeContext } from '../runtime/commands/context.ts'
 import { createWorkshop, connectWorkshop, developmentCheckout } from '../runtime/workshop/workspace.ts'
 
 const day = 86400000
-function setup(t: TestContext) {
+function setup(t: TestContext, now = Date.now() - day) {
   const dir = mkdtempSync(join(tmpdir(), 'wp-results-'))
   const p = new Pack(dir, randomUUID(), 'Demo')
   const thread = p.agent('Rivet', 'Review the queue', 'R', { provider: 'ollama', model: 'fixture' })
   const member = p.one('select owner from threads where id=?', thread).owner
-  const now = Date.now() - day
   const id = createOwnerRoutine(
     p,
     { member, firstAt: now, instruction: 'Summarize queue changes.', everyMinutes: 1440 },
@@ -82,9 +82,14 @@ test('latest scheduled output, unchanged briefs, missing results, hidden replies
 })
 
 test('owner feedback survives restart, reaches just the next scheduled turn and is recorded at the receiving segment', async (t) => {
-  const { dir, p, id, ref, now, tick, finish, read } = setup(t)
+  const { dir, p, id, ref, now, tick, finish, read } = setup(t, Date.now() - day + 60_000)
   const job = tick()
-  finish(job, 'An actual result')
+  const firstEvent = finish(job, 'An actual result')!
+  reviewDelivery(p, {
+    ...ref,
+    usefulness: { task: job, report: read().usefulness!.report, expected: null, verdict: 'missed', reason: 'proof' },
+  })
+  assert.equal(previousDeliveryReview(p, id, 2), undefined)
   const request = { ...ref, task: job, artifact: read().artifact, focus: 'proof', expected: null }
   const saved = reviewDelivery(p, request)
   assert.deepEqual(reviewDelivery(p, request), saved)
@@ -130,7 +135,57 @@ test('owner feedback survives restart, reaches just the next scheduled turn and 
       assert.equal(items[0].applied?.revision, slot === 1 ? items.at(-1)?.review?.revision : undefined)
       assert.equal(items[0].applied?.focus, slot === 1 ? 'proof' : undefined)
       assert.throws(() => reviewDelivery(reopened, request), /run has changed/)
+      reviewDelivery(reopened, {
+        ...ref,
+        usefulness: { task: job, report: items[0].usefulness!.report, expected: null, verdict: 'useful', reason: null },
+      })
     }
+    const ratings = () => workshopDeliverables([reopened], {}).ratings!
+    assert.deepEqual(ratingSummary(ratings()), {
+      total: 3,
+      useful: 2,
+      missed: 1,
+      compared: 1,
+      improved: 1,
+      declined: 0,
+    })
+    assert.deepEqual(ratings().find((r) => r.slot === 2)?.prior, { verdict: 'missed', slot: 1, focus: 'proof' })
+    assert.equal(ratings().find((r) => r.slot === 3)?.prior, null)
+    const [current, after, before] = workshopDeliverables([reopened], ref).items
+    const change = (x: typeof current, verdict: string) =>
+      reviewDelivery(reopened, {
+        ...ref,
+        usefulness: {
+          task: x.task,
+          report: x.usefulness!.report,
+          expected: x.usefulness!.revision,
+          verdict,
+          reason: null,
+        },
+      })
+    change(before, 'useful')
+    change(after, 'missed')
+    assert.deepEqual(ratingSummary(ratings()), {
+      total: 3,
+      useful: 2,
+      missed: 1,
+      compared: 1,
+      improved: 0,
+      declined: 1,
+    })
+    reopened.run('update routine_usefulness set at=? where task=?', after.scheduled! + 1, before.task)
+    assert.equal(ratingSummary(workshopDeliverables([reopened], {}, after.scheduled! + 2).ratings!).compared, 0)
+    reopened.run('update routine_usefulness set at=? where task=?', before.usefulness!.at, before.task)
+    assert.equal(ratingSummary(ratings()).compared, 1)
+    reopened.run('insert into hidden_messages(event) values(?)', firstEvent)
+    assert.deepEqual(ratingSummary(ratings()), {
+      total: 2,
+      useful: 1,
+      missed: 1,
+      compared: 0,
+      improved: 0,
+      declined: 0,
+    })
     assert.match(prompts[0], /Name the source and what you verified/i)
     assert.doesNotMatch(prompts.at(-1)!, /Name the source and what you verified/i)
   } finally {
@@ -267,11 +322,18 @@ test('withdrawing the underlying owner Page invalidates feedback even if its rec
   p.event(thread, task, member, 'text', { text: 'A receipt.', ownerPage })
   finish(task)
   assert.equal(read().content, 'Actual result.')
+  reviewDelivery(p, {
+    ...ref,
+    usefulness: { task, report: read().usefulness!.report, expected: null, verdict: 'useful', reason: 'decision' },
+  })
+  assert.equal(workshopDeliverables([p], {}).ratings?.length, 1)
   reviewDelivery(p, { ...ref, task, artifact: read().artifact, focus: 'proof', expected: null })
   assert.equal(previousDeliveryReview(p, id, 2)?.focus, 'proof')
   p.run('insert into hidden_messages(event) values(?)', source)
   assert.equal(read().kind, 'Restricted')
   assert.equal(read().content, '')
+  assert.equal(read().usefulness, null)
+  assert.deepEqual(workshopDeliverables([p], {}).ratings, [])
   assert.equal(previousDeliveryReview(p, id, 2), undefined)
 })
 
@@ -431,4 +493,46 @@ test('verified reads belong to this exact task, failed proof is visible and owne
   }
   finish(tick(2), 'Everything worked.')
   assert.equal(read().outcome.level, 'unverified')
+})
+
+test('owner ratings follow an exact report, enforce revisions across undo and never become a preference', async (t) => {
+  const { p, id, ref, read, tick, finish } = setup(t)
+  assert.equal(read().usefulness, null)
+  const task = tick()
+  assert.equal(read().usefulness, null)
+  const event = finish(task, 'A new signal.')!
+  const report = read().usefulness!.report
+  const req = { task, report, expected: null, verdict: 'missed', reason: null }
+  const rate = (changes: Record<string, unknown> = {}) =>
+    reviewDelivery(p, { ...ref, usefulness: { ...req, ...changes } })
+  assert.throws(() => rate({ reason: 'decision' }))
+  assert.throws(() => rate({ reason: 'private details' }))
+  assert.throws(() => rate({ verdict: 'maybe' }))
+  assert.throws(() => reviewDelivery(p, { ...ref, routine: randomUUID(), usefulness: req }))
+  assert.throws(() => reviewDelivery(p, { ...ref, source: randomUUID(), usefulness: req }))
+  const saved = rate()
+  assert.deepEqual(rate(), saved)
+  assert.equal(previousDeliveryReview(p, id, 2), undefined)
+  await assert.rejects(packQuery(p, 'select * from routine_usefulness'))
+  assert.throws(() => rate({ reason: 'proof' }), /rating changed/)
+  const why = rate({ reason: 'proof', expected: read().usefulness!.revision })
+  assert.deepEqual(why, read().usefulness)
+  assert.equal(workshopDeliverables([p], {}).ratings![0].reason, 'proof')
+  assert.deepEqual(workshopDeliverables([p], {}, Date.now() + 31 * day).ratings, [])
+  const revision = read().usefulness!.revision
+  const clear = rate({ verdict: null, expected: revision })
+  assert.deepEqual(rate({ verdict: null, expected: revision }), clear)
+  assert.deepEqual(workshopDeliverables([p], {}).ratings, [])
+  assert.throws(() => rate(), /rating changed/)
+  const afterUndo = read().usefulness!.revision
+  const later = tick(1)
+  finish(later)
+  assert.equal(read().usefulness, null)
+  assert.throws(() => rate({ task: later }))
+  rate({ verdict: 'useful', expected: afterUndo })
+  assert.equal(workshopDeliverables([p], ref).items[1].usefulness?.verdict, 'useful')
+  p.run('update events set body=? where id=?', JSON.stringify({ text: 'Replacement report.' }), event)
+  assert.deepEqual(workshopDeliverables([p], {}).ratings, [])
+  assert.equal(workshopDeliverables([p], ref).items[1].usefulness?.verdict, null)
+  assert.throws(() => rate({ expected: afterUndo }), /report changed/)
 })

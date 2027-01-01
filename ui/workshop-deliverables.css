@@ -75,3 +75,35 @@
 @container shop (min-width:761px) {
   .shop.wd:has(.wd-signals) .wd-body {height:max(375px,calc(100dvh - 302px))}
 }
+.wd [data-grade=useful] {--grade:light-dark(#087354,#77daba)}
+.wd [data-grade=missed] {--grade:light-dark(#984800,#ffc27d)}
+.wd .wd-meta [data-grade],.wd-ratings [data-grade] {color:var(--grade);font-weight:600}
+.wd-ratings,.wd-ratings summary,.wd-rating>div {display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--shop-soft);font-size:13px}
+.wd-ratings {padding:0 4px;justify-content:space-between;align-items:baseline}
+.wd-ratings details {flex:1 1 270px;min-width:0}
+.wd-ratings summary {cursor:pointer;list-style:none;padding:4px 0}
+.wd-ratings summary strong,.wd-rating strong {font-weight:620;color:var(--ink)}
+.wd-ratings details[open] summary svg:first-child {transform:rotate(90deg)}
+.shop.wd :is(.wd-ratings,.wd-rating) .wd-link {display:inline-flex;align-items:center;gap:4px;text-decoration:none;font-size:13px;font-weight:580}
+.shop.wd :is(.wd-ratings,.wd-rating) .wd-link:hover {text-decoration:underline}
+.wd-rating-history {max-height:30dvh;overflow:auto;padding-right:4px}
+.panel .wd-rating-history p {font-size:13px;margin:6px 0}
+.shop.wd .wd-rated-run {display:grid;grid-template-columns:1fr 1.6fr 1fr auto auto;gap:9px;align-items:center;width:100%;text-align:left;padding:9px 5px;border-top:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+.shop.wd .wd-rated-run:hover {background:var(--shop-tint)}
+.wd-rating-history .wd-link {margin-bottom:8px}
+.wd-rating {margin:12px 0 15px}
+.wd-rating>div {gap:6px}
+.wd-rating strong {margin-right:4px}
+.wd-rating .wd-why,.wd-rating .wd-link {margin-top:7px}
+.shop.wd .wd-rating div button {display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:13px;font-weight:550;color:var(--ink)}
+.shop.wd .wd-rating div button.wd-undo {color:var(--shop-soft);border-color:transparent}
+.shop.wd .wd-rating .wd-why button {font-size:12px;padding:4px 7px}
+.shop.wd .wd-rating div button:is([aria-pressed=true],:enabled:hover) {color:var(--grade,var(--shop-accent));border-color:currentColor;background:color-mix(in srgb,currentColor 8%,transparent)}
+@container shop (min-width:761px) {
+  .shop.wd:has(.wd-ratings) .wd-body {height:max(375px,calc(100dvh - 342px))}
+}
+@container shop (max-width:760px) {
+  .shop.wd .wd-rated-run {grid-template-columns:1fr 1fr}
+  .wd-rated-run svg {display:none}
+}
+.wd-rated-run small {display:block;color:var(--shop-soft);font-size:12px}

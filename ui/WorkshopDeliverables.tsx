@@ -20,6 +20,8 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Deliverable } from '../runtime/workshop/deliverables'
 import { deliveryFocus, type DeliveryFocus } from '../runtime/routine-review'
+import type { RatingHistory, Usefulness } from '../runtime/routine-usefulness'
+import { ReportRating, RatingBar, type RateReport } from './WorkshopUsefulness'
 import { api } from './api'
 import { startVisibleRefresh } from './visible-interval'
 import './workshop-deliverables.css'
@@ -196,17 +198,23 @@ function Result({ row, previous }: { row: Deliverable; previous?: Deliverable })
   )
 }
 
-type Results = { items: Deliverable[]; more: boolean }
+type Results = { items: Deliverable[]; more: boolean; ratings?: RatingHistory[] }
 function Reader({
   pack,
   selected,
   checking,
+  slot,
+  latest,
+  refreshRatings,
   back,
   refresh,
 }: {
   pack: string
   selected: Deliverable
   checking: boolean
+  slot?: number
+  latest: () => void
+  refreshRatings: () => void
   back: () => void
   refresh: () => void
 }) {
@@ -225,7 +233,7 @@ function Reader({
       const items: Deliverable[] = []
       let more = true
       for (let i = 0; i < pages && more; i++) {
-        const before = items.at(-1)?.slot
+        const before = items.at(-1)?.slot ?? (slot ? slot + 1 : undefined)
         const batch: Results = await api.command('workshopDeliverables', {
           pack,
           source,
@@ -233,6 +241,7 @@ function Reader({
           ...(before && { before }),
         })
         if (!live) return
+        if (!i && slot && batch.items[0]?.slot !== slot) throw Error('Run no longer available.')
         items.push(...batch.items)
         more = batch.more && !!batch.items.length
       }
@@ -253,11 +262,39 @@ function Reader({
     return () => {
       live = false
     }
-  }, [pack, selected, source, routine, attempt, pages])
-  const row = data?.items[0]
+  }, [pack, selected, source, routine, attempt, pages, slot])
   // Discard the rendered history as soon as a poll starts. Preserve the open
   // disclosure controls so that an older withdrawal can be shown in place.
   const currentHistory = !checking && !loading && data?.verified === selected
+  const row = slot && !currentHistory ? undefined : data?.items[0]
+  const rate: RateReport = async (item, verdict, reason) => {
+    const grade = item.usefulness
+    if (!grade || busy) return
+    setBusy(true)
+    try {
+      const saved: Usefulness = await api.command('workshopDeliveryReview', {
+        pack,
+        source,
+        routine,
+        usefulness: { task: item.task, report: grade.report, expected: grade.revision, verdict, reason },
+      })
+      setData(
+        (d) =>
+          d && {
+            ...d,
+            items: d.items.map((x) =>
+              x.task === item.task && x.usefulness?.report === grade.report ? { ...x, usefulness: saved } : x,
+            ),
+          },
+      )
+      setFailed('')
+      refreshRatings()
+    } catch {
+      setFailed('Couldn’t confirm the rating. Reload to check it.')
+    } finally {
+      setBusy(false)
+    }
+  }
   const save = async (focus: DeliveryFocus) => {
     if (!row || busy) return
     setBusy(true)
@@ -289,6 +326,11 @@ function Reader({
         <strong>{selected.wolf}</strong> · {selected.pack}
       </div>
       <h2>{selected.title}</h2>
+      {!!slot && (
+        <button className="wd-link" onClick={latest}>
+          <ArrowLeft size={14} /> Back to latest report
+        </button>
+      )}
       {!row && !failed && <p role="status">Opening report…</p>}
       {failed && (
         <p role="alert">
@@ -300,16 +342,21 @@ function Reader({
       )}
       {row && data && (
         <>
-          <div className="wd-next">
-            <Clock3 size={14} />
-            {row.ended
-              ? 'Ended'
-              : row.paused
-                ? 'Paused'
-                : row.overdue
-                  ? 'Overdue · ' + time(row.due)
-                  : 'Next run · ' + time(row.due)}
-          </div>
+          {!slot && (
+            <div className="wd-next">
+              <Clock3 size={14} />
+              {row.ended
+                ? 'Ended'
+                : row.paused
+                  ? 'Paused'
+                  : row.overdue
+                    ? 'Overdue · ' + time(row.due)
+                    : 'Next run · ' + time(row.due)}
+            </div>
+          )}
+          {currentHistory && (
+            <ReportRating row={row} disabled={busy || !!failed} rate={rate} suggest={(f) => void save(f)} />
+          )}
           <Result row={row} previous={currentHistory ? data.items[1] : undefined} />
           {row.fromBaseline && row.baseline && (
             <>
@@ -358,8 +405,16 @@ function Reader({
                 <ChevronRight size={15} /> {time(item.scheduled)} · {currentHistory ? item.kind : 'Checking access…'}
                 {currentHistory && item.outcome && ' · ' + item.outcome.label}
                 {currentHistory && item.review && ' · Reviewed'}
+                {currentHistory &&
+                  item.usefulness?.verdict &&
+                  (item.usefulness.verdict === 'useful' ? ' · Useful' : ' · Missed')}
               </summary>
-              {currentHistory && <Result row={item} />}
+              {currentHistory && (
+                <>
+                  <ReportRating row={item} disabled={busy || !!failed} rate={rate} />
+                  <Result row={item} />
+                </>
+              )}
             </details>
           ))}
           {data.more && (
@@ -386,7 +441,14 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
   const [source, scope] = useState('')
   const [filter, show] = useState('All')
   const [level, inspect] = useState<Level | null>(null)
-  const [selected, select] = useState('')
+  const [selected, setSelected] = useState('')
+  const [target, setTarget] = useState<number>()
+  const [ratings, setRatings] = useState<RatingHistory[]>([])
+  const [gradeRefresh, reloadGrades] = useState(0)
+  function select(value: string, slot?: number) {
+    setSelected(value)
+    setTarget(slot)
+  }
   const [refresh, reload] = useState(0)
   const [failed, setFailed] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -402,6 +464,7 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
             if (current()) {
               setChecking(false)
               setRows(result.items)
+              setRatings(result.ratings ?? [])
               setFailed(false)
             }
           } catch {
@@ -414,7 +477,7 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
         30000,
         { refreshOnWake: true },
       ),
-    [pack, ended, refresh],
+    [pack, ended, refresh, gradeRefresh],
   )
   const options = new Map(rows?.map((row) => [row.source, row.pack]))
   const matches = (rows ?? []).filter(
@@ -440,7 +503,7 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
     'Needs attention': active.filter(flag),
     Quiet: active.filter((row) => row.kind === 'Quiet brief'),
     Upcoming: active.filter((row) => row.kind === 'Upcoming'),
-    Reviewed: active.filter((row) => row.review || row.applied),
+    Reviewed: active.filter((row) => row.review || row.applied || row.usefulness?.verdict),
     Paused: matches.filter((row) => row.paused),
     Ended: ended ? matches : [],
   }
@@ -537,6 +600,15 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
           })}
         </div>
       )}
+      {rows && (
+        <RatingBar
+          rows={visible}
+          ratings={ratings}
+          checking={checking}
+          selected={selected}
+          onPick={(row, slot) => select(key(row), slot === row.slot ? undefined : slot)}
+        />
+      )}
       {failed ? (
         <p role="alert">
           Couldn’t load deliverables.{' '}
@@ -567,6 +639,11 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
                   <span className="wd-meta">
                     <Icon size={15} data-warn={warn || undefined} />
                     <strong>{row.wolf}</strong> · {row.pack}
+                    {!checking && row.usefulness?.verdict && (
+                      <small data-grade={row.usefulness.verdict}>
+                        {row.usefulness.verdict === 'useful' ? 'Useful' : 'Missed'}
+                      </small>
+                    )}
                     <time>{time(row.scheduled ?? row.due)}</time>
                   </span>
                   <b>{row.title}</b>
@@ -593,9 +670,13 @@ export function WorkshopDeliverables({ pack, back }: { pack: string; back: () =>
           </div>
           <Reader
             checking={checking}
+            slot={reading ? target : undefined}
+            latest={() => select(key(current))}
+            refreshRatings={() => reloadGrades((n) => n + 1)}
             key={[
               key(current),
               current.artifact,
+              reading ? target : undefined,
               current.review?.revision,
               current.baseline?.at,
               current.historical,

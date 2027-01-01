@@ -7,6 +7,13 @@ import { pageLinks } from '../pages.ts'
 import { deliveryFocus, type DeliveryFocus } from '../routine-review.ts'
 import { historicalRoutineAvailable } from './routine-history.ts'
 import { routineOutcome } from './routine-outcome.ts'
+import {
+  reasonsFor,
+  usefulnessReasons,
+  type Reason,
+  type RatingHistory,
+  type Usefulness,
+} from '../routine-usefulness.ts'
 import { personalReply } from '../reply-samples.ts'
 
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
@@ -20,6 +27,18 @@ const rating = reference.extend({
   expected: z.uuid().nullable(),
   focus: z.enum(Object.keys(deliveryFocus) as DeliveryFocus[]).nullable(),
 })
+const reportRating = z
+  .strictObject({
+    task: z.uuid(),
+    report: z.string().length(64),
+    expected: z.uuid().nullable(),
+    verdict: z.enum(['useful', 'missed']).nullable(),
+    reason: z.enum(Object.keys(usefulnessReasons) as Reason[]).nullable(),
+  })
+  .refine(
+    ({ verdict, reason }) => !reason || (verdict && reasonsFor[verdict].some((option) => option === reason)),
+    'Choose a reason for this rating.',
+  )
 const startingReport = reference.extend({
   member: z.uuid(),
   instructionHash: z.string().length(64),
@@ -38,9 +57,17 @@ function sourcePacks(packs: Pack[], id: string) {
 function deliveries(
   p: Pack,
   now: number,
-  options: { routine?: string; before?: number; ended?: boolean; detail?: boolean; packs?: Pack[] } = {},
+  options: {
+    routine?: string
+    before?: number
+    ended?: boolean
+    detail?: boolean
+    packs?: Pack[]
+    task?: string
+    ratedSince?: number
+  } = {},
 ) {
-  const { routine, before, ended, detail } = options
+  const { routine, before, ended, detail, task, ratedSince } = options
   const comparing = p.rows("select 1 from sqlite_master where type='table' and name='model_evaluation_records'").length
   const rows = p.rows(
     `select r.id,r.member,r.thread,r.instruction,n.title,den.den,a.name wolf,pack.name pack,
@@ -55,7 +82,8 @@ function deliveries(
       gap.first_slot,gap.last_slot,gap.first_due,gap.interval_ms,
       tail.first_slot tail_start,tail.last_slot tail_end,tail.first_due tail_due,tail.interval_ms tail_interval,
       b.changed,b.codex,reply.id event,reply.body,
-      page.token,page.title page_title,page.published,
+      page.token,page.title page_title,page.body page_body,
+      u.report rated_report,u.revision rating_revision,u.verdict,u.reason rating_reason,u.at rated_at,
       v.revision,v.focus,v.artifact reviewed,
       base.at baselineAt,base.report,
       (select json_extract(s.manifest,'$.routineReview') from segments s where s.task=t.id and
@@ -77,12 +105,13 @@ function deliveries(
       left join routine_titles n on n.routine=r.id
       left join den_routines den on den.routine=r.id
       left join chat_routine_controls c on c.routine=r.id
-      left join chat_routine_ticks x on x.routine=r.id ${detail ? '' : 'and x.slot=(select max(slot) from chat_routine_ticks where routine=r.id)'}
+      left join chat_routine_ticks x on x.routine=r.id ${detail || task || ratedSince !== undefined ? '' : 'and x.slot=(select max(slot) from chat_routine_ticks where routine=r.id)'}
       left join chat_routine_tick_schedule d on d.task=x.task
       left join tasks t on t.id=x.task and t.thread=r.thread and t.owner=r.member
       left join routine_missed_slots gap on gap.routine=r.id and gap.last_slot=x.slot-1 and gap.final=0
       left join routine_missed_slots tail on tail.routine=r.id and tail.final=1 and (x.slot=tail.first_slot-1 or x.slot is null)
       left join work_brief_runs b on b.task=t.id
+      left join routine_usefulness u on u.task=x.task
       left join routine_delivery_reviews v on v.routine=r.id and v.slot=coalesce(x.slot,0)
       left join routine_baselines base on base.routine=r.id
       left join events reply on reply.id=(select e.id from events e ${personalReply}
@@ -101,9 +130,13 @@ function deliveries(
       and not exists(select 1 from work_watches w where w.routine=r.id)
       ${routine ? 'and r.id=?' : 'and (r.stopped or (r.next_at is null and c.paused_next is null))=?'}
       ${before ? 'and x.slot<?' : ''}
+      ${task ? 'and x.task=?' : ''}
+      ${ratedSince !== undefined ? 'and u.verdict is not null and u.at between ? and ?' : ''}
       ${detail ? 'order by x.slot desc limit ' + (pageSize + 1) : ''}`,
     routine ?? Number(!!ended),
     ...(before ? [before] : []),
+    ...(task ? [task] : []),
+    ...(ratedSince !== undefined ? [ratedSince, now] : []),
   )
   return rows.map((r) => {
     const title =
@@ -141,7 +174,7 @@ function deliveries(
     }
     const kind = resultKind()
     const fromBaseline = (!r.task || restricted) && !!r.report
-    const artifact = fromBaseline
+    const legacyArtifact = fromBaseline
       ? digest([r.id, r.task, r.baselineAt, r.report])
       : digest([
           r.task,
@@ -155,6 +188,35 @@ function deliveries(
           r.slack_state,
           ...(slackPage ? [slackPage] : []),
         ])
+    // Only the report itself identifies an owner rating. Delivery receipts
+    // and supporting evidence can continue to arrive after it was read.
+    let usefulness: Usefulness | null = null
+    if (complete && !restricted && (content.trim() || page)) {
+      const report = digest([
+        p.id,
+        r.id,
+        r.member,
+        r.task,
+        r.event,
+        reply,
+        body?.ownerPage,
+        brief,
+        r.token,
+        r.page_body,
+      ])
+      const match = r.rated_report === report
+      usefulness = {
+        report,
+        revision: match ? r.rating_revision : null,
+        verdict: match ? r.verdict : null,
+        reason: match ? r.rating_reason : null,
+        at: match && r.verdict ? r.rated_at : null,
+      }
+    }
+    // New preferences use the same report identity as ratings so a late
+    // confirmation cannot erase an instruction that reached the next run.
+    // Still recognize earlier preferences on their original fingerprint.
+    const artifact = usefulness?.report ?? legacyArtifact
     const applied = r.applied ? JSON.parse(r.applied) : null
     const leading = r.first_slot == null ? Number(r.skipped ?? 0) : r.last_slot - r.first_slot + 1
     const trailing = r.tail_start == null ? 0 : r.tail_end - r.tail_start + 1
@@ -231,11 +293,12 @@ function deliveries(
       baseline,
       artifact,
       reviewable,
+      usefulness,
       content: detail ? content : content.slice(0, 240),
       page: detail ? page : null,
       slackPage: detail ? slackPage : null,
       review:
-        r.revision && r.reviewed === artifact
+        r.revision && (r.reviewed === artifact || r.reviewed === legacyArtifact)
           ? { revision: String(r.revision), focus: r.focus as DeliveryFocus }
           : null,
       applied:
@@ -273,6 +336,68 @@ export function previousDeliveryReview(p: Pack, routine: string, slot: number) {
 
 export type Deliverable = ReturnType<typeof deliveries>[number]
 
+// Re-read the same visible results used by the reader. A replaced, hidden
+// or revoked report must also disappear from the owner's counts.
+function recentRatings(p: Pack, now: number, ended: boolean): RatingHistory[] {
+  const ratedSince = now - 30 * 86_400_000
+  if (
+    !p.rows(
+      'select 1 from routine_usefulness where verdict is not null and at between ? and ? limit 1',
+      ratedSince,
+      now,
+    ).length
+  )
+    return []
+  const rated = deliveries(p, now, { ended, ratedSince })
+  // The receiving segment is the record of what actually ran. A legacy
+  // preference's receipt-dependent fingerprint can change afterwards.
+  // Match its exact revision and task, then require both report identities
+  // and their ratings to be current. This never changes prompt eligibility.
+  const byTask = new Map(rated.map((row) => [row.task, row]))
+  const preferences = new Map(
+    p
+      .rows(
+        `select v.revision,v.focus,v.task,v.routine,v.slot from routine_delivery_reviews v
+     join routine_usefulness u on u.task=v.task where u.verdict is not null and u.at between ? and ?`,
+        ratedSince,
+        now,
+      )
+      .map((v) => [v.revision, v]),
+  )
+  return rated.flatMap((row) => {
+    const grade = row.usefulness
+    if (!grade?.verdict || !grade.at || !row.slot) return []
+    const preference = row.applied && preferences.get(row.applied.revision)
+    const before = preference && byTask.get(preference.task)
+    const prior =
+      before &&
+      row.applied &&
+      before.routine === row.routine &&
+      before.slot === row.applied.slot &&
+      preference.routine === row.routine &&
+      preference.slot === before.slot &&
+      preference.focus === row.applied.focus &&
+      before.slot < row.slot &&
+      before.usefulness?.verdict &&
+      before.usefulness.at != null &&
+      row.scheduled != null &&
+      before.usefulness.at <= row.scheduled
+        ? { verdict: before.usefulness.verdict, slot: before.slot, focus: row.applied.focus }
+        : null
+    return [
+      {
+        source: p.id,
+        routine: row.routine,
+        slot: row.slot,
+        at: grade.at,
+        verdict: grade.verdict,
+        reason: grade.reason,
+        prior,
+      },
+    ]
+  })
+}
+
 export function workshopDeliverables(packs: Pack[], args: Record<string, unknown>, now = Date.now()) {
   if (args.routine !== undefined) {
     const req = history.parse(args)
@@ -287,7 +412,7 @@ export function workshopDeliverables(packs: Pack[], args: Record<string, unknown
       (a.due ?? Infinity) - (b.due ?? Infinity) ||
       a.routine.localeCompare(b.routine),
   )
-  return { items, more: false }
+  return { items, more: false, ratings: packs.flatMap((p) => recentRatings(p, now, args.ended === true)) }
 }
 
 export function reviewDelivery(p: Pack, args: Record<string, unknown>) {
@@ -295,6 +420,34 @@ export function reviewDelivery(p: Pack, args: Record<string, unknown>) {
     const { source, routine } = reference.parse(args)
     if (source !== p.id) throw Error('Choose the source Pack.')
     const now = Date.now()
+    if (args.usefulness !== undefined) {
+      const request = reportRating.parse(args.usefulness)
+      const current = deliveries(p, now, { routine, task: request.task })[0]?.usefulness
+      if (!current || current.report !== request.report)
+        throw Error('This report changed or is no longer available. Refresh to check it.')
+      if (current.verdict === request.verdict && current.reason === request.reason) return current
+      if (current.revision !== request.expected)
+        throw Error('The rating changed on another device. Refresh before rating again.')
+      const revision = randomUUID()
+      const at = current.verdict === request.verdict && current.at ? current.at : now
+      p.run(
+        `insert into routine_usefulness(task,report,revision,verdict,reason,at) values(?,?,?,?,?,?)
+        on conflict(task) do update set report=excluded.report,revision=excluded.revision,verdict=excluded.verdict,reason=excluded.reason,at=excluded.at`,
+        request.task,
+        current.report,
+        revision,
+        request.verdict,
+        request.reason,
+        at,
+      )
+      return {
+        report: current.report,
+        revision,
+        verdict: request.verdict,
+        reason: request.reason,
+        at: request.verdict ? at : null,
+      }
+    }
     const item = deliveries(p, now, { routine })[0]
     if (!item || item.ended) throw Error('This routine is no longer active.')
     if (args.baseline === true) {
