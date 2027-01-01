@@ -1,5 +1,6 @@
 // Exercise the owner's review and release controls. Simulate only the model's tool choices.
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -27,11 +28,18 @@ const thread = pack.agent('Rivet', 'Desktop engineer', 'R', {
   model: 'fixture',
 })
 const member = pack.one('select owner from threads where id=?', thread).owner
-const task = pack.message(thread, 'Check the caption on a sent PNG.', true)
+for (let i=0;i<9;i++) {
+  pack.event(thread,null,'owner','text',{text:'What should I check in build '+i+'?', peopleOwner:1})
+}
+const personal=(text:string)=>pack.message(thread,text,true,undefined,false,undefined,undefined,undefined,{peopleOwner:true})
+const task = personal('Check the caption on a sent PNG.')
 const evidence = pack.event(thread, task, member, 'text', {
   text: 'The image loaded. The caption was obscured.',
 })
 pack.run("update tasks set state='completed' where id=?", task)
+const secondDM=personal('Did tapping work?')
+pack.event(thread,secondDM,member,'text',{text:'The tap worked.'})
+pack.run("update tasks set state='completed' where id=?",secondDM)
 const firstAt = Date.now() - 9 * 86400000
 const interval = 14 * 86400000
 const start=firstAt-10*interval
@@ -57,6 +65,21 @@ pack.run("update tasks set state='waiting_for_event' where id=?",pending)
 dispatchChatRoutine(pack,Date.now(),stalled.id)
 pack.run('update pack set paused=1')
 pack.db.close()
+const previews:string[]=[]
+const provider=createServer(async(req,res)=>{
+  res.setHeader('content-type','application/json')
+  if(req.url==='/api/tags') return res.end(JSON.stringify({models:[{name:'fixture'}]}))
+  if(req.url==='/api/show') return res.end(JSON.stringify({capabilities:['completion','tools']}))
+  let body=''
+  for await (const chunk of req)body+=chunk
+  const messages=JSON.parse(body||'{}').messages
+  const direct=messages?.[0]?.content.includes('In DMs, answer my question first.')
+  previews.push(direct?'draft':'saved')
+  const text=direct?'Test the caption first.':'I would start by checking the caption.'
+  res.end(JSON.stringify({choices:[{message:{role:'assistant',content:JSON.stringify({action:'reply',text})}}]}))
+})
+await new Promise<void>(ready=>provider.listen(0,'127.0.0.1',ready))
+provider.unref()
 const launch = () =>
   _electron.launch({
     args: [resolve('.')],
@@ -64,6 +87,7 @@ const launch = () =>
       HOME: process.env.HOME!,
       PATH: process.env.PATH!,
       WOLFPACK_PROFILE: dir,
+      WOLFPACK_OLLAMA_URL:'http://127.0.0.1:'+(provider.address() as {port:number}).port,
       WOLFPACK_NODE: process.execPath,
       WOLFPACK_TEST_WINDOW: 'hidden',
     },
@@ -256,6 +280,8 @@ try {
   await capture('audit')
   await control('Review replies').click()
   const tunerReply=blueprints.locator('.wt-replies article').filter({hasText:'The image loaded.'})
+  await expect(tunerReply).toContainText('Check the caption on a sent PNG.')
+  await expect(blueprints.locator('.wt-replies')).not.toContainText('The fixture arrived.')
   const nailed=tunerReply.getByRole('button',{name:'Nailed it'})
   await nailed.click()
   await expect(nailed).toHaveAttribute('aria-pressed','true')
@@ -268,7 +294,7 @@ try {
   await tunerReply.getByRole('button',{name:'Undo rating'}).click()
   await expect(nailed).toHaveAttribute('aria-pressed','false')
   const replies=blueprints.locator('.wt-replies article')
-  for (const text of ['The image loaded.', 'The fixture arrived.']) {
+  for (const text of ['The image loaded.', 'The tap worked.']) {
     const missed=replies.filter({hasText:text}).getByRole('button',{name:'Missed it'})
     await missed.click()
     await expect(missed).toHaveAttribute('aria-pressed','true')
@@ -279,13 +305,13 @@ try {
   await expect(blueprints.getByLabel('Role instructions',{exact:true})).toHaveValue(/Before closing a task/)
   await control('Cancel').click()
   await control('Review replies').click()
-  for (const text of ['The image loaded.', 'The fixture arrived.']) {
+  for (const text of ['The image loaded.', 'The tap worked.']) {
     const undo=replies.filter({hasText:text}).getByRole('button',{name:'Undo rating'})
     await undo.click()
     await expect(undo).toHaveCount(0)
   }
   await control('Blueprint').click()
-  await control('Edit wolf').click()
+  await control('Test DMs').click()
   const role=blueprints.getByLabel('Role instructions',{exact:true})
   const original=await role.inputValue()
   assert.equal(original,'Desktop engineer')
@@ -293,9 +319,24 @@ try {
   await blueprints.getByRole('button',{name:'Creative',exact:true}).click()
   await expect(blueprints.getByRole('button',{name:/Analogy/})).toBeVisible()
   await blueprints.getByRole('button',{name:'Voice',exact:true}).click()
-  await blueprints.getByRole('button',{name:/Direct.*Lead with the answer/}).click()
+  await blueprints.getByRole('button',{name:/Personal DM.*answer my question first/}).click()
   const updated=await role.inputValue()
   assert.notEqual(updated,original)
+  const preview=blueprints.getByRole('region',{name:'DM preview'})
+  await preview.getByRole('button',{name:'Recent DMs'}).click()
+  await expect(preview).toContainText('Did tapping work?')
+  assert.equal(previews.length,0)
+  await preview.getByRole('button',{name:'Replay last 10'}).click()
+  await expect(preview.getByRole('status')).toHaveText('10 tested',{timeout:30000})
+  assert.deepEqual(previews,Array(10).fill(['saved','draft']).flat())
+  await preview.getByRole('button',{name:'Message 2',exact:true}).click()
+  await expect(preview).toContainText('Check the caption on a sent PNG.')
+  await expect(preview).toContainText('I would start by checking the caption.')
+  await expect(preview).toContainText('Test the caption first.')
+  await capture('preview')
+  await role.fill(original)
+  await expect(preview).not.toContainText('Test the caption first.')
+  await role.fill(updated)
   const reason='Lead with the result on desktop checks'
   await blueprints.getByPlaceholder('For example, fewer repeat questions on release checks').fill(reason)
   await control('Review changes').click()
@@ -533,6 +574,7 @@ try {
     'Workshop creation, tuner filtering, reply ratings, trait preview, edit reviews, Blueprint trait save and restore, scoped consent, review tools, restart, proposal approval, Pack discovery, disabling and activity passed.',
   )
 } finally {
+  provider.close()
   await app.close().catch(() => {})
   rmSync(dir, { recursive: true, force: true })
 }

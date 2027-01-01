@@ -48,6 +48,17 @@ export function chiefOfStaffFields(lead: { alpha?: { member: string; name: strin
     : lead.second.member === member ? { chief_of_staff_for: lead.alpha.name } : {}
 }
 
+export function roleInstructions(agent: Record<string, string>) {
+  return [
+    agent.role,
+    agent.description && agent.description !== agent.role && agent.description,
+    agent.ownership && 'Responsibilities\n' + agent.ownership,
+    agent.dayToDay && 'Day to day\n' + agent.dayToDay,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 export function instructions(
   fields: Record<string, string>,
   role: string,

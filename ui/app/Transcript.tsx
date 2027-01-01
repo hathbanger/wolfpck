@@ -2,6 +2,8 @@ import './chat-reading.css'
 import { atTranscriptEnd, followsAfterScroll } from '../transcript-scroll'
 import { CouncilWelcome } from '../CouncilDetails'
 import { AgentProfilePreview } from '../AgentProfilePreview'
+import { WateringActivity } from '../WateringActivity'
+import type { Row } from '../cards'
 import { ArrowUpRight } from 'lucide-react'
 import { Button } from '../Button'
 import type { ShellState } from './useShell'
@@ -64,6 +66,36 @@ export function Transcript({
   const { operatorLaneSlot } = lanes
   const { visibleStart, olderHistory } = pages
   const { pinHistory, finishTranscriptJump, loadEarlierMessages, revealEarlierNearStart } = paging
+  const render = (slot: Row, visibleIndex: number) =>
+    transcriptEntry({
+      shell,
+      gate,
+      overlays,
+      view,
+      compose,
+      navigation,
+      links,
+      actions,
+      sittings,
+      talk,
+      work,
+      lineup,
+      folding,
+      lanes,
+      pages,
+      agentApps,
+      forwarding,
+      paging,
+      sender,
+      progress,
+      decisions,
+      relays,
+      visibleIndex,
+      slot,
+      agent,
+      data,
+      ch,
+    })
   return (
     <div
       key={thread}
@@ -97,6 +129,13 @@ export function Transcript({
         if (movingUp) revealEarlierNearStart(el)
       }}
     >
+      <WateringActivity
+        groups={lanes.watering.groups}
+        render={render}
+        view={view}
+        start={visibleStart}
+        thread={thread}
+      />
       {timeline.length === 0 &&
         (council ? (
           <CouncilWelcome
@@ -118,39 +157,13 @@ export function Transcript({
           Load earlier messages
         </Button>
       )}
-      {chatTimeline.slice(visibleStart).map((slot, visibleIndex) =>
-        operatorLaneSlot(slot, visibleIndex === 0, () => {
-          return transcriptEntry({
-            shell,
-            gate,
-            overlays,
-            view,
-            compose,
-            navigation,
-            links,
-            actions,
-            sittings,
-            talk,
-            work,
-            lineup,
-            folding,
-            lanes,
-            pages,
-            agentApps,
-            forwarding,
-            paging,
-            sender,
-            progress,
-            decisions,
-            relays,
-            visibleIndex,
-            slot,
-            agent,
-            data,
-            ch,
-          })
-        }),
-      )}
+      {chatTimeline
+        .slice(visibleStart)
+        .map((slot, visibleIndex) =>
+          lanes.watering.byEvent.has(slot.id)
+            ? null
+            : operatorLaneSlot(slot, visibleIndex === 0, () => render(slot, visibleIndex)),
+        )}
       <TranscriptTail
         shell={shell}
         view={view}

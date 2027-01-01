@@ -225,7 +225,11 @@ test('the tuner counts each settled job once in its own rolling week and separat
 })
 test('the owner can rate a visible reply from Workshop, with the same verdict in chat', async (t) => {
   const { rt, w, p, id, thread, other } = setup(t)
-  const event = p.event(thread, null, id, 'text', { text: 'Private result' })
+  const task = p.message(thread, 'Check the result', true, undefined, false, undefined, undefined, undefined, {
+    peopleOwner: true,
+  })
+  const event = p.event(thread, task, id, 'text', { text: 'Private result' })
+  p.run("update tasks set state='completed' where id=?", task)
   const args = { member: id, source: p.id, thread, event, target: 'reply', expected: null, verdict: 'nailed' }
   const rate = (o = {}) => packCommands(rt, w, 'workshopBlueprintFeedback', { ...args, ...o })
   for (const name of ['workshopBlueprintReplies', 'workshopBlueprintFeedback']) {
@@ -333,4 +337,122 @@ test('the tuner distinguishes a missing update from idle time and suggests trait
   assert.equal(upgrades(wolf, { ...profile, role: 'x'.repeat(3990) })[0].target, 'replies')
   assert.equal(upgrades({ ...wolf, review: 'worse' }, profile)[0].target, 'history')
   assert.deepEqual(read().profile, profile)
+})
+test('Review replies only pairs personal requests with the latest answer, before visibility and limits', async (t) => {
+  const { p, id, thread, w, rt } = setup(t)
+  const ask = (text: string) =>
+    p.message(thread, text, true, undefined, false, undefined, undefined, undefined, { peopleOwner: true })
+  const direct = ask('What changed?')
+  const event = p.event(thread, direct, id, 'text', { text: 'The patch landed.' })
+  const opts = { member: id, source: p.id, connectedOwner: true }
+  p.run("update tasks set state='running' where id=?", direct)
+  assert.deepEqual(await packCommands(rt, w, 'workshopBlueprintReplies', opts), [])
+  await assert.rejects(
+    packCommands(rt, w, 'workshopBlueprintFeedback', {
+      ...opts,
+      thread,
+      event,
+      target: 'reply',
+      expected: null,
+      verdict: 'nailed',
+    }),
+  )
+  assert.equal(p.one('select count(*) n from reply_feedback').n, 0)
+  p.run("update tasks set state='completed' where id=?", direct)
+  const turn = p.event(thread, null, 'owner', 'text', { text: 'Hello', peopleOwner: 1 })
+  const fast = p.event(thread, null, id, 'text', { text: 'Hi', conversationTurn: turn })
+  const hidden = ask('Try both')
+  p.event(thread, hidden, id, 'text', { text: 'I tried one.' })
+  const withdrawn = p.event(thread, hidden, id, 'text', { text: 'I tried two.' })
+  p.run('insert into hidden_messages(event) values(?)', withdrawn)
+  const privateAsk = ask('Keep this private')
+  p.run("insert into hidden_messages(event) select id from events where task=? and author='owner'", privateAsk)
+  p.event(thread, privateAsk, id, 'text', { text: 'Hidden source' })
+  p.event(thread, ask('Make a plan'), id, 'text', { text: 'Working', acknowledgment: true })
+  p.event(thread, ask('Ask the team'), id, 'text', { text: 'Consulting', consultationOpening: 1 })
+  for (let i = 0; i < 12; i++) {
+    const automated = ask('Operator')
+    p.run("update events set body=json_set(body,'$.lane','operator','$.wateringHole',1) where task=?", automated)
+    p.event(thread, automated, id, 'text', { text: 'An internal review' })
+  }
+  p.run("update tasks set state='completed' where thread=?", thread)
+  const replies = await packCommands(rt, w, 'workshopBlueprintReplies', opts)
+  assert.deepEqual(
+    replies.map((r: any) => [r.event, r.question]),
+    [
+      [fast, 'Hello'],
+      [event, 'What changed?'],
+    ],
+  )
+  const prompts = await packCommands(rt, w, 'workshopBlueprintReplies', { ...opts, replay: true })
+  assert(!JSON.stringify(prompts).match(/Operator|Keep this private|Hidden source/))
+})
+test('DM preview runs saved and draft system instructions without sending tasks or changing the profile', async (t) => {
+  const { p, id, thread, w, rt, read, edit, other } = setup(t)
+  const name = 'workshopBlueprintPreview'
+  assert(mayRun('admin', name))
+  assert(!readCommands.has(name))
+  for (const role of ['operator', 'member', 'viewer'] as const) assert(!mayRun(role, name))
+  for (let i = 0; i < 12; i++) p.event(thread, null, 'owner', 'text', { text: 'Question ' + i, peopleOwner: 1 })
+  const scope = { source: p.id, member: id, connectedOwner: true }
+  const list = () => packCommands(rt, w, 'workshopBlueprintReplies', { ...scope, replay: true })
+  const entries = await list()
+  assert.equal(entries.length, 10)
+  assert.equal(entries[0].question, 'Question 11')
+  assert.equal(entries.at(-1).question, 'Question 2')
+  const { revision, changes } = edit('Keep it short. Be kind.')
+  const { id: prompt, version } = entries[0]
+  const input = { ...scope, sample: { id: prompt, version }, changes, revision }
+  const run = (args = {}) => packCommands(rt, w, name, { ...input, ...args })
+  const counts = () =>
+    p.one(
+      'select (select count(*) from events) events,(select count(*) from tasks) tasks,(select count(*) from reply_feedback) ratings',
+    )
+  const before = counts()
+  const models: string[] = []
+  rt.broker = async (op, args) => {
+    assert.equal(op, 'provider')
+    assert.equal(args.member, id)
+    assert.equal(args.pack, p.id)
+    const body = JSON.parse(String(args.body))
+    assert(!body.tools)
+    assert.equal(body.model, 'test')
+    const [system, user] = body.messages
+    assert.match(system.content, /Finch/)
+    assert.equal(JSON.parse(user.content).request, 'Question 11')
+    assert(!user.content.includes('Question 10'))
+    models.push(system.content)
+    return {
+      content: JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ action: 'reply', text: 'Hi there!' }) } }],
+      }),
+    }
+  }
+  await assert.rejects(run({ connectedOwner: false }))
+  await assert.rejects(run({ source: other.id }))
+  await assert.rejects(run({ sample: { id: prompt, version: 'a'.repeat(64) } }))
+  await assert.rejects(run({ revision: '0'.repeat(64) }))
+  await assert.rejects(run({ changes: { role: { base: 'changed', value: 'Edit' } } }))
+  await assert.rejects(run({ changes: { role: { base: read().profile.role, value: '' } } }))
+  await assert.rejects(run({ sample: { text: '  ' } }))
+  assert.equal(models.length, 0)
+  assert.equal((await run({ changes: {} })).text, 'Hi there!')
+  assert.equal((await run()).model, 'test')
+  assert(models[0].includes('Check the issue.'))
+  assert(!models[0].includes('Keep it short. Be kind.'))
+  assert(models[1].includes('Keep it short. Be kind.'))
+  assert(!models[1].includes('Check the issue.'))
+  assert.deepEqual(counts(), before)
+  assert.equal(read().revision, revision)
+  assert.equal(read().history.length, 0)
+  assert.equal(p.one("select count(*) n from model_usage where surface='blueprint-preview'").n, 2)
+  const broker = rt.broker
+  rt.broker = async (op, args) => {
+    const response = await broker(op, args)
+    p.run('insert into hidden_messages(event) values(?)', prompt)
+    return response
+  }
+  await assert.rejects(run(), /changed/)
+  await assert.rejects(run(), /changed/)
+  assert.equal(models.length, 3)
 })

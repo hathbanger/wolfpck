@@ -167,11 +167,11 @@ export function ReplyReviews({ scope, turn }: { scope: ReviewScope; turn: number
   }
   return (
     <section className="wt-replies" aria-label="Rate recent replies">
-      <p>Up to five recent replies from the last seven days. These private ratings also appear in chat.</p>
+      <p>Replies to your own DMs from the last seven days. Your private ratings also appear in chat.</p>
       {error && <p role="alert">{error}</p>}
       {readError && <p role="alert">{readError}</p>}
       {!rows && !readError && <p role="status">Reading replies…</p>}
-      {rows?.length === 0 && <p className="bp-note">No visible replies to rate this week.</p>}
+      {rows?.length === 0 && <p className="bp-note">No personal replies to rate this week.</p>}
       {rows?.map((row) => (
         <article key={row.event}>
           <div className="bp-line bp-note">
@@ -185,6 +185,12 @@ export function ReplyReviews({ scope, turn }: { scope: ReviewScope; turn: number
               </button>
             )}
           </div>
+          {row.question && (
+            <div className="bp-owner">
+              <b>You</b> {row.question}
+              {row.shortened && '…'}
+            </div>
+          )}
           <div className="wt-reply">
             {row.text}
             {row.truncated && '… (long reply shortened)'}

@@ -24,6 +24,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { BlueprintProfile, BlueprintState, BlueprintWolf, Indicators } from '../runtime/workshop/blueprint'
+import { BlueprintPreview } from './BlueprintPreview'
 import { WorkshopFitting } from './WorkshopFitting'
 import { EditReview, ReplyReviews, type ReviewScope } from './WolfReviews'
 import { WolfGrid, WolfPulse, UpgradeList, TunerGuide } from './WorkshopWolfGrid'
@@ -315,6 +316,7 @@ function Inspector({
     keys.map((f) => [f, values[f] === profile[f] ? values[f] : values[f].trim()]),
   ) as BlueprintProfile
   const edits = changed(profile, next)
+  const changes = Object.fromEntries(edits.map((f) => [f, { base: profile[f], value: next[f] }]))
   const start = (entry?: HistoryEntry) => {
     const updated = { ...profile }
     if (entry) for (const f of changed(entry.before, entry.profile)) updated[f] = entry.before[f]
@@ -328,7 +330,6 @@ function Inspector({
     setBusy(true)
     setError('')
     try {
-      const changes = Object.fromEntries(edits.map((f) => [f, { base: profile[f], value: next[f] }]))
       await api.command('workshopBlueprintSave', {
         pack,
         source,
@@ -397,6 +398,16 @@ function Inspector({
           <button aria-pressed={mode === 'history'} onClick={() => open('history')}>
             Changes {history.length || ''}
           </button>
+          {state.source && (
+            <button
+              onClick={() => {
+                start()
+                requestAnimationFrame(() => document.querySelector('.bp-preview')?.scrollIntoView({ block: 'center' }))
+              }}
+            >
+              Test DMs
+            </button>
+          )}
           {wolf.activity && (
             <button aria-pressed={mode === 'replies'} onClick={() => open('replies')}>
               Review replies
@@ -601,6 +612,18 @@ function Inspector({
                     })}
                   </div>
                 </details>
+              )}
+              {f === 'role' && (
+                <BlueprintPreview
+                  key={JSON.stringify([pack, source, member, revision])}
+                  pack={pack}
+                  source={source}
+                  member={member}
+                  revision={revision}
+                  name={next.name}
+                  changes={changes}
+                  disabled={stale || !!offline || !next.role || !next.name || !state.source}
+                />
               )}
             </div>
           ))}

@@ -632,7 +632,7 @@ export function hedged<T>(attempt: (signal: AbortSignal, lane: string) => Promis
   })
 }
 
-function makeAnswer(broker: Broker, privateSurface?: 'telegram' | 'page', live?: (text: string) => void): Answer {
+function makeAnswer(broker: Broker, privateSurface?: 'telegram' | 'page' | 'preview', live?: (text: string) => void): Answer {
   return async (p, turn, binding, system, prompt, signal, deadline) => {
     if (binding.provider === 'antigravity')
       throw Error('Open the agent’s personal chat for a tracked Antigravity task.')
@@ -667,7 +667,7 @@ function makeAnswer(broker: Broker, privateSurface?: 'telegram' | 'page', live?:
         opened: () => {},
         }
         return whisper ? liveConversationTurn({ ...request, whisper }) : ceremonyTurn(request)
-      }, signal, deadline)
+      }, signal, deadline, privateSurface === 'preview' ? Infinity : undefined)
       const result = privateSurface
         ? await ask({system, prompt})
         : await seededConversationTurn(p, { member: String(turn.member) }, binding, system, prompt, ask)
@@ -718,7 +718,7 @@ function makeAnswer(broker: Broker, privateSurface?: 'telegram' | 'page', live?:
       attemptSignal,
     )
     // A local model gains nothing from a second copy competing for the same machine.
-    const reply = provider === 'ollama' ? await request(signal) : await hedged((attemptSignal) => request(attemptSignal), signal, deadline)
+    const reply = provider === 'ollama' || privateSurface === 'preview' ? await request(signal) : await hedged((attemptSignal) => request(attemptSignal), signal, deadline)
     const data = JSON.parse(reply.content)
     const text =
       provider === 'openai'
@@ -757,6 +757,18 @@ async function answerPrivately(p: Pack, broker: Broker, surface: 'telegram' | 'p
       binding = next
     }
   }
+}
+
+// A preview gets a fresh conversation, no chat session, no tools and no
+// recovery on a different model. Only its usage is recorded.
+export async function answerDMPreview(p: Pack, broker: Broker, member: string, binding: Binding, system: string, prompt: string) {
+  const {provider,model} = binding
+  const answer = makeAnswer(broker, 'preview')
+  const result = await metered(p,{member,provider,model,tier:'standard',surface:'blueprint-preview'},() =>
+    answer(p, {member,thread:crypto.randomUUID()}, binding, system, prompt, AbortSignal.timeout(45000), performance.now()+45000))
+  const reply = parseReply(result.text,provider)
+  if (reply.action !== 'reply') throw Error('Expected a reply')
+  return reply.text
 }
 
 // A Telegram participant gets their own history and the brief the operator shared

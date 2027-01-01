@@ -386,6 +386,7 @@ export const commands = {
   workshopBabysitting: { surface: 'runtime', role: 'operator' },
   workshopBlueprint: { surface: 'runtime', role: 'admin', read: true },
   workshopBlueprintFeedback: { surface: 'runtime', role: 'admin' },
+  workshopBlueprintPreview: { surface: 'runtime', role: 'admin' },
   workshopBlueprintReplies: { surface: 'runtime', role: 'admin', read: true },
   workshopBlueprintSave: { surface: 'runtime', role: 'admin' },
   workshopCreate: { surface: 'runtime', role: 'operator' },

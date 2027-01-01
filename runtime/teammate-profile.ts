@@ -44,7 +44,7 @@ export function saveTeammateProfile(
 }
 
 const change = (value: z.ZodType<string>) => z.strictObject({ base: z.string().max(4000), value }).optional()
-const profileChanges = z.strictObject({
+export const profileChanges = z.strictObject({
   name: change(z.string().trim().min(1).max(60)),
   role: change(z.string().trim().min(1).max(4000)),
   description: change(profileText),

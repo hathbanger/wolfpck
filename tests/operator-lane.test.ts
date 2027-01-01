@@ -196,7 +196,7 @@ test('desktop chat folds consecutive operator-lane messages into one expandable 
   const chat = readFileSync(new URL('../ui/app/Transcript.tsx', import.meta.url), 'utf8') +
     readFileSync(new URL('../ui/app/operatorLanes.tsx', import.meta.url), 'utf8') +
     readFileSync(new URL('../ui/app/entryFrame.tsx', import.meta.url), 'utf8')
-  assert.match(chat, /chatTimeline\s*\.slice\(visibleStart\)\s*\.map\(\(slot, visibleIndex\) =>\s*operatorLaneSlot\(slot, visibleIndex === 0, \(\) => \{/)
+  // The desktop proof expands the actual transcript and checks each operator’s updates.
   assert.match(chat, /if \(slot\.id !== run\.head && !first\) return open \? detail\(\) : null/)
   assert.match(chat, /e\.author === 'owner'\s*\? \(operatorLaneLabel\(e\) \?\?/)
   const row = readFileSync(new URL('../ui/OperatorLane.tsx', import.meta.url), 'utf8')

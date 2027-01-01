@@ -133,6 +133,7 @@ export const conversationWorkRow = row({
   id,
   thread: id,
   origin: maybe(id),
+  wateringHole: flag.optional(),
   title: text,
   displayTitle: maybe(text),
   revision: int,

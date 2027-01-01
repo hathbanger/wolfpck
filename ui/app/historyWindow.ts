@@ -29,10 +29,14 @@ export function historyWindow({
   const { histories } = feed
   const { liveMessages, liveWork } = talk
   const { ownerChat } = lineup
-  const { chatTimeline, mergeReceipts, handoffBatches, councilSearches } = folding
+  const { chatTimeline, receiptGroups, handoffBatches, councilSearches } = folding
   const { operatorRuns } = lanes
   const historyPageSize = 80
-  const recentStart = Math.max(0, chatTimeline.length - historyPageSize)
+  // A busy Watering Hole should not consume the personal message window.
+  let recentStart = chatTimeline.length
+  for (let count = 0; recentStart > 0 && count < historyPageSize;) {
+    if (!lanes.watering?.byEvent.has(chatTimeline[--recentStart].id)) count++
+  }
   const pinnedStart =
     historyStarts[historyKey] === ''
       ? 0
@@ -45,7 +49,7 @@ export function historyWindow({
     ? chatTimeline.findIndex((entry) => {
         if (
           entry.id === jumpEvent ||
-          mergeReceipts.get(entry.id)?.some((receipt) => receipt.id === jumpEvent) ||
+          receiptGroups.get(entry.id)?.some((receipt) => receipt.id === jumpEvent) ||
           handoffBatches.get(entry.id)?.events.some((event) => event.id === jumpEvent) ||
           councilSearches.get(entry.id)?.some((event) => event.id === jumpEvent)
         )

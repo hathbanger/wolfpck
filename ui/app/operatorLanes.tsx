@@ -1,3 +1,4 @@
+import { wateringActivity } from '../watering-activity'
 import { operatorLanes } from '../operator-lane'
 import type { Row } from '../cards'
 import React from 'react'
@@ -34,6 +35,8 @@ export function useOperatorLanes({
         }),
       )
     : undefined
+  const watering = wateringActivity(chatTimeline, liveWork, operatorUpdates)
+  for (const id of watering.byEvent.keys()) operatorUpdates?.delete(id)
   const operatorRuns = operatorLanes(
     chatTimeline,
     ownerChat
@@ -85,7 +88,7 @@ export function useOperatorLanes({
     const task = taskId && !serialIssues.some((item) => item.batch === taskId) ? liveWork.get(taskId) : undefined
     return task && dockedTask(task) ? [{ slot, task }] : []
   })
-  return { operatorRuns, dockedWork, dockedTask, operatorLaneSlot }
+  return { watering, operatorRuns, dockedWork, dockedTask, operatorLaneSlot }
 }
 
 export type OperatorLanesState = ReturnType<typeof useOperatorLanes>

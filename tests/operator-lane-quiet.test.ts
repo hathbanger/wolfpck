@@ -116,10 +116,9 @@ test('tasks steer sends its instruction as a labelled operator', async t => {
   assert.match(service, /\(id, text, operator\): Promise<unknown> => command\('conversationSteer', \{ pack: p\.id, thread, id, text, operator \}\)/)
 })
 
-test('jumping to a message inside a folded operator run opens that run', () => {
-  const chat = readFileSync(new URL('../ui/app/useTranscriptScroll.ts', import.meta.url), 'utf8')
-  assert.match(chat, /const folded = operatorRuns\.get\(chatTimeline\[jumpIndex\]\.id\)\s*if \(folded && !openOperatorLanes\.has\(folded\.head\)\) \{\s*setOpenOperatorLanes\(\(current\) => new Set\(current\)\.add\(folded\.head\)\)\s*return/)
-  assert.match(chat, /\[historyKey, visibleStart, chatJump, jumpIndex, page, data, openOperatorLanes\]/)
+// scripts/operator-lane-desktop-proof.ts clicks both kinds of quoted desktop
+// results and verifies that the correct group opens and the target has focus.
+test('jumping to a message inside a folded iPhone operator run opens that run', () => {
   const ios = readFileSync(new URL('../ios/WolfpackUI/Sources/WolfpackUI/WolfpackChat.swift', import.meta.url), 'utf8')
   assert.match(ios, /if let run = operatorRuns\[destination\.entry\], !expandedOperatorLanes\.contains\(run\.head\) \{\s*expandedOperatorLanes\.insert\(run\.head\)/)
 })

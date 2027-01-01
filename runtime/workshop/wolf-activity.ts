@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { Pack } from '../store.ts'
+import { digest, type Pack } from '../store.ts'
 import { scrub } from '../credential-redaction.ts'
 import { visibleReply } from '../reply-samples.ts'
 import { setReplyFeedback } from '../reply-feedback.ts'
@@ -92,22 +92,79 @@ export function wolfActivity(p: Pick<Pack, 'one' | 'rows'>, now: number) {
   return get
 }
 
-// Reply text is read only when the owner opens one member's review tab.
+// Operator assignments, commands and scheduled ticks can all share this
+// thread. The author alone does not establish a personal request.
+const directAsk = `o.author='owner' and o.kind='text' and json_extract(o.body,'$.peopleOwner')=1
+ and json_type(o.body,'$.text')='text' and length(trim(json_extract(o.body,'$.text')))>0
+ and coalesce(json_extract(o.body,'$.lane'),json_extract(o.body,'$.operator'),
+   json_extract(o.body,'$.wateringHole'),json_extract(o.body,'$.routineId')) is null
+ and not exists(select 1 from chat_routine_ticks where task=o.task)
+ and not exists(select 1 from tasks t join durable_goals g on g.root=t.root where t.id=o.task)
+ and not exists(select 1 from hidden_messages where event=o.id)
+ and not context_expired(o.task) and not context_expired(json_extract(o.body,'$.segment'))`
+const directThreads = 'select id from app_threads where peer is null and id not in (select id from groups)'
+
+export function recentDMs(p: Pack, member: string) {
+  return p
+    .rows(
+      `select o.id, o.at,o.thread,json_extract(o.body,'$.text') question
+ from events o join active_threads h on h.id=o.thread
+ where h.owner=? and h.id in (${directThreads}) and ${directAsk}
+ order by o.rowid desc limit 10`,
+      member,
+    )
+    .map((row) => {
+      const text = scrub(row.question)
+      return {
+        id: String(row.id),
+        at: Number(row.at),
+        version: digest(JSON.stringify([row.thread, row.id, text])),
+        thread: String(row.thread),
+        question: text.slice(0, 4000),
+        shortened: text.length > 4000,
+      }
+    })
+}
+
+// Resolve the request first, even if hidden, so we never fall back to an
+// older ask. A fast answer points to its turn. A worker replies on the task.
 export function wolfReplies(p: Pack, member: string, now = Date.now()) {
   return p
     .rows(
-      `select e.id event,e.at,e.thread,json_extract(e.body,'$.text') answer,f.verdict,
- json_extract(f.evidence,'$.feedbackFocus') focus
- from events e left join reply_feedback f on f.event=e.id ${visibleReply}
- and e.author=? and e.at>? and e.at<=? order by e.at desc,e.rowid desc limit 5`,
+      `with ranked as (
+ select e.id event, o.id request,o.rowid ordinal,
+ row_number() over(partition by o.id order by e.rowid desc) n
+ from events e
+ join events o on o.id=coalesce(json_extract(e.body,'$.conversationTurn'),(
+   select q.id from events q where q.task=e.task and q.thread=e.thread and q.author='owner'
+   and q.kind='text' and q.rowid<e.rowid order by q.rowid desc limit 1))
+ where e.author=? and e.kind='text' and e.at>? and e.at<=?
+ and o.thread=e.thread and o.rowid<e.rowid and ${directAsk})
+ select e.id event,e.at,e.thread,json_extract(e.body,'$.text') answer,f.verdict,
+ json_extract(f.evidence,'$.feedbackFocus') focus,
+ r.request,json_extract(o.body,'$.text') question
+ from ranked r join events e on e.id=r.event join events o on o.id=r.request
+ left join reply_feedback f on f.event=e.id ${visibleReply}
+ and r.n=1 and h.owner=e.author and h.id in (${directThreads})
+ and coalesce(json_extract(e.body,'$.lane'),json_extract(e.body,'$.operator'),
+              json_extract(e.body,'$.wateringHole'),json_extract(e.body,'$.routineId'),json_extract(e.body,'$.acknowledgment'),
+              json_extract(e.body,'$.consultationOpening'),json_extract(e.body,'$.pair')) is null
+ and not exists(select 1 from chat_routine_ticks where task=e.task)
+ and (e.task is null or exists(select 1 from tasks t where t.id=e.task and t.owner=e.author and t.thread=e.thread
+      and t.state in ('completed','failed','blocked','interrupted','cancelled')))
+ order by e.at desc,r.ordinal desc limit 5`,
       member,
       now - week,
       now,
     )
     .map((r) => {
       const text = scrub(r.answer)
+      const question = scrub(r.question)
       return {
         event: String(r.event),
+        request: String(r.request),
+        question: question.slice(0, 4000),
+        shortened: question.length > 4000,
         thread: String(r.thread),
         at: Number(r.at),
         text: text.slice(0, 6000),
@@ -120,7 +177,7 @@ export function wolfReplies(p: Pack, member: string, now = Date.now()) {
 export type WolfReply = ReturnType<typeof wolfReplies>[number]
 export function rateWolfReply(p: Pack, workshop: Pack, member: string, raw: unknown) {
   const { event, thread } = z.object({ event: z.uuid(), thread: z.uuid() }).parse(raw)
-  if (!p.rows('select 1 from events where id=? and thread=? and author=?', event, thread, member).length)
+  if (!wolfReplies(p, member).some((row) => row.event === event && row.thread === thread))
     throw Error('This reply is unavailable for this wolf.')
   return setReplyFeedback(p, workshop, raw)
 }

@@ -103,9 +103,10 @@ export function useTranscriptScroll({
     if (jumpIndex >= 0) {
       if (jumpIndex < historyStart)
         setHistoryStarts((starts) => ({ ...starts, [historyKey]: chatTimeline[jumpIndex].id }))
-      const folded = operatorRuns.get(chatTimeline[jumpIndex].id)
-      if (folded && !openOperatorLanes.has(folded.head)) {
-        setOpenOperatorLanes((current) => new Set(current).add(folded.head))
+      const target = chatTimeline[jumpIndex].id
+      const folded = lanes.watering.byEvent.get(target) ?? operatorRuns.get(target)?.head
+      if (folded && !openOperatorLanes.has(folded)) {
+        setOpenOperatorLanes((current) => new Set(current).add(folded))
         return
       }
       const findRow = (id: string) => viewport.querySelector<HTMLElement>('#' + CSS.escape(id))

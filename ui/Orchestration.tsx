@@ -19,9 +19,11 @@ export function ReceiptLine({ receipt, open, anchor = true }: { receipt: Orchest
   </div>
 }
 
-export function MergeReceipts({ receipts, open }: { receipts: OrchestrationReceipt[]; open: (target: ReceiptTarget) => void }) {
+export function ReceiptGroup({ receipts, open }: { receipts: OrchestrationReceipt[]; open: (target: ReceiptTarget) => void }) {
+  const pages=receipts[0].kind==='page'
+  const Icon=pages?ScrollText:GitMerge
   return <details className="merge-receipts" id={receipts[0].id}>
-    <summary><GitMerge size={14} aria-hidden="true" /> <strong>Merge when ready</strong> <span>{receipts.length} updates</span></summary>
+    <summary><Icon size={14} aria-hidden="true" /> <strong>{pages?'Pages published':'Merge when ready'}</strong> <span>{receipts.length} {pages?'Pages':'updates'}</span></summary>
     <div>{receipts.map((receipt,index) => <ReceiptLine key={receipt.id} receipt={receipt} open={open} anchor={index !== 0}/>)}</div>
   </details>
 }

@@ -8,7 +8,7 @@ import { handoffRecoveryHint } from '../workshop/routine-handoffs.ts'
 import { publicCard } from '../teammate-profile.ts'
 import { packAlphaContacts, packSecondContacts } from '../command-center-home.ts'
 import { existsSync } from 'node:fs'
-import { chiefOfStaffFields, instructions, measureInstructions } from '../prompts.ts'
+import { chiefOfStaffFields, instructions, measureInstructions, roleInstructions } from '../prompts.ts'
 import { therapyFlagNote } from '../agent-therapy.ts'
 import { commandNote } from '../chat-commands.ts'
 import { councilContext } from '../council.ts'
@@ -121,14 +121,7 @@ export function writeInstructions(
     authenticated_requester_ref: ch.peer ?? 'owner',
     root_budget_counters: resourceBudgetText(resourceBudget(p, t.root, deadline, String(binding.provider))),
   }
-  const role = [
-    agent.role,
-    agent.description && agent.description !== agent.role && agent.description,
-    agent.ownership && 'Responsibilities\n' + agent.ownership,
-    agent.dayToDay && 'Day to day\n' + agent.dayToDay,
-  ]
-    .filter(Boolean)
-    .join('\n\n')
+  const role = roleInstructions(agent)
   const peer = !!(ch.peer && t.parent)
   const base = instructions(fields, role, peer)
   const instructionSize = measureInstructions(fields, role, peer, base)

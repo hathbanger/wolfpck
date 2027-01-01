@@ -1,6 +1,6 @@
 import { GithubActivity } from '../GithubActivity'
 import { CouncilSearchActivity } from '../CouncilSearchActivity'
-import { MergeReceipts, ReceiptLine } from '../Orchestration'
+import { ReceiptGroup, ReceiptLine } from '../Orchestration'
 import React from 'react'
 import type { HistoryWindowState } from './historyWindow'
 import type { ShellState } from './useShell'
@@ -92,7 +92,7 @@ export function transcriptEntry({
   const { liveMessages, liveWork, visibleEvents, sendingKey, conversationTurns } = talk
   const { serialIssues, buildBatch } = work
   const { timeline } = lineup
-  const { councilSearches, handoffBatches, mergeReceipts } = folding
+  const { councilSearches, handoffBatches, receiptGroups } = folding
   const { dockedTask } = lanes
   const { visibleStart } = pages
   const { followUps } = progress
@@ -115,9 +115,9 @@ export function transcriptEntry({
     return handoffEntry({ shell, navigation, actions, talk, work, folding, handoff, slot })
   }
   if (slot.kind === 'orchestration_receipt') {
-    const receipts = mergeReceipts.get(slot.id)
+    const receipts = receiptGroups.get(slot.id)
     return receipts ? (
-      <MergeReceipts key={slot.id} receipts={receipts} open={openReceipt} />
+      <ReceiptGroup key={slot.id} receipts={receipts} open={openReceipt} />
     ) : (
       <ReceiptLine key={slot.id} receipt={slot.body} open={openReceipt} />
     )

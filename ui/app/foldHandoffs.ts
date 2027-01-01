@@ -1,6 +1,6 @@
 import type { Row } from '../cards'
 import type { OrchestrationReceipt } from '../../runtime/orchestration-receipts'
-import { operatorLaneLabel, operatorUpdate } from '../operator-lane'
+import { operatorLaneLabel, operatorUpdate } from '../operator-lane.ts'
 import type { ChatEventsState } from './chatEvents'
 import type { ShellState } from './useShell'
 import type { ChatTimelineEntriesState } from './chatTimeline'
@@ -46,7 +46,7 @@ export function foldHandoffs({
   }
   const handoffBatches = new Map<string, { members: Map<string, Row>; events: Row[] }>()
   const handoffRounds = new Map<string, { members: Map<string, Row>; events: Row[] }>()
-  const mergeReceipts = new Map<string, OrchestrationReceipt[]>()
+  const receiptGroups = new Map<string, OrchestrationReceipt[]>()
   const chatTimeline: Row[] = []
   const councilSearches = new Map<string, Row[]>()
   let searches: Row[] | undefined
@@ -64,16 +64,20 @@ export function foldHandoffs({
     })
   }
   for (const event of timeline) {
-    if (event.kind === 'orchestration_receipt' && event.body.kind === 'merge' && !(ownerChat && workUpdate(event))) {
+    if (
+      event.kind === 'orchestration_receipt' &&
+      (event.body.kind === 'merge' || (ownerChat && event.body.kind === 'page')) &&
+      !(ownerChat && workUpdate(event))
+    ) {
       const previous = chatTimeline.at(-1)
       if (
         previous?.kind === 'orchestration_receipt' &&
-        previous.body.kind === 'merge' &&
+        previous.body.kind === event.body.kind &&
         !(ownerChat && workUpdate(previous))
       ) {
-        const receipts = mergeReceipts.get(previous.id) ?? [previous.body as OrchestrationReceipt]
+        const receipts = receiptGroups.get(previous.id) ?? [previous.body as OrchestrationReceipt]
         receipts.push(event.body as OrchestrationReceipt)
-        mergeReceipts.set(previous.id, receipts)
+        receiptGroups.set(previous.id, receipts)
         continue
       }
     }
@@ -121,7 +125,7 @@ export function foldHandoffs({
     batch.events.push(event)
     for (const contact of contacts) if (contact) batch.members.set(contact.child, contact)
   }
-  return { chatTimeline, workUpdate, mergeReceipts, handoffBatches, councilSearches, tasksById, outbox, cancelledRoots }
+  return { chatTimeline, workUpdate, receiptGroups, handoffBatches, councilSearches, tasksById, outbox, cancelledRoots }
 }
 
 export type FoldHandoffsState = ReturnType<typeof foldHandoffs>

@@ -58,7 +58,8 @@ import { githubLinkStates } from '../github-link-states.ts'
 import { clearDeckItem, deckState, restoreDeckItem, resumeDeckItem, rootId } from '../deck.ts'
 import { designAgent } from '../agent-design.ts'
 import { packDashboard } from '../pack-dashboard.ts'
-import { rateWolfReply, wolfReplies } from '../workshop/wolf-activity.ts'
+import { previewDM } from '../workshop/dm-preview.ts'
+import { recentDMs, rateWolfReply, wolfReplies } from '../workshop/wolf-activity.ts'
 import { blueprintRoster, blueprintState, reviewBlueprint, saveBlueprint } from '../workshop/blueprint.ts'
 import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
 import { howlAct } from '../daily-howl.ts'
@@ -297,7 +298,7 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (p !== rt.workshop || a.connectedOwner !== true) throw Error('Open Workshop as the owner.')
     return action === 'workshopFeedbackCases' ? sageOutcomes(p) : recordSageStep(p, a.step)
   }
-  if (['workshopEvidence','workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies'].includes(action)) {
+  if (['workshopEvidence','workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies','workshopBlueprintPreview'].includes(action)) {
     if (p !== rt.workshop) throw Error('Open the Workshop first.')
     const sources = workshopPacks(p).flatMap(host => {
       const oracle = rt.engine.oracles.get(host)
@@ -315,6 +316,12 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (!source) throw Error('This Pack is no longer available.')
     const member = uid(a.member)
     if (action === 'workshopBlueprint') return blueprintState(source,member)
+    if (action === 'workshopBlueprintPreview' || (action === 'workshopBlueprintReplies' && a.replay === true)) {
+      if (a.connectedOwner !== true) throw Error('Open Workshop as the owner.')
+      source.one('select id from active_agents where id=?', member)
+      if (action === 'workshopBlueprintReplies') return recentDMs(source, member)
+      return previewDM(source, member, a, rt.broker)
+    }
     if (action === 'workshopBlueprintReplies' || action === 'workshopBlueprintFeedback') {
       source.one('select id from active_agents where id=?', member)
       if (action === 'workshopBlueprintReplies') return wolfReplies(source, member)

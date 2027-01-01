@@ -2,6 +2,10 @@
 export const traits: Record<string, [string, string][]> = {
   Voice: [
     ['Direct', 'Lead with the answer. Put background and detail afterward.'],
+    [
+      'Personal DM',
+      'In DMs, answer my question first. Tell me what you recommend and why. Skip team logistics. If you link a Page, give me the decision here. Flag anything that needs my input.',
+    ],
     ['Visual', 'Use a small table or diagram when it makes a comparison easier.'],
     ['Teacher', 'Explain unfamiliar ideas with one concrete example.'],
     ['Plainspoken', 'Use everyday language. Explain specialist terms the first time they appear.'],

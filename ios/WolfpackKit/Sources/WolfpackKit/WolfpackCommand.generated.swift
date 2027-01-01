@@ -342,6 +342,7 @@ public enum WolfpackCommand: String, CaseIterable, Sendable {
     case workshopBabysitting
     case workshopBlueprint
     case workshopBlueprintFeedback
+    case workshopBlueprintPreview
     case workshopBlueprintReplies
     case workshopBlueprintSave
     case workshopCreate

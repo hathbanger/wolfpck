@@ -272,6 +272,8 @@ const projection = `with delivery as materialized (select task,state,detail,upda
     row_number() over (partition by o.task order by ${deliveryOrder}) n from conversation_delivery_status o) where n=1)
   select w.task id,w.thread,w.origin,w.title,t.display_title displayTitle,w.revision,w.applied appliedRevision,t.root,t.owner,a.name agent,
   exists(select 1 from task_pauses where task=t.id) paused,
+  exists(select 1 from events origin where origin.id=w.origin and json_extract(origin.body,'$.wateringHole')=1
+    and json_extract(origin.body,'$.lane')='operator') wateringHole,
   case when t.state not in ('cancelled','interrupted','completed') and w.cancel_requested is not null then 'cancelling'
     when t.state in ('waiting_for_input','waiting_for_approval','review_pending') then 'waiting_for_user'
     when t.state='waiting_for_teammate' then 'running'
