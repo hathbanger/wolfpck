@@ -1,5 +1,33 @@
 # wolfpack-desktop
 
+## 0.6.0
+
+### Minor Changes
+
+- 51d8693: Ask a wolf in its own chat to behave differently and its profile opens beside the conversation. You watch it edit, press **Use this**, and your next message already gets the new behavior. Undo brings the old one back.
+- The Command Center now shows everything your Packs do as it happens, in color, beside your chat with Chief. Open any row to ask Chief about it, and Chief can read the same feed. This replaces The Daily Howl.
+- d51c8a6: Workshop separates personal preferences from feedback cases. Track product issues, skill reviews and judgment tests, record what you verified and see which fixes passed again a week later.
+- 147e086: Watch an agent draft and test a behavior change, retry a failed rehearsal once, and compare simulated replies before you apply the edit.
+- dd97e32: Find older messages by sender in a wolf’s chat, expand work details when needed and draft questions from the wolf’s specialties. Start a separate side quest from a routine report and see shorter quest titles while the original goals stay available.
+- 88b21eb: In Workshop, compare a wolf’s saved and draft voice on a new message or your last ten direct asks before saving. Review personal replies with their questions. Desktop DMs now group Watering Hole updates by assignment and fold consecutive Page notices.
+- A job that stops partway now starts again by itself, up to twice, when nothing needs your answer first. After that it waits in Clear the deck.
+- 61f4599: Teach a wolf your answer. Choose **Teach this** on a question you answered, and that wolf uses the answer the next time instead of asking. It tells you when it does, so you can confirm it or correct it, and its profile lists everything you taught it.
+- 00dedc2: Open Deliverables in Workshop to read routine reports across Packs, see missing results and give the next scheduled run feedback.
+- c4fb7c2: Workshop Deliverables now shows what each run can prove, flags missing checks and separates owner feedback from delivery receipts. Completed reports stay available through edits to shared notes while access remains valid. Scheduled model comparisons accept timestamp keys and retain an explicit Workshop scope.
+- ac8acf9: Rate individual reports in Workshop, revisit misses and compare your ratings before and after a wolf received your feedback.
+
+### Patch Changes
+
+- 9da6e06: Questions, trouble and your own messages now sit in softer colors in the Command Center feed. Finished work stays bright green.
+- 2c7da6b: Clear the deck no longer lists pull request repairs that a later repair has taken over, or work Wolfpack opened for itself that never began. What is left is questions and stopped work that is yours.
+- 49a320a: Editing a Library document no longer stops other agents' work just because the document's name was in their teammate list.
+- c9a9b81: Restore case-bound retry notices for verified member-tool repairs and show outbound delivery, linked recipient replies, and verified operation retries separately in Latch.
+- 14e4e94: Latch reports a pinned protected-file refusal as a PR edit or formatting problem, not a missing grant, and explains what can safely proceed. It does not disclose file names or change access.
+- 59e82b5: Keep automatic Latch cards out of chat when an inspection finds no material blocker or a repair changes nothing. Case records, requested answers, material results and owner decisions remain available.
+- 3796023: What you write in a routine, such as "no handoffs", no longer holds back work you asked for yourself, including its side quests.
+- 407a65b: "Run now" on a routine you saved yourself gives the same rights as its scheduled run. A teammate who gets part of the work can use connected apps such as Linear.
+- ff6e3e2: Explain how to continue when an owner restriction blocks the terminal, and distinguish repeat repair cases from confirmed refusals.
+
 ## 0.5.0
 
 ### Minor Changes
