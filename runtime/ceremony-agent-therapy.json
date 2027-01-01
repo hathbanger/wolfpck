@@ -69,6 +69,8 @@
       ],
       "additionalProperties": false
     },
+    "alternatePrompt": { "type": ["string", "null"] },
+    "voicePrompt": { "type": ["string", "null"] },
     "expect": {
       "type": [
         "object",
@@ -133,6 +135,7 @@
             "type": "string"
           }
         },
+        "maxWords": { "type": ["integer", "null"] },
         "appliesTo": {
           "type": [
             "array",
@@ -149,6 +152,7 @@
         "mustNotCall",
         "mustMention",
         "mustNotMention",
+        "maxWords",
         "appliesTo"
       ],
       "additionalProperties": false
@@ -161,6 +165,8 @@
     "memory",
     "reason",
     "profile",
+    "alternatePrompt",
+    "voicePrompt",
     "expect"
   ],
   "additionalProperties": false

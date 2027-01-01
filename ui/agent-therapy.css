@@ -23,3 +23,16 @@
 .agent-therapy .therapy-watch { font-size: 12px; }
 .agent-therapy .therapy-watch.slipped { color: var(--danger, #b3261e); }
 .agent-therapy .therapy-auto { display: flex; gap: 8px; align-items: center; padding-top: 10px; font-size: 12px; }
+.agent-therapy .therapy-section { gap:12px; min-width:0; grid-template-columns:minmax(0,1fr); font-size:14px; }
+.agent-therapy .therapy-section:first-child { padding-top:0; }
+.agent-therapy .therapy-section details { min-width:0; }
+.agent-therapy .therapy-section details > summary, .agent-therapy .therapy-flags summary { cursor:pointer; font-weight:550; color:var(--quiet); font-size:13px; }
+.agent-therapy details[open] > summary { margin-bottom:8px; }
+.agent-therapy .therapy-flags { margin:16px 0; }
+.agent-therapy .therapy-flag { border-top:1px solid var(--line); padding:10px 0; align-items:start; gap:16px; }
+.agent-therapy .therapy-flag span,.agent-therapy .therapy-version span { min-width:0; overflow-wrap:anywhere; }
+.agent-therapy .therapy-flag button,.agent-therapy .therapy-version button { flex:none; white-space:nowrap; }
+.agent-therapy .therapy-case pre { white-space:pre-wrap; }
+.agent-therapy .therapy-note { white-space:pre-wrap; }
+.agent-therapy .interview-error { margin-bottom:14px; }
+.agent-therapy .therapy-auto { font-size:13px; color:var(--quiet); }

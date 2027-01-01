@@ -1,0 +1,36 @@
+dialog.agent-therapy, dialog.behavior-change { width: min(720px, calc(100vw - 32px)); }
+.behavior-change .interview-entry > .face { flex:0 0 32px; width:32px; height:32px; }
+.agent-therapy .interview-shell { max-height: min(860px, 92dvh); }
+.behavior-guide { display:grid; gap:14px; min-width:0; font-size:14px; line-height:1.45; }
+.guide-steps { display:flex; flex-wrap:wrap; align-items:center; gap:6px; list-style:none; margin:0; padding:0; }
+.guide-steps li { display:flex; gap:6px; align-items:center; font-size:12px; font-weight:550; color:var(--quiet); }
+.guide-steps li:not(:last-child) { flex:1; }
+.guide-steps li:not(:last-child)::after { content:''; flex:1; height:1px; min-width:8px; background:var(--line); }
+.guide-steps li span { width:21px; height:21px; border-radius:50%; display:grid; place-items:center; background:var(--surface-2); font-variant-numeric:tabular-nums; }
+.guide-steps li.complete span { color:var(--success,#15835b); background:color-mix(in srgb,var(--success,#15835b) 12%,transparent); }
+.guide-steps [aria-current] { color:var(--blue); }
+.guide-steps [aria-current] span { background:#275cc5; color:white; }
+dialog.agent-interview:is(.behavior-change,.agent-therapy) .button.primary { color:#fff; background:#275cc5; border-color:transparent; }
+dialog.agent-interview:is(.behavior-change,.agent-therapy) .button.primary:hover:enabled { background:#1b499f; }
+dialog.agent-interview:is(.behavior-change,.agent-therapy) .interview-header h2 { margin:0 0 2px; }
+dialog.agent-interview:is(.behavior-change,.agent-therapy) .interview-header { align-items:center; }
+.guide-status { display:flex; gap:10px; padding:14px; border-radius:13px; --guide-tint:var(--blue); background:color-mix(in srgb,var(--guide-tint) 7%,transparent); }
+.guide-status.ready { --guide-tint:var(--success, #15835b); }
+.guide-status.paused { --guide-tint:var(--warning, #b66913); }
+.guide-status > svg { flex:none; margin-top:1px; color:var(--guide-tint); }
+.guide-status p, .guide-demo small { color:var(--quiet); font-size:13px; }
+.guide-status p { margin:3px 0 0; }
+.guide-status .button { margin-top:10px; }
+.guide-demo { display:grid; gap:8px; }
+.guide-question { background:var(--bubble); width:fit-content; justify-self:end; padding:9px 13px; border-radius:14px 14px 4px 14px; }
+.guide-caption { display:flex; gap:6px; align-items:center; color:var(--quiet); font-size:12px; font-weight:550; }
+.guide-caption span { margin-left:auto; font-size:11px; }
+.guide-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr)); gap:10px; }
+.guide-pair > div { background:var(--canvas); border:1px solid var(--line); border-radius:13px; min-width:0; display:flex; flex-direction:column; gap:8px; padding:13px; }
+.guide-pair strong { color:var(--ink); font-size:13px; }
+.guide-pair > div:last-child { background:color-mix(in srgb,var(--blue) 5%,var(--surface)); border-color:color-mix(in srgb,var(--blue) 30%, var(--line)); }
+.guide-pair > div:last-child strong { color:var(--blue); }
+.guide-demo p { white-space:pre-wrap; margin:0; }
+.guide-demo small { font-size:12px; }
+@media(prefers-reduced-motion:no-preference) { .guide-spinner { animation: guide-spin 1.15s linear infinite; } }
+@keyframes guide-spin { to { transform:rotate(360deg); } }

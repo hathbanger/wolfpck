@@ -1,18 +1,19 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ArrowRight, ArrowUp, Check, HeartHandshake, RotateCcw, X } from 'lucide-react'
 import { api, type Row } from './cards'
 import { Button } from './Button'
 import { Dialog, Face } from './Chrome'
 import './agent-interview.css'
 import './agent-therapy.css'
+import { BehaviorComparison, BehaviorProgress } from './BehaviorGuide'
 import { rehearsalCallout } from './therapy-rehearsal'
 import { ReviewReplyCase, type ReplyCase } from './ReplyCase'
 
 type Rehearsal = { case: string; pass: boolean; failures: string[]; tools: string[]; reply?: string }
 type Baseline = Rehearsal & { suggestion?: { prompt: string; failures: string[] }; repeat?: { before: Rehearsal; after: Rehearsal } }
-type Proposal = { id: string; cause: string | null; reason: string | null; diff: string; memoryDiff: string | null; passed: boolean; rehearsal: Rehearsal[]; before: Baseline | null }
+type Proposal = { id: string; example?: string; voiceWord?:string; check?:string[]; cause: string | null; reason: string | null; diff: string; memoryDiff: string | null; passed: boolean; rehearsal: Rehearsal[]; before: Baseline | null }
 type Session = {
-  id: string; state: string; trigger: string; openedBy: string; summary: string | null
+  id: string; retried?:boolean; stale?:boolean; state: string; trigger: string; openedBy: string; summary: string | null
   incident: { note: string; runs: { request: string }[] }
   transcript: { speaker: string; text: string }[]
   proposal: Proposal | null
@@ -21,9 +22,10 @@ type Session = {
 }
 type Flag = { id: string; trigger: string; evidence: { quote?: string; tool?: string; denials?: number } }
 type Version = { id: number; approved_by: string; reason: string; at: number }
-type Board = { flags: Flag[]; sessions: Session[]; versions: Version[]; autoApply: boolean; feedback?: ReplyCase[] }
+type Board = { progress?:unknown; flags: Flag[]; sessions: Session[]; versions: Version[]; autoApply: boolean; feedback?: ReplyCase[] }
 
 const triggerLabel: Record<string, string> = {
+  habit_overload: 'Too many saved habits', habit_slipped: 'A habit needs attention',
   reply_feedback: 'Repeat feedback',
   owner_correction: 'You corrected this agent', repeated_denials: 'Repeated tool denials', slipped: 'An earlier fix slipped', owner_handoff: 'You handed its stuck work to Workshop',
   owner: 'Opened by you', alpha: 'Opened by the Pack Alpha', chief_of_staff: 'Opened by the Chief of Staff',
@@ -56,8 +58,11 @@ function RehearsalResult({ label, result }: { label: string; result: Rehearsal }
   )
 }
 
-export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
-  const [open, setOpen] = useState(false)
+export function AgentTherapy({ pack, agent, review, onResolved, expectedSession }: { pack: string; agent: Row; review?: () => void; onResolved?: (status: string) => void; expectedSession?:string }) {
+  const [notice,setNotice] = useState('')
+  const content = useRef<HTMLDivElement>(null)
+  const close = () => { setOpen(false); setNotice(''); review?.() }
+  const [open, setOpen] = useState(!!review)
   const [board, setBoard] = useState<Board | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -69,72 +74,98 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
     setError('')
     try { return await body() } catch (e) { setError((e as Error).message) } finally { setBusy('') }
   }
-  const load = () => run('loading', async () => setBoard(await api.command('therapyList', { pack, member: agent.id })))
+  const refresh = async (resolved = !!notice) => {
+    const data:Board = await api.command('therapyList', { pack, member: agent.id })
+    const activeId = data.sessions.find(live)?.id
+    if(expectedSession && (resolved ? !!activeId : activeId !== expectedSession)) {
+      setBoard(null)
+      throw new Error('That session has ended. Reopen Change behavior to see the current drafts.')
+    }
+    setBoard(data)
+  }
+  const load = () => run('loading', refresh)
+  useEffect(() => { if(review) void load() }, [pack, agent.id, expectedSession])
   const act = (label: string, action: string, args: Record<string, unknown>) =>
-    run(label, async () => { await api.command(action, { pack, ...args }); setBoard(await api.command('therapyList', { pack, member: agent.id })) })
+    run(label, async () => {
+      let resolved = !!notice
+      content.current?.scrollTo(0,0)
+      try {
+        await api.command(action, { pack, ...args })
+        if (label === 'turn') setMessage('')
+        if (label === 'open') setNote('')
+        if (label === 'rollback') setNotice('Previous settings restored')
+        if (label === 'apply' || label === 'reject') {
+          resolved = true
+          const status = label === 'apply' ? 'Change applied' : 'Session closed'
+          setNotice(status)
+          onResolved?.(status)
+        }
+      } finally {
+        await refresh(resolved)
+      }
+    })
 
   const current = board?.sessions.find(live)
   const callout = current?.proposal ? rehearsalCallout(current.proposal) : null
   const ownerSession = current?.openedBy === 'owner'
+  const guided = ownerSession && current?.trigger === 'owner'
+  const working = busy === 'turn' || busy === 'open' || busy === 'retry' || !!board?.progress
+  const latest = current?.transcript.filter(m=>m.speaker==='agent').at(-1)?.text
   const history = board?.sessions.filter(s => !live(s)) ?? []
   const waiting = board?.sessions.filter(s => s.state === 'awaiting_owner').length ?? 0
 
   return (
     <>
-      <button type="button" className="interview-entry" onClick={() => { setOpen(true); void load() }}>
+      {!review && <button type="button" className="interview-entry" onClick={() => { setBoard(null); setOpen(true); void load() }}>
         <HeartHandshake size={18} />
         <span>
           <strong>Therapy for {agent.name}</strong>
           <small>Fix behavior from real runs, rehearse the fix, then apply it.</small>
         </span>
         <ArrowRight size={15} />
-      </button>
+      </button>}
       {open && (
-        <Dialog className="agent-interview agent-therapy" label={'Therapy for ' + agent.name} close={() => setOpen(false)}>
+        <Dialog className="agent-interview agent-therapy" label={'Therapy for ' + agent.name} close={close}>
           <div className="interview-shell">
             <div className="interview-header">
               <Face agent={agent} />
               <div>
                 <h2>Therapy for {agent.name}</h2>
-                <small>{waiting ? `${waiting} fix waiting for you` : 'Sessions, fixes and history'}</small>
+                <small>{waiting ? `${waiting} fix waiting for you` : current ? 'Review a behavior change' : 'Sessions, fixes and history'}</small>
               </div>
-              <button type="button" className="interview-close" aria-label="Close therapy" onClick={() => setOpen(false)}><X size={18} /></button>
+              <button type="button" className="interview-close" aria-label="Close therapy" onClick={close}><X size={18} /></button>
             </div>
-            <div className="interview-content">
+            <div className="interview-content" ref={content}>
+              {error && <div className="interview-error" role="alert">{error}<button type="button" onClick={()=>void load()}>Refresh</button></div>}
+              {notice && <div className="guide-status ready" role="status"><Check size={18}/><div><strong>{notice}</strong><p>{notice === 'Change applied' ? agent.name+' will use the saved changes on future runs. You can restore the previous version below.' : 'Your previous settings are still active.'}</p></div></div>}
+              {working && <BehaviorProgress pack={pack} member={agent.id} name={agent.name} onIdle={board?.progress && !busy ? load : undefined}/>}
               {busy === 'loading' && !board && <p role="status">Loading therapy…</p>}
-              {board && (
+              {board && !working && (
                 <>
-                  {!current && !!board.feedback?.length && <section className="therapy-section">
+                  {!current && !notice && !!board.feedback?.length && <section className="therapy-section">
                     <h3>Repeat feedback</h3>
                     {board.feedback.map(item=><ReviewReplyCase key={item.key} item={item} busy={!!busy}
                       open={args=>void act('open','therapyOpen',{member:agent.id,...args})}/>)}
                   </section>}
-                  {board.flags.length > 0 && (
-                    <section className="therapy-section">
-                      <h3>Flags</h3>
-                      {board.flags.map(f => (
-                        <div className="therapy-flag" key={f.id}>
-                          <span><strong>{triggerLabel[f.trigger] ?? f.trigger}</strong>{' '}
-                            {f.evidence.quote ? `“${f.evidence.quote}”` : f.evidence.tool ? `${f.evidence.tool} denied ${f.evidence.denials} times` : ''}</span>
-                          <button type="button" disabled={!!busy} onClick={() => void act('dismiss', 'therapyList', { dismiss: [f.id] })}>Dismiss</button>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-
                   {current ? (
                     <section className="therapy-section">
-                      <h3>{stateLabel[current.state]} · {triggerLabel[current.trigger] ?? current.trigger}</h3>
-                      <p className="therapy-note">{current.incident.note}</p>
+                      {current.stale ? <div className="guide-status paused" role="status"><div><strong>{agent.name}’s settings changed</strong><p>This draft uses older instructions. Close this session and start a new one to test against the latest settings.</p></div></div> :
+                        current.proposal ? <BehaviorComparison proposal={current.proposal} retried={!!current.retried} busy={!!busy}
+                          onVoice={word=>void act('retry','therapyTurn',{session:current.id, retryProposal:current.proposal!.id, replaceVoiceWord:word, message:'Test the voice on an everyday example.'})}/> :
+                        <h3>{latest ? agent.name+' needs your input' : 'Ready to begin'}</h3>}
+                      {!current.proposal && latest && <p className="therapy-note">{latest}</p>}
+                      <details open={!current.proposal && !latest}><summary>{stateLabel[current.state]} · {triggerLabel[current.trigger] ?? current.trigger}</summary><p className="therapy-note">{current.incident.note}</p></details>
                       {current.trigger==='reply_feedback' && <p>Ask for a fix below. The current settings must miss the check twice and the fix must pass twice. Only you can apply it.</p>}
                       {current.summary && <p><strong>Summary:</strong> {current.summary}</p>}
                       {current.proposal && (
                         <>
-                          <p><strong>Cause:</strong> {current.proposal.cause ?? 'unclear'}{current.proposal.reason ? ` · ${current.proposal.reason}` : ''}</p>
-                          <Diff text={current.proposal.diff} />
+                          <h3>What would change</h3>
+                          {current.proposal.reason && <p>{current.proposal.reason}</p>}
+                          {current.proposal.diff && current.proposal.diff !== '(notebook changed)' && <Diff text={current.proposal.diff} />}
                           {current.proposal.memoryDiff && (
                             <details open><summary>Private notebook changes</summary><Diff text={current.proposal.memoryDiff} /></details>
                           )}
+                          <details><summary>Test details · {current.proposal.rehearsal.filter(r=>r.pass).length} of {current.proposal.rehearsal.length} passed</summary>
                           <ul className="therapy-rehearsal">
                             {current.proposal.before && <RehearsalResult label="Current instructions on the incident:" result={current.proposal.before} />}
                             {current.proposal.rehearsal.map((r, i) => <RehearsalResult key={r.case} label={`Fix on case ${i + 1}:`} result={r} />)}
@@ -150,6 +181,7 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                               <p>The baseline failed ({callout.suggestion.failures.join('; ')}); the fix passed the same check.</p>
                             </div>
                           ) : <p>No distinguishing case was verified. Try a variation of the incident that exposes the old behavior, then rehearse it against both settings.</p>)}
+                          </details>
                         </>
                       )}
                       {current.cases.length > 0 && (
@@ -165,28 +197,41 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                         </details>
                       )}
                       {current.transcript.length > 0 && (
-                        <details open={ownerSession}>
+                        <details>
                           <summary>Conversation ({current.transcript.length / 2} turns)</summary>
                           {current.transcript.map((t, i) => (
                             <div className={'interview-turn ' + (t.speaker === 'agent' ? 'agent' : 'owner')} key={i}>
-                              <strong>{t.speaker === 'agent' ? agent.name : ownerSession ? 'You' : current.trigger === 'chief_of_staff' ? 'Chief of Staff' : 'Pack Alpha'}</strong>
+                              <strong>{t.speaker === 'agent' ? agent.name : t.speaker === 'guide' ? 'Wolfpack' : ownerSession ? 'You' : current.trigger === 'chief_of_staff' ? 'Chief of Staff' : 'Pack Alpha'}</strong>
                               <p>{t.text}</p>
                             </div>
                           ))}
                         </details>
                       )}
-                      {busy === 'turn' && <p className="interview-pending" role="status">{agent.name} is reflecting and rehearsing…</p>}
+
                     </section>
-                  ) : (
+                  ) : notice ? null : (
                     <section className="therapy-section">
                       <h3>Start a session</h3>
                       <p>Describe what went wrong and what you want instead. {agent.name} will look at its recent runs, find the cause and propose the smallest fix.</p>
                       <textarea rows={3} maxLength={1200} value={note} placeholder={`What should ${agent.name} handle differently?`} onChange={e => setNote(e.target.value)} />
                       <Button variant="default" disabled={!!busy || note.trim().length < 10}
-                        onClick={() => void act('open', 'therapyOpen', { member: agent.id, note: note.trim(), ...(board.flags[0] ? { flag: board.flags[0].id } : {}) }).then(() => setNote(''))}>
-                        Start session
+                        onClick={() => void act('open', 'therapySend', { member: agent.id, message: note.trim(), guided: true })}>
+                        Draft and test
                       </Button>
                     </section>
+                  )}
+
+                  {board.flags.length > 0 && (
+                    <details key={current?.id ?? 'past'} className="therapy-flags">
+                      <summary>Other things to review ({board.flags.length})</summary>
+                      {board.flags.map(f => (
+                        <div className="therapy-flag" key={f.id}>
+                          <span><strong>{triggerLabel[f.trigger] ?? f.trigger}</strong>{' '}
+                            {f.evidence.quote ? `“${f.evidence.quote}”` : f.evidence.tool ? `${f.evidence.tool} denied ${f.evidence.denials} times` : ''}</span>
+                          <button type="button" disabled={!!busy} onClick={() => void act('dismiss', 'therapyList', { dismiss: [f.id] })}>Dismiss</button>
+                        </div>
+                      ))}
+                    </details>
                   )}
 
                   {board.sessions.some(s => s.watch) && (
@@ -194,7 +239,7 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                       <h3>Watching applied fixes</h3>
                       {board.sessions.filter(s => s.watch).slice(0, 5).map(s => (
                         <p key={s.id} className={'therapy-watch ' + s.watch!.state}>
-                          {s.summary ?? s.incident.note}: {s.watch!.runs.filter(r => r.pass).length} of {s.watch!.runs.length} later runs follow it
+                           {s.summary ?? s.incident.note} · {s.watch!.state === 'no_case' ? 'No live check for this change' : s.watch!.state === 'rolled_back' ? 'Restored previous settings' : !s.watch!.runs.length ? 'Waiting for matching work' : s.watch!.runs.filter(r=>r.pass).length+' of '+s.watch!.runs.length+' later runs passed'}
                           {s.watch!.state === 'slipped' ? ' · slipped' : s.watch!.state === 'holding' ? ' · holding' : ''}
                         </p>
                       ))}
@@ -224,27 +269,39 @@ export function AgentTherapy({ pack, agent }: { pack: string; agent: Row }) {
                   </label>
                 </>
               )}
-              {error && <div className="interview-error" role="alert">{error}</div>}
+
             </div>
-            {current && (
+            {notice && !current && <div className="interview-footer"><div className="interview-actions">
+              {!expectedSession && <Button type="button" onClick={()=>setNotice('')}>Another change</Button>}
+              <Button type="button" variant="default" onClick={close}>Done</Button>
+            </div></div>}
+            {current && !working && (
               <div className="interview-footer">
                 <div className="interview-actions">
-                  <Button type="button" disabled={!!busy} onClick={() => void act('reject', 'therapyReject', { session: current.id, reason: 'Rejected by the owner.' })}>
-                    {current.proposal ? 'Reject' : 'Close session'}
+                  <Button type="button" disabled={!!busy} onClick={() => void act('reject', current.stale ? 'therapyClose' : 'therapyReject', { session: current.id, reason: current.stale ? 'Settings changed.' : 'Rejected by the owner.' })}>
+                    {current.proposal && !current.stale ? 'Reject' : 'Close session'}
                   </Button>
-                  {current.proposal && (
-                    <Button variant="default" disabled={!!busy || !current.proposal.passed} onClick={() => void act('apply', 'therapyApply', { session: current.id, proposal: current.proposal!.id })}>
-                      {busy === 'apply' ? 'Applying…' : current.proposal.passed ? 'Apply fix' : 'Fails rehearsal'}
+                  {current.stale ? null : current.proposal?.passed ? (
+                    <Button variant="default" disabled={!!busy} onClick={() => void act('apply', 'therapyApply', { session: current.id, proposal: current.proposal!.id })}>
+                      {busy === 'apply' ? 'Applying…' : 'Apply fix'}
                     </Button>
-                  )}
+                  ) : guided && current.proposal ? (
+                    <Button variant="default" disabled={!!busy} onClick={() => void act('retry','therapyTurn',{session:current.id, retryProposal: current.proposal!.id, message:'Revise this draft and run the checks again.'})}>
+                      Revise and retest
+                    </Button>
+                  ) : ownerSession && !latest ? (
+                    <Button variant="default" disabled={!!busy} onClick={() => void act('turn','therapyTurn',{session:current.id,message:'Propose the smallest fix to the request and rehearse it.', guided:true})}>
+                      Draft and test
+                    </Button>
+                  ) : null}
                 </div>
-                {ownerSession && (
+                {ownerSession && !current.stale && (
                   <form className="interview-composer" onSubmit={e => {
                     e.preventDefault()
                     const text = message.trim()
-                    if (text) void act('turn', 'therapyTurn', { session: current.id, message: text }).then(() => setMessage(''))
+                    if (text) void act('turn', 'therapyTurn', { session: current.id, message: text, guided: true })
                   }}>
-                    <textarea rows={2} aria-label="Therapy message" placeholder={'Message ' + agent.name + '…'} value={message} maxLength={3000}
+                    <textarea rows={2} aria-label="Therapy message" placeholder={current.proposal ? 'Optional feedback for ' + agent.name + '…' : 'Message ' + agent.name + '…'} value={message} maxLength={3000}
                       disabled={!!busy} onChange={e => setMessage(e.target.value)} />
                     <Button variant="default" type="submit" aria-label="Send therapy message" disabled={!!busy || !message.trim()}><ArrowUp size={16} /></Button>
                   </form>

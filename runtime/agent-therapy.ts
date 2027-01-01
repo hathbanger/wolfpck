@@ -1,5 +1,6 @@
 import { noteInstructed } from './taught-stops.ts'
 import { randomUUID } from 'node:crypto'
+import { guideInstructions, guideProgress, misplacedVoiceWord, repairRequest, retryCheck, withGuide, type GuideProgress } from './therapy-guide.ts'
 import { z } from 'zod'
 import { askAgent, interviewContext, interviewState, type Broker } from './agent-interview.ts'
 import { packSecondContacts } from './command-center-home.ts'
@@ -43,6 +44,7 @@ const answerSchema = z.object({
   }).nullable().optional(),
   expect: z.unknown().nullable().optional(),
   alternatePrompt: z.unknown().optional(),
+  voicePrompt: z.string().nullish(),
 })
 
 export type ProfileFields = { description: string; ownership: string; dayToDay: string }
@@ -272,6 +274,7 @@ function questionInText(reply: string) {
 export function checkExpectation(expect: Expectation, plan: { tools: string[]; reply: string; asked?: boolean }) {
   const reply = plan.reply.toLowerCase()
   const failures = [
+    ...(expect.maxWords && (!reply.trim() || reply.trim().split(/\s+/).length > expect.maxWords) ? [`expected a reply of 1–${expect.maxWords} words`] : []),
     ...(expect.mustCall ?? []).filter(tool => !plan.tools.includes(tool)).map(tool => `did not call ${tool}`),
     ...(expect.mustNotCall ?? []).filter(tool => plan.tools.includes(tool)).map(tool => `called ${tool}`),
     ...(expect.mustMention ?? []).filter(text => !mentions(reply, text)).map(text => `reply did not mention “${text}”`),
@@ -373,11 +376,12 @@ function improved(p: Pack, s: Record<string, unknown>, before: BaselineRehearsal
     usable(results.find(r => r.case === focus.id), true) && usable(before.repeat.after, true)
 }
 
-export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: string; message: string }, ask: Ask, now = Date.now()) {
+export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: string; message: string }, ask: Ask, now = Date.now(), guide?: GuideProgress) {
   const s = session(p, input.session)
   guard(p, s, who)
   if (!liveStates.includes(s.state as typeof liveStates[number])) fail('This session is closed. Open a new one.')
   const member = String(s.member)
+  if (guideProgress(p, member) !== (guide ?? null)) fail('This change is already in progress.')
   const feedback = s.trigger === 'reply_feedback'
   const reviewed = feedback ? feedbackFocus(p, s) : undefined
   if (feedback && !reviewed) fail('The feedback or its regression case changed. Close this session and review the current examples.')
@@ -385,9 +389,16 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   if (seq >= maxTurns * 2) fail('This session reached its turn limit. Submit the current proposal or close the session.')
   if (drifted(p, s)) fail('The teammate’s role, notebook or profile changed after this session opened. Close it and open a new session on the current settings.')
   const message = scrub(input.message).slice(0, 3000)
-  p.run('insert into therapy_messages values(?,?,?,?,?)', s.id, seq, 'therapist', message, now)
+  p.run('insert into therapy_messages values(?,?,?,?,?)', s.id, seq, guide?.retry ? 'guide' : 'therapist', message, now)
   const baseProfile = JSON.parse(String(s.base_profile)) as ProfileFields
-  const draft = latestProposal(p, String(s.id)) ?? { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
+  const previous = latestProposal(p, String(s.id))
+  const draft = previous ?? { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
+  const guided = !!guide && s.opened_by === 'owner' && s.trigger === 'owner'
+  const checkCurrent = () => {
+    const current = session(p, input.session)
+    if (current.state !== s.state || latestProposal(p, input.session)?.id !== previous?.id || drifted(p, current))
+      fail('This session changed during rehearsal. Reopen it to review the latest draft.')
+  }
   const incident = JSON.parse(String(s.incident))
   if (feedback) incident.feedback = { label: incident.feedback.label, prompt: reviewed!.prompt, expect: reviewed!.expect }
   const prompt = JSON.stringify({
@@ -404,7 +415,8 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   let answer: z.infer<typeof answerSchema> | undefined
   try {
     for (let attempt = 0; attempt < 3 && !answer; attempt++)
-      answer = parseJson(answerSchema, await ask(therapySystem, prompt, 'therapy'))
+      answer = parseJson(answerSchema, await ask(guided ? therapySystem + '\n' + guideInstructions : therapySystem, prompt, 'therapy'))
+    checkCurrent()
   } catch (error) {
     p.run('delete from therapy_messages where session=? and seq=?', s.id, seq)
     throw error
@@ -428,21 +440,33 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
   const profileChanged = JSON.stringify(profile) !== JSON.stringify(draft.profile)
   const proposedExpect = answer.expect ? expectationSchema.safeParse(present(answer.expect)) : undefined
   let proposal: ReturnType<typeof latestProposal> | undefined
-  if (role !== draft.role || memory !== draft.memory || profileChanged) {
+  const retest = guided && guide?.retry && previous && answer.cause !== 'setup' && answer.cause !== 'permission'
+  if (role !== draft.role || memory !== draft.memory || profileChanged || retest) {
     const cases = memberCases(p, member)
     const sessionCase = reviewed ?? cases.find(c => c.session === s.id)
     const earlierRow = p.rows('select expect, cases from therapy_proposals where session=? and expect is not null order by created desc, rowid desc limit 1', s.id)[0]
     const earlier = earlierRow?.expect
     const alternate = typeof answer.alternatePrompt === 'string' ? scrub(answer.alternatePrompt).trim().slice(0, 2000) : ''
-    // With no matching run to replay, rehearse the request the agent suggested so the fix can still be tested.
-    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request || alternate || draftPrompt(earlierRow?.cases)
-    const draftExpect = proposedExpect?.success ? proposedExpect.data : earlier ? expectationSchema.parse(JSON.parse(String(earlier))) : undefined
-    const draftCase = !sessionCase && draftExpect && incidentRequest
+    // Keep an existing proposed check on retry, even if another case was saved since then.
+    const suggested = proposedExpect?.success ? proposedExpect.data : undefined
+    const prior = earlier ? expectationSchema.parse(JSON.parse(String(earlier))) : undefined
+    const retry = guided && guide?.retry && prior
+    const original = draftPrompt(earlierRow?.cases)
+    const replace = retry && guide?.voiceWord
+    const voice = guided && (!sessionCase || retry) && answer.voicePrompt ? scrub(answer.voicePrompt).trim().slice(0, 2000) : ''
+    const repair = replace && voice && (suggested?.maxWords || suggested?.mustNotMention?.length) ? replace : undefined
+    const revised = retry && repair ? expectationSchema.safeParse(retryCheck(retry, suggested, repair)) : undefined
+    const sample = !retry || revised?.success ? voice : ''
+    const incidentRequest = sample || (retry && original) || incident.runs?.[0]?.request || alternate || original
+    const draftExpect = revised?.success ? revised.data : retry || suggested || prior
+    const draftCase = (!sessionCase || retry) && draftExpect && incidentRequest
       ? [{ id: 'proposed', prompt: String(incidentRequest).slice(0, 2000), expect: draftExpect }] : []
     const all = [...draftCase, ...cases]
+    if (guide) guide.stage = 'rehearse'
     const rehearsal = all.length ? await rehearse(p, member, { role, memory, profile }, all, ask) : []
     const focus = draftCase[0] ?? sessionCase
     const baseline = { role: String(s.base_role), memory: String(s.base_memory), profile: baseProfile }
+    if (guide) guide.stage = 'compare'
     const before: BaselineRehearsal | null = focus ? (await rehearse(p, member, baseline, [focus], ask))[0] : null
     if (feedback && focus && before && !before.pass && before.reply !== undefined && rehearsal.every(r => r.pass)) {
       // Reverse the order on the second pair. Both trials use the same binding and owner check.
@@ -450,7 +474,7 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
       const [newPlan] = await rehearse(p, member, { role, memory, profile }, [focus], ask, 'therapy-confirm-after')
       before.repeat = { before: oldPlan, after: newPlan }
     }
-    if (!feedback && focus && before?.pass && alternate && !all.some(c => c.prompt.trim() === alternate)) {
+    if (!feedback && !sample && focus && before?.pass && alternate && !all.some(c => c.prompt.trim() === alternate)) {
       const candidate = [{ id: 'alternate', prompt: alternate, expect: focus.expect }]
       const [oldPlan] = await rehearse(p, member, baseline, candidate, ask, 'therapy-rehearsal-alternate-baseline')
       // A transport/parse failure is not evidence that the old settings failed the check.
@@ -459,7 +483,10 @@ export async function therapyTurn(p: Pack, who: TherapyActor, input: { session: 
         if (newPlan.pass) before.suggestion = { prompt: alternate, failures: oldPlan.failures }
       }
     }
-    const passed = rehearsal.length > 0 && rehearsal.every(r => r.pass) && improved(p, s, before, rehearsal)
+    checkCurrent()
+    const compared = !guided || !focus || before?.reply !== undefined
+    const changed = role !== s.base_role || memory !== s.base_memory || JSON.stringify(profile) !== JSON.stringify(baseProfile)
+    const passed = (!guided || changed) && compared && rehearsal.length > 0 && rehearsal.every(r => r.pass) && improved(p, s, before, rehearsal)
     const id = randomUUID()
     const profileDiff = (Object.keys(profile) as (keyof ProfileFields)[]).filter(k => profile[k] !== baseProfile[k])
       .map(k => `profile ${k}:\n${roleDiff(baseProfile[k], profile[k])}`)
@@ -512,6 +539,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
   if (who.actor !== 'owner') fail('Only the owner can apply a therapy proposal.')
   const s = session(p, input.session)
   const member = String(s.member)
+  if (guideProgress(p, member)) fail('Wait for this rehearsal to finish before applying a change.')
   const result = p.tx(() => {
     if (s.state !== 'awaiting_owner' && s.state !== 'proposed') fail('This session has nothing waiting to apply.')
     const proposal = latestProposal(p, String(s.id)) ?? fail('This session has no proposal.')
@@ -532,7 +560,7 @@ export function applyProposal(p: Pack, who: TherapyActor, input: { session: stri
     const version = p.run('insert into agent_role_versions(member,role,memory,profile,session,approved_by,reason,at) values(?,?,?,?,?,?,?,?)',
       member, proposal.role, proposal.memory, JSON.stringify(proposal.profile), s.id, approvedBy, proposal.reason ?? String(s.summary ?? 'therapy change'), now).lastInsertRowid
     const suggested = p.rows('select expect from therapy_proposals where id=?', proposal.id)[0]?.expect
-    const incidentRequest = JSON.parse(String(s.incident)).runs?.[0]?.request || draftPrompt(JSON.stringify(proposal.cases))
+    const incidentRequest = draftPrompt(JSON.stringify(proposal.cases)) || JSON.parse(String(s.incident)).runs?.[0]?.request
     if (suggested && incidentRequest && !p.rows('select 1 from therapy_cases where session=?', s.id).length)
       p.run('insert into therapy_cases values(?,?,?,?,?,?,NULL)', randomUUID(), member, s.id, String(incidentRequest).slice(0, 2000), String(suggested), now)
     p.run("update therapy_sessions set state='applied', closed=? where id=?", now, s.id)
@@ -587,8 +615,8 @@ export function rollbackRole(p: Pack, who: TherapyActor, input: { member: string
 }
 
 function realRunCheck(e: Expectation): Expectation | undefined {
-  const check = { mustCall: e.mustCall, mustNotCall: e.mustNotCall, mustNotMention: e.mustNotMention, askOwner: e.askOwner }
-  return check.askOwner !== undefined || check.mustCall?.length || check.mustNotCall?.length || check.mustNotMention?.length ? check : undefined
+  const check = { mustCall: e.mustCall, mustNotCall: e.mustNotCall, mustNotMention: e.mustNotMention, askOwner: e.askOwner, maxWords: e.maxWords }
+  return check.maxWords || check.askOwner !== undefined || check.mustCall?.length || check.mustNotCall?.length || check.mustNotMention?.length ? check : undefined
 }
 
 // A successful call can still be screened out. Only a posted input card or
@@ -766,12 +794,32 @@ export function therapyFlagNote(p: Pack) {
 
 export function sessionDetail(p: Pack, id: string) {
   const s = session(p, id)
+  const stale = liveStates.includes(s.state as typeof liveStates[number]) && drifted(p, s)
   const proposal = latestProposal(p, id)
+  const messages = transcript(p, id)
+  const index = proposal?.before ? proposal.rehearsal.findIndex((r: Rehearsal) => r.case === proposal.before.case) : -1
+  const example = proposal?.cases[index]
+  const [prompt, check] = example ? JSON.parse(example) as [string, Expectation] : []
+  const incident = JSON.parse(String(s.incident))
+  const voiceWord = !stale && s.trigger === 'owner' && s.opened_by === 'owner' &&
+    prompt && check && proposal?.before?.case === 'proposed'
+    ? misplacedVoiceWord(incident.note, prompt, check, proposal.rehearsal[index].failures) : undefined
   return {
     id: String(s.id), member: String(s.member), state: String(s.state), trigger: String(s.trigger), openedBy: String(s.opened_by),
-    incident: JSON.parse(String(s.incident)), summary: s.summary ? String(s.summary) : null,
-    transcript: transcript(p, id), proposal: proposal ? {
-      ...proposal, passed: proposal.passed && !unrehearsed(p, String(s.member), proposal.cases).length &&
+    incident, summary: s.summary ? String(s.summary) : null,
+    stale, retried: messages.at(-2)?.speaker === 'guide',
+    transcript: messages.map(m => m.speaker === 'guide' ? { speaker:'guide', text:'Revise the draft and run the checks again.' } : m),
+    proposal: proposal ? {
+      example: prompt, voiceWord,
+      check: check && [
+        ...(check.maxWords ? [`up to ${check.maxWords} words`] : []),
+        ...(check.mustCall ?? []).map(tool=>`call ${tool}`),
+        ...(check.mustNotCall ?? []).map(tool=>`avoid ${tool}`),
+        ...(check.mustMention ?? []).map(text=>`include “${text}”`),
+        ...(check.mustNotMention ?? []).map(text=>`avoid “${text}”`),
+        ...(check.askOwner === undefined ? [] : [check.askOwner ? 'ask first' : 'no follow-up question']),
+      ],
+      ...proposal, passed: !stale && proposal.passed && !unrehearsed(p, String(s.member), proposal.cases).length &&
         (!liveStates.includes(s.state as typeof liveStates[number]) || improved(p, s, proposal.before, proposal.rehearsal)),
       memoryDiff: proposal.memoryDiff ?? (proposal.memory !== s.base_memory ? roleDiff(String(s.base_memory), proposal.memory) || '(notebook reformatted)' : null),
     } : null,
@@ -802,15 +850,52 @@ function relatedRuns(p: Pack, member: string, message: string) {
 const behaviorFooter = 'The owner may have sent this to several agents. Change only what applies to you. If the request is clear, propose the smallest lasting fix now, with its regression check and an alternatePrompt.'
 const answering = new WeakMap<Pack, Set<string>>()
 
+// Only owner-authored requests get an automatic second pass. Keep the failed
+// proposal intact until the replacement finishes, and never apply from here.
+async function guideTurn(p: Pack, input: { session: string; message: string; retryProposal?: string; replaceVoiceWord?:string }, ask: Ask, now: number) {
+  const s = session(p, input.session)
+  const member = String(s.member)
+  const owner = { actor: 'owner' as const }
+  if (s.opened_by !== 'owner' || s.trigger !== 'owner') {
+    if (input.retryProposal) fail('Only your own behavior drafts can be retried here.')
+    return therapyTurn(p, owner, input, ask, now)
+  }
+  return withGuide(p, member, async progress => {
+    const retry = (draft: NonNullable<ReturnType<typeof latestProposal>>) => {
+      progress.retry = true
+      progress.failed = draft.rehearsal.find((r: Rehearsal) => !r.pass)?.failures[0] ?? 'No usable check'
+      progress.stage = 'draft'
+      const message = progress.voiceWord
+        ? repairRequest+' The owner chose a voice example. Replace the requirement to say “'+progress.voiceWord+'” with an observable style check and supply voicePrompt.'
+        : repairRequest
+      return therapyTurn(p, owner, { session: input.session, message }, ask, now, progress)
+    }
+    if (input.retryProposal) {
+      const current = sessionDetail(p, input.session).proposal
+      if (!current || current.id !== input.retryProposal || current.passed) throw new TherapyError('This draft changed. Reopen it before retrying.')
+      if (input.replaceVoiceWord && input.replaceVoiceWord !== current.voiceWord) fail('That wording check cannot be replaced. Reopen the draft.')
+      progress.voiceWord = input.replaceVoiceWord
+      return retry(current)
+    }
+    const result = await therapyTurn(p, owner, input, ask, now, progress)
+    if (result.proposal && !result.proposal.passed && result.cause !== 'setup' && result.cause !== 'permission' &&
+        transcript(p, input.session).length < maxTurns * 2) {
+      const failed = latestProposal(p, input.session)
+      if (failed?.id === result.proposal.id) return retry(failed)
+    }
+    return result
+  })
+}
+
 /** Send one agent the owner's behavior request: continue its open session, or open one on the runs it concerns. */
-export async function sendBehaviorChange(p: Pack, input: { member: string; message: string }, ask: Ask, now = Date.now()) {
+export async function sendBehaviorChange(p: Pack, input: { member: string; message: string; guided?: boolean }, ask: Ask, now = Date.now()) {
   ensureTherapy(p)
   const owner = { actor: 'owner' as const }
   const agent = activeAgent(p, input.member)
   const member = String(agent.id), name = String(agent.name)
   const busy = answering.get(p) ?? new Set<string>()
   answering.set(p, busy)
-  if (busy.has(member)) fail(`${name} is still answering your last message.`)
+  if (busy.has(member) || guideProgress(p, member)) fail(`${name} is still answering your last message.`)
   busy.add(member)
   try {
     const text = scrub(`${input.message}\n\n${behaviorFooter}`).slice(0, 3000)
@@ -818,19 +903,21 @@ export async function sendBehaviorChange(p: Pack, input: { member: string; messa
     const stale = !!open && drifted(p, open)
     if (stale) closeSession(p, owner, { session: String(open.id), reason: 'The agent’s settings changed, so a new session was opened.' }, now)
     const live = open && !stale ? String(open.id) : undefined
-    const last = live ? transcript(p, live).slice(-2) : []
-    const repeated = last.length === 2 && last[0].speaker === 'therapist' && last[0].text === text && last[1].speaker === 'agent'
+    const last = live ? transcript(p, live) : []
+    const request = last.findLast(m => m.speaker === 'therapist')
+    const repeated = request?.text === text && last.at(-1)?.speaker === 'agent'
     const id = live ?? openSession(p, owner, { member, tasks: relatedRuns(p, member, input.message), note: input.message }, now).session
-    const reply = repeated ? last[1].text : (await therapyTurn(p, owner, { session: id, message: text }, ask, now)).reply
+    const turn = { session: id, message: text }
+    const reply = repeated ? last.at(-1)!.text : (await (input.guided ? guideTurn(p, turn, ask, now) : therapyTurn(p, owner, turn, ask, now))).reply
     const proposal = latestProposal(p, id)
     return { member, name, session: id, reply, proposal: proposal ? { id: proposal.id, passed: proposal.passed } : null }
   } finally { busy.delete(member) }
 }
 
 const commandInput = {
-  therapySend: z.object({ member: z.string().min(1).max(80), message: z.string().trim().min(10).max(1200) }),
+  therapySend: z.object({ member: z.string().min(1).max(80), message: z.string().trim().min(10).max(1200), guided: z.boolean().optional() }),
   therapyOpen: z.object({ member: z.string().min(1).max(80), tasks: z.array(z.uuid()).max(5).optional(), flag: z.uuid().optional(), note: z.string().trim().min(10).max(1200), feedback: feedbackCaseSchema.optional() }),
-  therapyTurn: z.object({ session: z.uuid(), message: z.string().trim().min(1).max(3000) }),
+  therapyTurn: z.object({ session: z.uuid(), message: z.string().trim().min(1).max(3000), guided: z.boolean().optional(), retryProposal: z.uuid().optional(), replaceVoiceWord:z.string().min(1).max(120).optional() }).refine(input=>!input.replaceVoiceWord || !!input.retryProposal),
   therapyCase: z.object({ session: z.uuid(), prompt: z.string().trim().min(1).max(2000).optional(), expect: expectationSchema }),
   therapySession: z.object({ session: z.uuid() }),
   therapyCaseRetire: z.object({ session: z.uuid().optional(), case: z.uuid() }),
@@ -840,7 +927,7 @@ const commandInput = {
   therapyMember: z.object({ member: z.string().min(1).max(80) }),
   therapyRollback: z.object({ member: z.string().min(1).max(80), version: z.number().int().positive() }),
   therapySettings: z.object({ autoApply: z.boolean() }),
-  therapyList: z.object({ member: z.string().max(80).optional(), dismiss: z.array(z.uuid()).max(20).optional() }),
+  therapyList: z.object({ member: z.string().max(80).optional(), dismiss: z.array(z.uuid()).max(20).optional(), progressOnly: z.boolean().optional(), draftsOnly: z.boolean().optional() }),
 }
 
 export const therapyCommands = ['therapyList', 'therapySend', 'therapySession', 'therapyOpen', 'therapyTurn', 'therapyCase', 'therapyCaseRetire', 'therapySubmit', 'therapyApply',
@@ -851,11 +938,21 @@ export async function therapyCommand(p: Pack, action: string, a: unknown, broker
   switch (action) {
     case 'therapyList': {
       const input = commandInput.therapyList.parse(a ?? {})
+      if (input.draftsOnly) {
+        ensureTherapy(p)
+        return { drafts: p.rows(`select id, member from therapy_sessions
+          where opened_by='owner' and trigger='owner' and state in (select value from json_each(?))
+          and member in (select id from active_agents) order by created desc`, JSON.stringify(liveStates)).map(row=>({id:String(row.id),member:String(row.member)})) }
+      }
+      if (input.progressOnly) {
+        const progress = guideProgress(p, String(activeAgent(p, input.member ?? fail('Choose an agent.')).id))
+        return { progress: progress ? { ...progress } : null }
+      }
       const board = therapyBoard(p, { dismiss: input.dismiss })
       if (!input.member) return board
       const member = String(activeAgent(p, input.member).id)
       const sessions = p.rows('select id from therapy_sessions where member=? order by created desc limit 20', member).map(row => sessionDetail(p, String(row.id)))
-      return { ...board, flags: board.flags.filter(f => f.member === member), sessions, versions: roleVersions(p, member), feedback: feedbackCases(p, member) }
+      return { ...board, progress: guideProgress(p, member), flags: board.flags.filter(f => f.member === member), sessions, versions: roleVersions(p, member), feedback: feedbackCases(p, member) }
     }
     case 'therapySession': return sessionDetail(p, commandInput.therapySession.parse(a).session)
     case 'therapyOpen': return openSession(p, owner, commandInput.therapyOpen.parse(a))
@@ -865,6 +962,7 @@ export async function therapyCommand(p: Pack, action: string, a: unknown, broker
     }
     case 'therapyTurn': {
       const input = commandInput.therapyTurn.parse(a)
+      if (input.guided || input.retryProposal) return guideTurn(p, input, askFor(String(session(p, input.session).member)), Date.now())
       return therapyTurn(p, owner, input, askFor(String(session(p, input.session).member)))
     }
     case 'therapyCase': return saveCase(p, owner, commandInput.therapyCase.parse(a))

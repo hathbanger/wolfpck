@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 
 export type ScriptedRequest = { model: string; text: string; tools: string[] }
-type ScriptedReply = (request: ScriptedRequest, json: boolean) => string | undefined
+type ScriptedReply = (request: ScriptedRequest, json: boolean) => string | undefined | Promise<string | undefined>
 
 const models = ['fixture', 'llama3.2:3b']
 const plain = (text: string) =>
@@ -28,13 +28,13 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
   res.end(JSON.stringify(body))
 }
 
-function chat(res: ServerResponse, request: any, log: ScriptedRequest[], reply?: ScriptedReply) {
+async function chat(res: ServerResponse, request: any, log: ScriptedRequest[], reply?: ScriptedReply) {
   const text = lastUserText(request.messages)
   const tools = (request.tools ?? []).map((tool: any) => String(tool.function?.name ?? ''))
   log.push({ model: request.model, text, tools })
   // Fast conversation asks for a JSON object; answer it as a direct reply.
   const structured = request.response_format?.type === 'json_object'
-  const content = reply?.({ model: request.model, text, tools }, structured) ??
+  const content = await reply?.({ model: request.model, text, tools }, structured) ??
     (structured ? JSON.stringify({ action: 'reply', text: plain(text) }) : plain(text))
   const message = { role: 'assistant', content }
   if (request.stream === false)
@@ -55,7 +55,7 @@ export async function scriptedOllama(reply?: ScriptedReply) {
       if (req.method === 'POST' && req.url === '/api/show')
         return models.includes(body.model) ? json(res, 200, { capabilities: ['completion', 'tools'], details: { parameter_size: '1B' } })
           : json(res, 404, { error: 'model not found' })
-      if (req.method === 'POST' && req.url === '/v1/chat/completions') return chat(res, body, requests, reply)
+      if (req.method === 'POST' && req.url === '/v1/chat/completions') return await chat(res, body, requests, reply)
       json(res, 404, { error: 'not scripted' })
     } catch (e) {
       json(res, 500, { error: e instanceof Error ? e.message : String(e) })
