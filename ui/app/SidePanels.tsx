@@ -67,9 +67,9 @@ export function SidePanels({
     councilPanelKey,
   } = sittings
   const { groupPanelOpen, groupRoom, groupPanelKey, groupAppearance, groupSetting } = room
-  const { manageApps } = agentApps
+  const { apps, manageApps } = agentApps
   const { bind } = models
-  const tuning = useTuningPanel(shell, selectInspection)
+  const tuning = useTuningPanel(shell, selectInspection, !!apps.current)
   return (
     <>
       {shell.sidePanel && (

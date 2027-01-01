@@ -11,7 +11,7 @@ export const showTuning = (member: string, id: string) =>
   asked.dispatchEvent(new CustomEvent('show', { detail: { member, id } }))
 
 /** When an agent opens its own profile in the chat on screen, its panel opens beside it. Closing it keeps it closed. */
-export function useTuningPanel(shell: ShellState, inspect: (id: string) => void) {
+export function useTuningPanel(shell: ShellState, inspect: (id: string) => void, appOpen: boolean) {
   const { data, thread, page, details, inspected, drawer } = shell
   const [shown, setShown] = useState<{ member: string; id: string }>()
   const latest = data?.events.findLast((e: Row) => e.thread === thread && e.kind === 'profile_tuning') as
@@ -22,7 +22,7 @@ export function useTuningPanel(shell: ShellState, inspect: (id: string) => void)
     seen.add(latest.id)
     if (Date.now() - latest.at > justNow) return
     // Something else is open there, perhaps with a half-written message. The card in the chat opens this one.
-    if (drawer || (inspected && inspected !== latest.author)) return
+    if (drawer || appOpen || (inspected && inspected !== latest.author)) return
     setShown({ member: latest.author, id })
     inspect(latest.author)
   }, [latest?.id, page, thread])

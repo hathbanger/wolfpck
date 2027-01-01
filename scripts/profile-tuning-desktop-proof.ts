@@ -49,7 +49,7 @@ const model = createServer(async (req, res) => {
   await new Promise((done) => setTimeout(done, input ? 1100 : 100))
   const text = short
     ? 'All 214 pass.'
-    : 'I rewrote my role so I lead with the answer. Press Use this if it reads right to you.'
+    : 'I rewrote my role so I lead with the answer. Press Use this if it reads right to you. It came up in https://github.com/example/widgets/pull/12.'
   const message = input
     ? {
         role: 'assistant',
@@ -131,7 +131,7 @@ try {
   await expect(field.locator('ins').first()).toBeVisible()
   await expect(panel.locator('[data-field="description"] ins')).toHaveText('Short answers, tested work.')
   assert.equal(readAgentProfile(pack, member).profile.role, role)
-  await expect(page.getByText('Press Use this if it reads right to you.')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Press Use this if it reads right to you.').first()).toBeVisible({ timeout: 15_000 })
   await page.waitForTimeout(500)
   await shoot('ready')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -159,6 +159,24 @@ try {
   await expect(panel.getByText('Undone', { exact: true })).toBeVisible()
   assert.deepEqual(problems, [])
   console.log('Undo brought the old profile back, and the card in the chat reopens the change')
+
+  // Something the owner opened beside the chat stays there. The card still opens the profile.
+  await panel.getByRole('button', { name: 'Done', exact: true }).click()
+  await panel.getByRole('button', { name: 'Close agent details' }).click()
+  await page.locator('.transcript a[href="https://github.com/example/widgets/pull/12"]').first().click()
+  const beside = page.locator('.item-drawer')
+  await expect(beside).toBeVisible()
+  await composer.fill('Still too long. Try again.')
+  await composer.press('Enter')
+  const cards = page.getByRole('button', { name: 'Show it', exact: true })
+  await expect(cards).toHaveCount(2, { timeout: 30_000 })
+  await page.waitForTimeout(1500)
+  await expect(beside).toBeVisible()
+  await expect(panel).toBeHidden()
+  await shoot('beside-app')
+  await cards.last().click()
+  await expect(panel).toBeVisible()
+  console.log('An item open beside the chat stayed open, and the card opened the profile when asked')
 } catch (error) {
   await shoot('failed').catch(() => {})
   console.error(problems.join('\n').slice(0, 2000))
