@@ -17,6 +17,7 @@ import { buildTurn, jobToolAllowance, jobToolkitCalls, takeLastAsk } from '../jo
 import { githubItemLink } from './evidence-url.ts'
 import { isCoding, config as codingConfig } from './coding/settings.ts'
 import { recordCareRead } from '../github-watches.ts'
+import { checkOrigins } from '../verification-origin.ts'
 import { githubRead, githubReadMark } from '../work-proof.ts'
 import { type RepositoryProvider } from './github-repository.ts'
 import { describeInputError } from './input-errors.ts'
@@ -731,7 +732,12 @@ export function settleInvocation(inv: InvokeState) {
       )
       p.run(`insert into ${table} values(?,'observation',?,?)`, id, ref, target)
     }
-    p.run('insert or replace into kit_provenance values(?,?)', key, JSON.stringify(provenance))
+    const origins = result.outcome === 'ok' ? checkOrigins(t, result.data as Row) : []
+    p.run(
+      'insert or replace into kit_provenance values(?,?)',
+      key,
+      JSON.stringify(origins.length ? [...provenance, ...origins] : provenance),
+    )
     p.run(
       'update kit_activity set finished=?,outcome=?,evidence=? where id=?',
       finished,

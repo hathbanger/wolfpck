@@ -6,6 +6,7 @@ import { displayTime } from './display-time'
 import { CheckCircle2, ClipboardCheck, ChevronDown, Inbox, LayoutGrid, Wrench } from 'lucide-react'
 import { Crew, CrewHighlights, Impact, News } from './WorkshopProgress'
 import { WorkshopBlueprint } from './WorkshopBlueprint'
+import { WorkshopFeedbackCases } from './WorkshopFeedbackCases'
 import { WorkshopEvidence } from './WorkshopEvidence'
 import { WorkshopDeliverables } from './WorkshopDeliverables'
 import { WorkshopRoutines } from './WorkshopRoutines'
@@ -542,6 +543,7 @@ export function WorkshopHome({
           {progress ? (
             <>
               <Impact progress={progress} />
+              {view.evidenceXP && <WorkshopFeedbackCases key={pack} pack={pack} />}
               {view.routines && <WorkshopRoutines routines={view.routines} days={progress.days} now={progress.now} />}
               {view.evidenceXP && (
                 <WorkshopEvidence

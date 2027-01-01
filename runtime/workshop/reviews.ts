@@ -236,7 +236,11 @@ export function submitReview(
       'Review the submitted execution ' +
         id +
         '. Load review-execution, inspect this review, check the available skills and record an evidence-backed proposal or no change.' +
-        ('nomination' in snapshot ? ' This is an agent nomination. Read the proposed lesson and reproducible verification with sessions.inspect.' : '') +
+        ('nomination' in snapshot
+          ? (snapshot.nomination as Row).origin === 'owner-feedback'
+            ? ' This is an owner-submitted feedback report. Inspect the proposed lesson and check with sessions.inspect. Verify it independently before proposing a change.'
+            : ' This is an agent nomination. Read the proposed lesson and reproducible verification with sessions.inspect.'
+          : '') +
         (automatic
           ? ' The owner enabled autonomous reviews for this Pack. Publish a useful Pack or agent procedure through skills.propose. Use no-change for routine successes, a disabled procedure, or an existing skill that already covers the work. Wolfpack delivers release news.'
           : ' The owner will review your proposal.'),

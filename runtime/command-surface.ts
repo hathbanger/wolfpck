@@ -400,6 +400,8 @@ export const commands = {
   workshopDependencyState: { surface: 'runtime', role: 'admin', read: true, drainRead: true },
   workshopEvidence: { surface: 'runtime', role: 'admin', read: true },
   workshopFeedback: { surface: 'runtime', role: 'member' },
+  workshopFeedbackCases: { surface: 'runtime', role: 'admin', read: true },
+  workshopFeedbackStep: { surface: 'runtime', role: 'admin' },
   workshopHome: { surface: 'runtime', role: 'viewer', read: true },
   workshopImpactReports: { surface: 'runtime', role: 'admin' },
   workshopInfo: { surface: 'runtime', role: 'viewer', read: true, drainRead: true },

@@ -50,6 +50,7 @@ import { chatCommands } from '../chat-commands.ts'
 import { SideRefused, listSides, showSide } from '../side-owner.ts'
 import { linkPreview } from '../link-preview.ts'
 import { browseSkills, inspectSkill, installSkill, installedSkills, setSkillOn } from '../skill-store.ts'
+import { sageOutcomes, recordSageStep } from '../workshop/sage-outcomes.ts'
 import { evidencePoints } from '../workshop/evidence-points.ts'
 import { sourceCheckout, workshopIdentity, workshopPacks } from '../workshop/workspace.ts'
 import { appsCommand, messageAppSelection, saveMessageSelection, startPullRequestWatch } from '../apps/runtime.ts'
@@ -289,6 +290,10 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     if (action === 'workshopAuditScan') await rt.homebaseAudits.scan(p, rt.packs)
     if (action === 'workshopAuditBrief') return rt.homebaseAudits.brief(p, rt.findPack(uid(a.source)), uid(a.recipient), rt.str(a.home,4096), z.number().int().parse(a.checked))
     return rt.homebaseAudits.state(p, rt.packs)
+  }
+  if (action === 'workshopFeedbackCases' || action === 'workshopFeedbackStep') {
+    if (p !== rt.workshop || a.connectedOwner !== true) throw Error('Open Workshop as the owner.')
+    return action === 'workshopFeedbackCases' ? sageOutcomes(p) : recordSageStep(p, a.step)
   }
   if (['workshopEvidence','workshopBlueprint','workshopBlueprintSave','workshopBlueprintFeedback','workshopBlueprintReplies'].includes(action)) {
     if (p !== rt.workshop) throw Error('Open the Workshop first.')

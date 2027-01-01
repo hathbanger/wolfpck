@@ -167,7 +167,7 @@ export function improvementsState(w: Pack) {
       json_extract(e.body,'$.auditorUpdate') audit,r.event is not null reviewed,
       scout.scenario,draft.source scoutSource,scout.expected,scout.result,scout.passed,demo.state demoState,
       memory.task is not null memoryUpdate,
-      exists(select 1 from workshop_memory_versions v where v.task=memory.task and v.dismissed=0) canUndoMemory
+      exists(select 1 from workshop_memory_versions v where v.task=memory.task and v.dismissed=0 and not exists(select 1 from workshop_feedback_cases c where c.version=v.id and not c.legacy)) canUndoMemory
       from workshop_inbox_updates n join events e on e.id=n.event
       left join workshop_memory_news memory on memory.event=e.id
       left join dexter_skill_scout_news scout on scout.event=e.id

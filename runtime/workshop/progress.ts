@@ -230,7 +230,7 @@ export function workshopProgress(w: Pack, packs: Map<string, Pack>, now: number,
       'saved',
       `select e.author,m.pack from workshop_memory_news n
     join events e on e.id=n.event join workshop_memory_versions m on m.task=n.task
-    where e.at>? and e.at<=? and m.dismissed=0 and not exists(select 1 from hidden_messages h where h.event=e.id)`,
+    where e.at>? and e.at<=? and m.dismissed=0 and not exists(select 1 from workshop_feedback_cases c where c.version=m.id) and not exists(select 1 from hidden_messages h where h.event=e.id)`,
     )
   if (exists(w, 'workshop_owner_handoffs'))
     credit(

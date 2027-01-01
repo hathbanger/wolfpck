@@ -2,6 +2,22 @@ import type { Pack } from '../store.ts'
 import { replySamples } from '../reply-samples.ts'
 import { feedbackFocuses, type FeedbackFocus, type ReplyVerdict } from '../reply-verdicts.ts'
 
+// Resolve native work.proof evidence identically for job data and Sage rechecks.
+// Keep the original read, task and destination visible and in the same private chat.
+export const verificationReads = `
+    from live_messages m cross join json_each(m.body,'$.rows') r
+    cross join kit_activity k on k.id=substr(r.value->>'value',instr(r.value->>'value',' · ')+3)
+    cross join segments s on s.id=k.run and s.thread=m.thread
+    cross join tasks t on t.id=s.task and t.owner=m.author and t.thread=m.thread and t.root=k.root
+    where m.writer='native' and m.app='Verification' and m.source like 'work-proof/%'
+      and r.value->>'label'='Evidence'
+      and m.body->>'status' in ('succeeded','blocked')
+      and k.member=m.author and k.session=m.thread and k.outcome='ok' and k.finished is not null
+      and k.finished<=m.updated and r.value->>'value'=k.tool||' · '||k.id
+      and not context_expired(s.id) and not context_expired(t.id)
+      and exists(select 1 from active_threads h where h.id=m.thread and h.peer is null)
+      and not exists(select 1 from hidden_messages d where d.event=m.id or d.event=m.anchor)`
+
 const day = 86_400_000
 export const dailyLimit = 3
 
@@ -50,18 +66,8 @@ function submissions(p: Pack, from: number, now: number) {
   for (const r of p.rows(
     `select t.root,t.owner,k.at,m.body->>'status' status,
     exists(select 1 from json_each(m.body,'$.rows') a where a.value->>'label'='Attempt') attempted
-    from live_messages m cross join json_each(m.body,'$.rows') r
-    cross join kit_activity k on k.id=substr(r.value->>'value',instr(r.value->>'value',' · ')+3)
-    cross join segments s on s.id=k.run and s.thread=m.thread
-    cross join tasks t on t.id=s.task and t.owner=m.author and t.thread=m.thread and t.root=k.root
-    where m.writer='native' and m.app='Verification' and m.source like 'work-proof/%'
-      and m.updated>=? and m.updated<=? and r.value->>'label'='Evidence'
-      and m.body->>'status' in ('succeeded','blocked')
-      and k.member=m.author and k.session=m.thread and k.outcome='ok' and k.finished is not null
-      and k.at>=? and k.finished<=m.updated and r.value->>'value'=k.tool||' · '||k.id
-      and not context_expired(s.id) and not context_expired(t.id)
-      and exists(select 1 from active_threads h where h.id=m.thread and h.peer is null)
-      and not exists(select 1 from hidden_messages d where d.event=m.id or d.event=m.anchor)`,
+    ${verificationReads}
+      and m.updated>=? and m.updated<=? and k.at>=?`,
     from,
     now,
     from,
