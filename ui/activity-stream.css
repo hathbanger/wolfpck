@@ -86,13 +86,15 @@ main > .command-center-live { flex: 1; }
 .stream-from time { min-width: 26px; text-align: right; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .stream-row[data-wrong] .stream-tile { box-shadow: 0 0 0 2.5px var(--canvas), 0 0 0 4.5px oklch(.58 .21 28); }
 
-/* Big moments are solid colour, so they stand out from the steady run of tool calls. */
+/* Big moments wear a deeper tint than the steady run of tool calls. Only the green of work that went well is solid. */
 .stream-row[data-loud] { margin-block: 5px 8px; }
-.stream-row[data-loud] .stream-line { padding-block: 10px; background: var(--brand); color: oklch(.99 .005 260); font-size: 14.5px; font-weight: 550; }
-.stream-row[data-loud] .stream-line:hover, .stream-row[data-loud][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 88%, black); }
-.stream-row[data-loud] .stream-tile { background: oklch(.99 .005 260); color: var(--brand); }
-.stream-row[data-loud] :is(strong, small, time) { color: inherit; }
-.stream-row[data-loud] .stream-from img { filter: brightness(0) invert(1); }
+.stream-row[data-loud] .stream-line { padding-block: 10px; background: color-mix(in oklab, var(--brand) 19%, var(--canvas)); font-size: 14.5px; font-weight: 550; }
+.stream-row[data-loud] .stream-line:hover, .stream-row[data-loud][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 28%, var(--canvas)); }
+.stream-row[data-loud='good'] .stream-line { background: var(--brand); color: oklch(.99 .005 260); }
+.stream-row[data-loud='good'] .stream-line:hover, .stream-row[data-loud='good'][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 88%, black); }
+.stream-row[data-loud='good'] .stream-tile { background: oklch(.99 .005 260); color: var(--brand); }
+.stream-row[data-loud='good'] :is(strong, small, time) { color: inherit; }
+.stream-row[data-loud='good'] .stream-from img { filter: brightness(0) invert(1); }
 
 .stream-more { padding: 8px 9px 12px 51px; font-size: 13px; }
 .stream-more p { margin: 0 0 9px; color: var(--quiet); }

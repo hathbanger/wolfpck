@@ -86,12 +86,13 @@ function Row({
   const who = item.kind === 'you' ? 'You' : item.who
   const text = deed(item)
   const loud = item.kind !== 'tool' && isMoment(row)
+  const good = item.kind === 'done' || item.brand === 'resumed'
   const times = item.kind === 'tool' && row.ids.length > 1 ? row.ids.length : 0
   const place = pack?.name ?? 'Another Pack'
   return (
     <li
       className="stream-row"
-      data-loud={loud || undefined}
+      data-loud={loud ? (good ? 'good' : 'soft') : undefined}
       data-open={open || undefined}
       data-wrong={row.wrong > 0 || undefined}
       style={{ '--brand': color } as CSSProperties}

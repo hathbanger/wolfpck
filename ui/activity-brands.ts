@@ -70,7 +70,7 @@ const ink = {
   page: 'oklch(0.52 0.2 270)',
   memory: 'oklch(0.55 0.17 310)',
   trouble: 'oklch(0.58 0.21 28)',
-  ask: 'oklch(0.66 0.16 70)',
+  ask: 'oklch(0.64 0.13 80)',
   you: 'oklch(0.5 0.22 264)',
   done: 'oklch(0.56 0.17 148)',
   talk: 'oklch(0.58 0.11 230)',
