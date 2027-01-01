@@ -9,6 +9,7 @@ import { githubAuthor } from './github-author.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { githubItemLink } from './evidence-url.ts'
 import { recordReviewVerdict } from '../review-verdicts.ts'
+import { noteRestPull } from './moved-pulls.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import type { Pack } from '../store.ts'
 import { z } from 'zod'
@@ -359,6 +360,7 @@ export async function updateIssue(
     }
     // Canonical PR reads need no issue lookup to discover the item type.
     const initialPull = (action === 'diff' || action === 'inspect') && link?.kind === 'PR' ? await api('pulls/' + number) : undefined
+    noteRestPull(p, c, repo, initialPull)
     const issue = initialPull ?? await api(route)
     await check()
     const item = githubItemLink(issue.html_url)
@@ -448,6 +450,7 @@ export async function updateIssue(
       let count: number = pr.changed_files
       let files = head === pr.head.sha ? await api(pull+'/files?per_page=10&page='+page) : undefined
       const fresh = await api(pull)
+      noteRestPull(p, c, repo, fresh)
       if (!exact && (!files || fresh.head?.sha !== head)) {
         const all = await diffAt(api,pr.base.sha,head)
         count = all.length

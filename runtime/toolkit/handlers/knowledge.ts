@@ -4,6 +4,8 @@ import { homeSource } from '../coding/local.ts'
 import { packGuide } from '../../knowledge-guide.ts'
 import { recordCareRead } from '../../github-watches.ts'
 import { projectLookup } from '../project.ts'
+import { githubItemLink } from '../evidence-url.ts'
+import { notePullHead } from '../moved-pulls.ts'
 import { JobBudgetError } from '../../store.ts'
 import {
 deny,
@@ -60,6 +62,11 @@ export async function projectContextTool(inv: InvokeState): Promise<void> {
       const data = await projectLookup(inv.p,inv.c,t as 'project.context' | 'github.issues',inv.a,inv.signal,readEnv,inv.projectResources)
       inv.result.data = data
       if ('issues' in data && data.issues) {
+        for (const item of data.issues) {
+          const pull = githubItemLink(item.url)
+          if (pull?.kind === 'PR' && item.tracking?.head)
+            notePullHead(inv.p,inv.c,pull.repo,{number:pull.number,head:item.tracking.head,open:item.state === 'OPEN',fork:item.fork === true})
+        }
         if (inv.c.care) {
           access(inv.p,inv.c,'github.issues')
           recordCareRead(inv.p,inv.c,data)

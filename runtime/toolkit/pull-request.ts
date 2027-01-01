@@ -31,6 +31,7 @@ import { baseReadFailure } from './pr-base-read.ts'
 import { gitFailure, namesUnreadableObject } from './pr-git-failure.ts'
 import { earlierDraft, earlierMerge, retireMerges, savedDraftHint, teammateDraft, unfitEdits } from './pr-drafts.ts'
 import { carryMerge, isProtected, protectedAdvice, remainingDiff, settleConflicts, settledRows, takeRows } from './pr-merge-sides.ts'
+import { noteRestPull } from './moved-pulls.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { confinedText, editableFileLimit, safeFile } from './sources.ts'
 import { branchPattern, editablePath, environment, ghBin, inspectPath, MissingPath, projectDirectory, repository, ReviewFileDenied, reviewScriptPath, type ProviderCommand } from './github-repository.ts'
@@ -539,6 +540,7 @@ export async function pullRequest(
         typeof pr.head.ref !== 'string' || typeof pr.base.ref !== 'string' ||
         pr.head.ref === pr.base.ref || !branchPattern.test(pr.head.ref) || !oid.test(pr.head.sha))
       throw new KitError('conflict', 'Updating an existing PR requires an open pull request on its own branch in the Pack repository.')
+    noteRestPull(p, c, repo, pr)
     return pr
   }
   const currentPR = target ? await pullHead() : undefined

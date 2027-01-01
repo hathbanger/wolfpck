@@ -1,5 +1,6 @@
 import { githubItemLink } from './evidence-url.ts'
 import { canReadFullJobLog, failedStepExcerpts, jobLogPage } from './github-job-log.ts'
+import { movedPulls } from './moved-pulls.ts'
 import { movedSince, pinnedRevision, pinRevision } from './read-pins.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -671,14 +672,6 @@ async function signedInLogin(signal: AbortSignal): Promise<string> {
 export const repositoryProvider = {connect: githubRepositoryApi, readJobLog, resolveRemotes: checkoutRemotes, login: signedInLogin}
 export type RepositoryProvider = Omit<typeof repositoryProvider, 'login'> & { login?: typeof signedInLogin }
 
-async function movedPullRequest(c: Principal, api: ReadApi, repo: string, revision: string, signal: AbortSignal) {
-  const target = githubItemLink(c.care?.url)
-  if (!target || target.repo !== repo.toLowerCase()) return
-  const now = await api('pulls/' + target.number).then(pr => pr.head?.sha, () => undefined)
-  signal.throwIfAborted()
-  if (oid.test(now ?? '') && now !== revision) return movedSince('The assigned pull request', revision, now)
-}
-
 const unreadableFor = 7 * 86_400_000
 /** Settings GitHub refused to show this account, so later jobs on the repository are not offered the same read. */
 export function unreadableSettings(p: Pack, watch: string, now = Date.now()): string[] {
@@ -828,7 +821,7 @@ export async function inspectRepository(
       items.push({run: {runId: job.run_id,attempt: Number.isSafeInteger(job.run_attempt) && job.run_attempt > 0 ? job.run_attempt : null}})
     const moved = [
       a.revision && !job.head_sha.startsWith(a.revision) ? 'This job ran on '+job.head_sha+', not on '+a.revision+'.' : undefined,
-      await movedPullRequest(c,api,repo,job.head_sha,signal),
+      await movedPulls(p,c,api,repo,{revision:job.head_sha,run:job.run_id},signal),
     ].filter(Boolean).join(' ')
     if (moved) text = [text,moved].filter(Boolean).join(' ')
   } else if (action === 'job_log') {
@@ -878,7 +871,7 @@ export async function inspectRepository(
     revision = job.head_sha
     text = result.text
     next = result.next
-    const moved = await movedPullRequest(c, api, repo, job.head_sha, signal)
+    const moved = await movedPulls(p, c, api, repo, { revision: job.head_sha, run: job.run_id, check: report }, signal)
     items = [
       {
         job: a.job,
@@ -900,6 +893,8 @@ export async function inspectRepository(
     if (!Array.isArray(result.jobs))
       throw new KitError('failed', 'GitHub did not return workflow jobs.')
     url = root + '/actions/runs/' + a.run
+    const ranOn = result.jobs[0]?.head_sha
+    if (oid.test(ranOn ?? '')) text = (await movedPulls(p, c, api, repo, { revision: ranOn, run: a.run }, signal)) ?? null
     items = result.jobs.slice(0, 30).map((job: Row) => ({
       id: job.id,
       name: scrub(String(job.name)).slice(0, 180),

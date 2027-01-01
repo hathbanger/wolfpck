@@ -135,6 +135,16 @@ test('PR log uses authorized job diagnostics in a restricted session, including 
   assert.deepEqual(sent('github.repository'), [{ action: 'job_diagnostics', job: 51 }])
 })
 
+test('PR log in a restricted session keeps the note that the pull request moved, also in a search', async (t) => {
+  const note = `Pull request #7 is now at ${pushed}. This read is from ${head}.`
+  const { pr } = setup(t, { 'github.repository': () => ({ text: note, items: [{ step: 3, name: 'Build' }] }) })
+  for (const find of [undefined, 'nothing like it']) {
+    const result = await pr({ action: 'log', pr: url, ...(find && { find }) }, { privateAccess: false })
+    assert.equal(result.outcome, 'ok')
+    assert.ok((result.data as Row).text.includes(note))
+  }
+})
+
 test('PR log passes through denied diagnostics without trying the raw log', async (t) => {
   const { pr, sent } = setup(t, {
     'github.repository': () => ({ outcome: 'denied', summary: 'Job unavailable' }),

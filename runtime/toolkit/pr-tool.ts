@@ -83,6 +83,9 @@ const aroundError = (text: string) => {
   return lines.slice(Math.max(0, (last < 0 ? lines.length : last + 1) - 25), last < 0 ? undefined : last + 1).join('\n')
 }
 
+/** That the pull request has a newer commit than the one this log is from. */
+const movedIn = (page: Row) => page.items?.find((item: Row) => item.moved)?.moved as string | undefined
+
 const jobOf = (url?: string) => Number(/\/job\/([1-9]\d*)/.exec(url ?? '')?.[1]) || undefined
 
 function pickCheck(seen: Seen, wanted?: string): Seen['checks'][number] | undefined {
@@ -518,10 +521,12 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
             continue
           }
           const page = await step('github.repository', { action: 'job_diagnostics', job: check.job })
-          const lines = [page.text, ...(page.items ?? []).map((item: Row) => JSON.stringify(item))].filter(
-            (line): line is string => !!line && (!a.find || line.toLowerCase().includes(a.find.toLowerCase())),
-          )
-          parts.push(check.name + '\n' + (lines.join('\n').slice(0, 3000) || 'No matching diagnostics.'))
+          // The tool's own note, such as that the pull request has moved, is no search result and always shows.
+          const lines = (page.items ?? [])
+            .map((item: Row) => JSON.stringify(item))
+            .filter((line: string) => !a.find || line.toLowerCase().includes(a.find.toLowerCase()))
+          const found = lines.join('\n').slice(0, 3000) || 'No matching diagnostics.'
+          parts.push([check.name, page.text, found].filter(Boolean).join('\n'))
         }
         return answer(
           url,
@@ -531,12 +536,15 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       }
       if (!previous && !a.check && !a.find && failing.length > 1) {
         const parts: string[] = []
+        const moved = new Set<string>()
         let read = 0
         let unread: Stopped | undefined
         for (const check of failing.slice(0, 3)) {
           const title = `${seen.checks.indexOf(check) + 1}. ${check.name}\n`
           try {
             const page = await step('github.repository', { action: 'job_log', job: check.job ?? check.report })
+            const note = movedIn(page)
+            if (note) moved.add(note)
             parts.push(title + aroundError(page.text ?? ''))
             read++
           } catch (error) {
@@ -557,7 +565,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
         return answer(
           url,
           `Where ${read === 1 ? '1 check' : read + ' checks'} failed. Name a check for more of its log`,
-          parts.join('\n\n'),
+          [...moved, ...parts].join('\n\n'),
         )
       }
       if (!previous && check && !source)
@@ -586,7 +594,7 @@ async function callActions(p: Pack, c: Principal, input: unknown, allowed: () =>
       return answer(
         url,
         ((!previous && check?.name) || 'Log') + (seen.more.log ? ' · more=true for the next page' : ''),
-        [note, page.text || 'No lines matched.'].filter(Boolean).join('\n'),
+        [note, movedIn(page), page.text || 'No lines matched.'].filter(Boolean).join('\n'),
       )
     }
     if (a.action === 'read') {

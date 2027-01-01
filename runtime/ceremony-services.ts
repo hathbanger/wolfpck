@@ -637,6 +637,7 @@ export async function liveGithubIssues(
       ...(Number.isSafeInteger(i.totalCommentsCount) && {totalComments: i.totalCommentsCount}),
       title: clean(i.title),
       kind: i.__typename === 'PullRequest' ? 'pull_request' : 'issue',
+      ...(number && i.__typename === 'PullRequest' && i.headRepository?.id !== r.id && { fork: true }),
       state: clean(i.prState ?? i.state),
       url:
         'https://github.com/' +
