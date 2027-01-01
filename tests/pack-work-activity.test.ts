@@ -49,6 +49,22 @@ test('only the system assignment for this root identifies Pack work and its veri
   assert.equal(p.one('select anchor from live_messages where id=?', proof).anchor, null)
   p.run("update live_messages set body=json_set(body,'$.title','Other log') where id=?", proof)
   assert.ok(!anchor())
+  // An older action card uses the attempt ID as the subject. A tool name
+  // or evidence from the same job alone is insufficient to identify it.
+  const seen = await invoke(p, c, 'pack.query', { sql: 'select 1 as seen_again' })
+  const action = await invoke(p, c, 'work.proof', {
+    target: 'Release notes',
+    attempt: observation.id,
+    status: 'confirmed',
+    observation: 'One release',
+    evidence: [seen.id],
+  })
+  assert.equal(action.outcome, 'ok', action.summary)
+  const card = (action.data as Row).proof
+  p.run('update live_messages set anchor=null where id=?', card)
+  assert.equal(liveMessageView(p, [card], null)[0]?.anchor, origin)
+  p.run('update live_messages set source=? where id=?', 'work-proof/' + randomUUID(), card)
+  assert.ok(!liveMessageView(p, [card], null)[0]?.anchor)
   for (const [author, body, expected] of [
     ['system', { text, chiefAssignment: root }, 'chief'],
     ['system', { text, chiefAssignment: randomUUID() }, null],
@@ -115,4 +131,9 @@ test('the live assignment stays in Pack work across history windows without hidi
   reply.body.chiefOwnerReport = 'assignment'
   assert.ok(!group().byEvent.has('progress'))
   assert.equal(group().groupedTasks.size, 0)
+  // Pasting a saved assignment back into this DM reuses the original task ID.
+  reply.body = { selectedResult: 'original', defaultView: 'full' }
+  timeline.push(reply)
+  assert.ok(!group().byEvent.has('progress'))
+  assert.ok(!group().byEvent.has('reply'))
 })

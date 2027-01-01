@@ -68,6 +68,10 @@ try {
       {title:'Private receipt for Gauge',summary:'Assignment verified.',status:'succeeded'},origin)
     const id=p.event(thread,task,agent.owner,'text',{text:answer,executionRevision:1})
     trackConversationWork(p,thread,task,instruction,origin)
+    if(from==='Chief') {
+      p.event(thread,task,'owner','text',{text:'Paste the full report here.',selectedResult:id})
+      p.event(thread,task,agent.owner,'text',{text:'Both citations match the review.',selectedResult:id,defaultView:'full'})
+    }
     return id
   }
   const gauge=assigned('Gauge','Verify the release log','The receipt matches the log.')
@@ -130,7 +134,8 @@ try {
     const assignments=chat.getByRole('region',{name:'Pack work assignments'})
     const packSummary=assignments.locator('.wh-summary')
     await expect(packSummary).toContainText('2 assignments')
-    await expect(chat.locator(':scope > .mine > .by').last()).not.toContainText('You')
+    await expect(chat.locator(':scope > .mine').filter({hasText:'Paste the full report here.'}).locator('.by')).not.toContainText('You')
+    await expect(chat.locator(':scope > .entry-text:not(.mine)').getByText('Both citations match the review.',{exact:true})).toBeVisible()
     await expect(chat.getByText('The receipt matches the log.',{exact:true}).filter({visible:true})).toHaveCount(1) // quote only
     await expect(chat.getByText('Citations checked.',{exact:true})).toHaveCount(0)
     await expect(chat.getByText('Private receipt for Gauge',{exact:true})).toHaveCount(0)

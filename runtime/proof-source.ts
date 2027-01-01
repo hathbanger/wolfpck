@@ -16,8 +16,10 @@ export function workProofSource(c: { root: string; member: string; session: stri
 // Only link the card if the original source key proves the assignment too.
 export function alphaProofAnchor(p: Pack, row: Row) {
   const { rows, title } = JSON.parse(row.body)
-  // Attempt cards use an opaque operation ID in place of the title.
-  if (!Array.isArray(rows) || typeof title !== 'string' || rows.some((r) => r?.label === 'Attempt')) return
+  if (!Array.isArray(rows) || typeof title !== 'string') return
+  const attempt = rows.find((r) => r?.label === 'Attempt')
+  if (attempt && typeof attempt.value !== 'string') return
+  const checked = new Set<string>()
   for (const receipt of rows) {
     if (receipt?.label !== 'Evidence' || typeof receipt.value !== 'string') continue
     const invocation = receipt.value.split(' · ').at(-1)
@@ -32,8 +34,23 @@ export function alphaProofAnchor(p: Pack, row: Row) {
       row.author,
       row.thread,
     )
-    if (!job) continue
+    if (!job || checked.has(job.root)) continue
+    checked.add(job.root)
     const c = { root: job.root, member: row.author, session: row.thread }
-    if (workProofSource(c, title) === row.source) return job.origin
+    // An action card uses the attempt ID as its subject. Only consider
+    // calls on this assignment and require an exact source match.
+    const subjects = attempt
+      ? p
+          .rows(
+            `select id from kit_activity where root=? and member=? and session=? and tool=?
+            order by at desc limit 64`,
+            job.root,
+            row.author,
+            row.thread,
+            attempt.value.split(' · ')[0],
+          )
+          .map((call) => call.id)
+      : [title]
+    if (subjects.some((subject) => workProofSource(c, subject) === row.source)) return job.origin
   }
 }

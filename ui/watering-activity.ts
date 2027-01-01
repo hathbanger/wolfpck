@@ -18,6 +18,7 @@ function personalMessage(row?: Row) {
     row?.author === 'owner' ||
     body?.conversationTurn ||
     body?.peopleOwner ||
+    body?.selectedResult ||
     body?.chiefOwnerReport ||
     body?.notifyOwner ||
     body?.ownerQuestion ||

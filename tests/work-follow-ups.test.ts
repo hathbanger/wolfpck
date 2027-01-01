@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { renderToStaticMarkup } from 'react-dom/server'
+import './fixtures/renderer.ts'
 import test from 'node:test'
 import { operatorLanes, operatorWork } from '../ui/operator-lane.ts'
 import { followUpTask, latestFollowUps } from '../ui/work-follow-ups.ts'
@@ -49,9 +50,80 @@ test('an operator-started task’s status row folds into the operator lane', () 
   assert.deepEqual(runs.get('op-live'), { head: 'op-ask', label: 'Claude Code', ids: ['op-ask', 'op-live', 'op-receipt'] })
   assert.equal(runs.get('owner-live'), undefined)
   assert.equal(runs.get('owner-ask'), undefined)
+})
 
-  const read = (file: string) => readFileSync(new URL('../ui/app/' + file, import.meta.url), 'utf8')
-  assert.match(read('operatorLanes.tsx'), /const dockedTask = \(task: Row\) =>\s*[^\n]*&& !operatorTasks\.has\(task\.id\)/)
-  assert.match(read('chatStatus.tsx'), /const replies = \[\.\.\.conversationTurns\.values\(\)\]\.filter\(\s*\(turn\) => !operatorLaneLabel\(/)
-  assert.match(read('entryFrame.tsx'), /\{followUp && \(\s*<div className="work-status chat-reply-progress task-follow-up">\s*<ActivityPhrase activity=\{followUp\.state\} \/>/)
+test('only personal work docks in a DM, and operator turns never take the personal reply indicator', async () => {
+  const { useOperatorLanes } = await import('../ui/app/operatorLanes.tsx')
+  const { chatStatus } = await import('../ui/app/chatStatus.tsx')
+  const { foldHandoffs } = await import('../ui/app/foldHandoffs.ts')
+  const jobs = [
+    { id: 'my', origin: 'ask', state: 'running' },
+    { id: 'op', origin: 'check', state: 'running' },
+    { id: 'bg', origin: 'brief', state: 'running', assignmentKind: 'chief' },
+  ]
+  const events = [
+    owner('ask', 'my'),
+    owner('check', 'op', { lane: 'operator', operator: 'Desk' }),
+    { id: 'brief', author: 'system', kind: 'text', task: 'bg', body: {} },
+    ...jobs.map((job) => ({ id: job.id, kind: 'live_message', body: {} })),
+  ]
+  const visibleEvents = new Map(events.map((e) => [e.id, e]))
+  const talk = {
+    visibleEvents,
+    events,
+    tasks: [],
+    consultations: [],
+    conversationTurns: new Map([['check', { id: 'check', state: 'running' }]]),
+    conversationWork: new Map(jobs.map((job) => [job.origin, job])),
+    liveWork: new Map(jobs.map((job) => [job.id, job])),
+    liveMessages: new Map(jobs.map((job) => [job.id, { source: 'task/' + job.id }])),
+    operatorTasks: operatorWork(jobs, visibleEvents),
+  }
+  const input = {
+    shell: {},
+    talk,
+    work: { serialIssues: [] },
+    view: {},
+    lineup: { timeline: events, ownerChat: true },
+  } as unknown as Parameters<typeof foldHandoffs>[0] & Parameters<typeof useOperatorLanes>[0]
+  const folding = foldHandoffs(input)
+  const lanes = useOperatorLanes({ ...input, folding })
+  assert.deepEqual(
+    lanes.dockedWork.map((entry) => entry.task.id),
+    ['my'],
+  )
+  assert.equal(lanes.operatorRuns.get('op')?.label, 'Desk')
+  assert.equal(lanes.watering.byEvent.get('bg'), 'assignment/bg')
+  const progress = chatStatus({ ...input, folding, lanes })
+  assert.equal(progress.directWork?.task.id, 'my')
+  assert.equal(progress.pendingReply, undefined)
+})
+
+test('the latest owner follow-up renders its pending status and saved edit', async () => {
+  const { entryFrame } = await import('../ui/app/entryFrame.tsx')
+  const e = { ...owner('steer', 'my'), at: Date.now() }
+  const render = (show: boolean) =>
+    renderToStaticMarkup(
+      entryFrame({
+        e,
+        slot: e,
+        content: 'Please include the test result.',
+        batchItems: [],
+        shell: { member: () => undefined },
+        view: {},
+        navigation: {},
+        actions: {},
+        talk: { conversationTurns: new Map() },
+        work: {},
+        folding: {},
+        agentApps: {},
+        forwarding: { messageActions: { props: () => ({}), reaction: () => null } },
+        paging: { previousTimeline: { current: { ids: new Set() } } },
+        progress: {},
+        followUp: show ? { state: 'queued', revision: 2, appliedRevision: 1 } : undefined,
+      } as unknown as Parameters<typeof entryFrame>[0]),
+    )
+  const html = render(true)
+  assert.ok(html.includes('Queued') && html.includes('Update saved'))
+  assert.ok(!render(false).includes('Update saved'))
 })
