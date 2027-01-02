@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { RunRate } from '../runtime/workshop/run-rate'
 
 const ranges = [
@@ -23,7 +23,17 @@ function scale(top: number) {
 }
 
 /** Tokens over time, stacked by Pack. Choosing one Pack leaves only its bars, on a scale of its own. */
-export function RunRateGraph({ graph, series, only }: { graph: RunRate['graph']; series: Series[]; only?: string }) {
+export function RunRateGraph({
+  graph,
+  series,
+  only,
+  children,
+}: {
+  graph: RunRate['graph']
+  series: Series[]
+  only?: string
+  children?: ReactNode
+}) {
   const [range, setRange] = useState<Range>('month')
   const [picked, setPicked] = useState<number | null>(null)
   const hourly = range === 'day'
@@ -31,18 +41,21 @@ export function RunRateGraph({ graph, series, only }: { graph: RunRate['graph'];
   const times = hourly
     ? graph.hours.map((h) => new Date(h))
     : graph.days.slice(-keep).map((d) => new Date(d + 'T12:00'))
+  const last = times.length - 1
   const shown = series.filter((s) => !only || s.id === only)
   const bars = times.map((time, i) => {
     const parts = shown.map((s) => ({ ...s, value: (hourly ? s.hours : s.days.slice(-keep))[i] ?? 0 }))
-    return { time, parts, total: parts.reduce((sum, p) => sum + p.value, 0) }
+    const drawn = parts.filter((p) => p.value > 0)
+    return { time, parts, drawn, total: parts.reduce((sum, p) => sum + p.value, 0) }
   })
   const { max, lines } = scale(Math.max(...bars.map((b) => b.total)))
-  const last = bars.length - 1
   const at = picked === null ? null : Math.min(picked, last)
   const every = Math.ceil(bars.length / (hourly ? 6 : 7))
   const short = (d: Date) =>
     hourly
-      ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+      ? d === times[last]
+        ? 'now'
+        : `${last - times.indexOf(d)}h ago`
       : range === 'week'
         ? d.toLocaleDateString(undefined, { weekday: 'short' })
         : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -84,15 +97,16 @@ export function RunRateGraph({ graph, series, only }: { graph: RunRate['graph'];
         <div className="shop-rate-bars" aria-hidden data-picked={at !== null || undefined}>
           {bars.map((bar, i) => (
             <div key={+bar.time} data-active={at === i || undefined}>
-              {bar.parts.map(
-                (part) =>
-                  part.value > 0 && (
-                    <i
-                      key={part.id}
-                      style={{ blockSize: `${(100 * part.value) / max}%`, background: colourOf(part.colour) }}
-                    />
-                  ),
-              )}
+              <div style={{ blockSize: `${(100 * bar.total) / max}%` }}>
+                {bar.drawn.map((part, n) => (
+                  <i
+                    key={part.id}
+                    // A gap beside a thin part would leave it floating.
+                    data-gap={Math.min(part.value, bar.drawn[n + 1]?.value ?? 0) / max > 0.03 || undefined}
+                    style={{ flexGrow: part.value, background: colourOf(part.colour) }}
+                  />
+                ))}
+              </div>
             </div>
           ))}
         </div>
@@ -144,6 +158,7 @@ export function RunRateGraph({ graph, series, only }: { graph: RunRate['graph'];
           </div>
         )}
       </div>
+      {children}
       <details className="shop-rate-table">
         <summary>Show the numbers</summary>
         <div>

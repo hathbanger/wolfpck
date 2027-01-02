@@ -360,7 +360,7 @@ try {
   await expect(home.getByRole('button', { name: /Sage.*12 preferences saved/ })).toBeVisible()
   await expect(home.getByRole('button', { name: /Gauge.*27 model comparisons/ })).toBeVisible()
   const rate = home.getByRole('region', { name: 'Run rate' })
-  await expect(rate).toContainText('63.2M tokens a day')
+  await expect(rate).toContainText('tokens a day63.2M')
   await expect(rate).toContainText('40% above average')
   await expect(rate).toContainText('estimated')
   await expect(rate.getByRole('listitem').first()).toContainText('Storefront')

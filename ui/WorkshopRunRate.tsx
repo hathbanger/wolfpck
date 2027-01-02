@@ -39,10 +39,10 @@ export function WorkshopRunRate({ rate }: { rate: RunRate }) {
         ]
       : []),
   ]
-  // Bars stack in colour order, so a Pack stays in the same place as its use changes.
-  const series = [...rows].sort((a, b) => (a.colour ?? Infinity) - (b.colour ?? Infinity))
+  // The busiest Pack of the month sits at the bottom, where its bars share a baseline. Small ones collect on top.
+  const size = (row: Series) => row.days.reduce((sum, n) => sum + n, 0)
+  const series = [...rows].sort((a, b) => size(b) - size(a))
   const chosen = rows.some((row) => row.id === only) ? only : undefined
-  const top = Math.max(...rows.map((row) => row.perDay))
   return (
     <section className="shop-panel shop-rate" aria-label="Run rate">
       <h2>
@@ -52,67 +52,59 @@ export function WorkshopRunRate({ rate }: { rate: RunRate }) {
         <p className="shop-empty">This fills in once a wolf uses a model.</p>
       ) : (
         <div className="shop-rate-body">
-          <div>
-            <p className="shop-rate-now">
-              <b>{tokens(perDay)}</b> tokens a day
-            </p>
-            <dl>
+          <dl>
+            <div>
+              <dt>tokens a day</dt>
+              <dd>{tokens(perDay)}</dd>
+            </div>
+            <div>
+              <dt>
+                last 24 hours
+                {days >= 1.5 && change !== 0 && (
+                  <span className="shop-delta">
+                    <Icon aria-hidden size={13} />
+                    {`${Math.abs(change)}% ${change > 0 ? 'above' : 'below'} average`}
+                  </span>
+                )}
+              </dt>
+              <dd>{tokens(today)}</dd>
+            </div>
+            <div>
+              <dt>cached</dt>
+              <dd>{share(cached)}</dd>
+            </div>
+            <div>
+              <dt>looking after PRs</dt>
+              <dd>{share(care)}</dd>
+            </div>
+            {money && (
               <div>
-                <dt>Last 24 hours</dt>
-                <dd>
-                  {tokens(today)}
-                  {days >= 1.5 && (
-                    <span className="shop-delta">
-                      {change !== 0 && <Icon aria-hidden size={13} />}
-                      {change === 0
-                        ? 'same as average'
-                        : `${Math.abs(change)}% ${change > 0 ? 'above' : 'below'} average`}
-                    </span>
-                  )}
-                </dd>
+                <dt>
+                  a day on pay-per-use models
+                  {money.estimated && <span title="Estimated at list prices"> (estimated)</span>}
+                </dt>
+                <dd>{dollars(money.perDay)}</dd>
               </div>
-              <div>
-                <dt>Cached</dt>
-                <dd>{share(cached)}</dd>
-              </div>
-              <div>
-                <dt>Looking after PRs</dt>
-                <dd>{share(care)}</dd>
-              </div>
-              {money && (
-                <div>
-                  <dt>Pay-per-use models</dt>
-                  <dd>
-                    {dollars(money.perDay)} a day
-                    {money.estimated && <small title="Estimated at list prices">estimated</small>}
-                  </dd>
-                </div>
-              )}
-            </dl>
-          </div>
-          <ul aria-label="Tokens a day by Pack" data-chosen={chosen && true}>
-            {rows.map((row) => (
-              <li key={row.id}>
-                <button
-                  type="button"
-                  aria-pressed={chosen === row.id}
-                  title={chosen === row.id ? 'Show every Pack' : `Show only ${row.name} in the graph`}
-                  onClick={() => setOnly(chosen === row.id ? undefined : row.id)}
-                >
-                  <span>{row.name}</span>
-                  <b>{tokens(row.perDay)}</b>
-                  <i
-                    aria-hidden
-                    style={{
-                      inlineSize: `${Math.max(1, top ? (100 * row.perDay) / top : 0)}%`,
-                      background: colourOf(row.colour),
-                    }}
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <RunRateGraph graph={graph} series={series} only={chosen} />
+            )}
+          </dl>
+          <RunRateGraph graph={graph} series={series} only={chosen}>
+            <ul aria-label="Tokens a day by Pack" data-chosen={chosen && true}>
+              {rows.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    aria-pressed={chosen === row.id}
+                    title={chosen === row.id ? 'Show every Pack' : `Show only ${row.name} in the graph`}
+                    onClick={() => setOnly(chosen === row.id ? undefined : row.id)}
+                  >
+                    <i aria-hidden style={{ background: colourOf(row.colour) }} />
+                    <span>{row.name}</span>
+                    <b>{tokens(row.perDay)}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </RunRateGraph>
         </div>
       )}
     </section>
