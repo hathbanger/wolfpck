@@ -177,7 +177,7 @@ function App() {
         </div>
       </>}
       <main>
-        <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} presentation={presentation} phoneMenu={phoneMenu} />
+        <TitleBar shell={shell} view={view} navigation={navigation} links={links} sittings={sittings} room={room} visiting={visiting} models={models} manageApps={agentApps.manageApps} presentation={presentation} phoneMenu={phoneMenu} />
         <CouncilHeader shell={shell} overlays={overlays} compose={compose} navigation={navigation} actions={actions} sittings={sittings} />
         <PackNotices shell={shell} compose={compose} feed={feed} actions={actions} sender={sender} presentation={presentation} />
         {(pack === commandCenterPack && !centerAccess.chief) || (page === 'Command Center' && !centerAccess.home) ? null :

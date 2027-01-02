@@ -78,6 +78,26 @@
     overflow-y: auto;
   }
 }
+/* Keep the chat title in its own track when header actions need more room. */
+@media (min-width: 641px) {
+  @container workspace (width > 500px) {
+    .titlebar:has(.chat-app-manage) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
+    }
+  }
+}
+.titlebar:has(.chat-app-manage) .identity {
+  min-width: 0;
+  max-width: 100%;
+}
+.titlebar:has(.chat-app-manage) .identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titlebar:has(.chat-app-manage) :is(.identity > svg, .identity .face, .header-right button > svg) {
+  flex-shrink: 0;
+}
 @container workspace (max-width: 500px) {
   .titlebar {
     grid-template-columns: minmax(0, 1fr) auto;

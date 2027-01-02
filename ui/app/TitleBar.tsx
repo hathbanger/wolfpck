@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, Cpu, Folder, Landmark, Menu, PanelRight, Wrench } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Cpu, Folder, LayoutGrid, Landmark, Menu, PanelRight, Wrench } from 'lucide-react'
 import { GroupChatIcon } from '../GroupChatIcon'
 import { Face } from '../Chrome'
 import { Button } from '../Button'
@@ -24,6 +24,7 @@ export function TitleBar({
   room,
   visiting,
   models,
+  manageApps,
   presentation,
   phoneMenu,
 }: {
@@ -35,6 +36,7 @@ export function TitleBar({
   room: GroupRoomStateState
   visiting: VisitsState
   models: ConversationModelState
+  manageApps: () => void
   presentation: PackPresentationState
   phoneMenu: { open: boolean; toggle: () => void }
 }) {
@@ -119,13 +121,25 @@ export function TitleBar({
             </Button>
           )}
           {page === 'Chats' && agent && ch && !ch.peer && !ch.surface && !group && !council && (
-            <ChatFinder
-              key={'find:' + pack + ':' + thread}
-              pack={pack}
-              thread={thread}
-              agent={agent}
-              jump={view.jumpToChatMessage}
-            />
+            <>
+              <button
+                className="chat-app-manage"
+                type="button"
+                aria-label="Manage apps"
+                title="Manage apps"
+                onClick={manageApps}
+              >
+                <LayoutGrid size={15} aria-hidden="true" />
+                <span>Manage apps</span>
+              </button>
+              <ChatFinder
+                key={'find:' + pack + ':' + thread}
+                pack={pack}
+                thread={thread}
+                agent={agent}
+                jump={view.jumpToChatMessage}
+              />
+            </>
           )}
           {window.wolfpack && page === 'Chats' && ch && !ch.peer && !group && !council && (
             <BrowserSession key={pack + ':' + thread} pack={pack} thread={thread} />

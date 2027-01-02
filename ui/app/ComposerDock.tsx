@@ -70,7 +70,7 @@ export function ComposerDock({
   const { pendingFile } = attachments
   const { groupRoom, groupSetting } = room
   const { sendingKey } = talk
-  const { apps, manageApps } = agentApps
+  const { apps } = agentApps
   const { messageActions } = forwarding
   const ownChat = !ch.peer && !ch.surface && !group && !council
   const openSide = (id?: string) => view.selectInspection('side:' + (id ?? ''))
@@ -112,7 +112,7 @@ export function ComposerDock({
           ask={(text) => (draft.endsWith(text) ? composer.current?.focus() : compose.addPreviewToDraft(text))}
         />
       )}
-      {!ch?.peer && !group && <AppLauncher apps={apps} browse={manageApps} />}
+      {!ch?.peer && !group && <AppLauncher apps={apps} />}
       {ch.surface === 'slack' ? (
         <div className="work-status">Continue this conversation in Slack.</div>
       ) : (

@@ -22,7 +22,6 @@
 .chat-composer-dock > .chat-app-list { padding: 0 5px 4px; gap: 2px 6px; max-block-size: min(16dvh, 7rem); overflow: auto; }
 .chat-app-list > button { min-width: 0; max-width: 100%; min-height: 30px; text-align: start; overflow-wrap: anywhere; }
 .chat-app-list > button > svg { flex: none; }
-.chat-app-list > .chat-app-manage { margin-inline-start: auto; }
 .chat-composer-dock > .composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-block: 0 12px; padding: 4px 6px; border-color: var(--line); border-radius: 16px; }
 .chat-composer-dock > .composer:focus-within { border-color: var(--quiet); }
 /* Recolor the existing border so editor focus never adds a second stroke or changes the dock size. */

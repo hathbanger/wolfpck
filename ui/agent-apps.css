@@ -332,9 +332,6 @@
   padding: 0 max(16px, calc((100% - 798px) / 2)) 5px;
   flex: none;
 }
-.chat-app-list:empty {
-  display: none;
-}
 .agent-app-inline {
   border: 1px solid var(--line);
   border-radius: 13px;

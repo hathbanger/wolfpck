@@ -15,13 +15,8 @@ import {
   type Destination,
 } from './useAgentApps'
 
-export function AppLauncher({
-  apps,
-  browse,
-}: {
-  apps: Controller
-  browse: () => void
-}) {
+export function AppLauncher({ apps }: { apps: Controller }) {
+  if (!apps.pins.length) return null
   return (
     <div className="chat-app-list" role="group" aria-label="Pinned apps">
       {apps.pins.map((a) => (
@@ -39,11 +34,6 @@ export function AppLauncher({
           {a.title}
         </button>
       ))}
-      {apps.pins.length > 0 && (
-        <button type="button" className="chat-app-manage" onClick={browse}>
-          Manage apps
-        </button>
-      )}
     </div>
   )
 }

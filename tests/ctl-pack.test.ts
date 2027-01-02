@@ -43,7 +43,7 @@ async function scriptedOllama(t: { after: (fn: () => unknown) => void }) {
       const body = await read(req)
       const last = text((body.messages ?? []).findLast((m: { role: string }) => m.role === 'user'))
       if (body.response_format?.type === 'json_object')
-        return send(res, body, JSON.stringify(/please build/i.test(last) ? { action: 'work' } : { action: 'reply', text: 'Pong from the fixture.' }))
+        return send(res, body, JSON.stringify(/please (?:build|write a report)/i.test(last) ? { action: 'work' } : { action: 'reply', text: 'Pong from the fixture.' }))
       return send(res, body, /zebra inventory/i.test(last) ? longReply : 'Built it: parser handles empty input.')
     }
     res.writeHead(404).end()
@@ -154,7 +154,12 @@ test('wolfpackctl prints a Page-backed reply in full from chat --wait, snapshot 
 
   await cli('pack', 'create', '--name', 'Harness')
   await cli('agent', 'create', '--pack', 'Harness', '--name', 'Ada', '--role', 'Counts.', '--provider', 'ollama', '--model', 'fixture')
-  const ask = ['chat', '--pack', 'Harness', '--agent', 'Ada', '--text', 'Please build the zebra inventory in plain text', '--wait', '--timeout', '90']
+  const request = (text: string) => ['chat', '--pack', 'Harness', '--agent', 'Ada', '--text', text, '--wait', '--timeout', '90']
+  // Length alone no longer turns an ordinary chat reply into a Page.
+  const inline = await json(...request('Please build the zebra inventory in plain text'))
+  assert.equal(inline.reply, longReply)
+  assert.equal(inline.pages?.length ?? 0, 0)
+  const ask = request('Please write a report on the zebra inventory on a private Wolfpack Page.')
   const sent = await json(...ask)
   assert.equal(sent.reply, longReply)
   assert.equal(sent.pages.length, 1)

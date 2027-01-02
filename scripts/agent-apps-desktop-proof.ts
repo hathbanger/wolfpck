@@ -24,6 +24,13 @@ const second=pack.agent('Pax', 'Look after issues', 'P', {
   model: 'test',
 })
 pack.run('update pack set paused=1')
+// Use a separate lead so Builders does not auto-open over Pax's later Issue Queue preview.
+const lead = pack.agent('Bolt', 'Coordinate builds', 'B', { provider: 'ollama', model: 'test' })
+const batch = pack.tx(() => pack.message(first, 'Fixture issue batch'))
+pack.run("update tasks set state='completed' where id=?", batch)
+pack.run('insert into issue_batches values(?,?,?,?,?,?,null)', batch, root, 'example/wolfpack', 'merge', 'main', Date.now())
+pack.run('insert into serial_issue_batches values(?,?)', batch, pack.one('select owner from threads where id=?', lead).owner)
+pack.run('insert into issue_batch_parallel values(?,?)', batch, 2)
 // Item links exercise the actual drawer and its access-error state without a provider.
 pack.run("insert into kit_denials(member,resource) values(?, 'github.issues')",pack.one('select owner from threads where id=?',second).owner)
 pack.event(second,null,'owner','text',{text:'Compare [issue seven](https://github.com/example/fixture/issues/7) with [PR eight](https://github.com/example/fixture/pull/8).'})
@@ -55,6 +62,7 @@ const launch = () =>
       HOME: process.env.HOME!,
       PATH: process.env.PATH!,
       WOLFPACK_PROFILE: root,
+      WOLFPACK_DEV_RENDERER: resolve('dist'),
       WOLFPACK_TEST_WINDOW: 'hidden',
       WOLFPACK_NODE: process.execPath,
     },
@@ -76,8 +84,68 @@ try {
   let page = await app.firstWindow()
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
   const win = await app.browserWindow(page)
-  await page.getByRole('button', { name: /App workshop/ }).first().click()
-  await manage(page)
+  await page.locator(`[data-pack-choice="${id}"]`).click()
+  await page.getByRole('complementary', { name: 'Pack sidebar' }).getByRole('button', { name: 'Chat with Bolt', exact: true }).click()
+  const header = page.locator('.titlebar')
+  const manageApps = page.getByRole('button', { name: 'Manage apps', exact: true })
+  const headerManage = header.getByRole('button', { name: 'Manage apps', exact: true })
+  const find = header.getByRole('button', { name: 'Find in chat', exact: true })
+  const model = header.locator('.engine-picker')
+  const pins = page.getByRole('group', { name: 'Pinned apps', exact: true })
+  const builders = pins.getByRole('button', { name: 'Builders', exact: true })
+  const buildersPanel = page.getByRole('complementary', { name: 'Builders', exact: true })
+  await expect(manageApps).toHaveCount(1)
+  await expect(headerManage).toBeVisible()
+  await capture(page, 'manage-apps-pinned')
+  await expect(buildersPanel).toBeVisible()
+  await buildersPanel.getByRole('button', { name: 'Close Builders' }).click()
+  await expect(buildersPanel).toBeHidden()
+  await builders.click()
+  await expect(buildersPanel).toBeVisible({timeout: 10000})
+  await capture(page, 'manage-apps-builders-open')
+  await buildersPanel.getByRole('button', { name: 'Close Builders' }).click()
+  const composer = page.locator('.composer textarea')
+  const unsent = 'Keep this unsent draft in Bolt’s chat.'
+  await composer.fill(unsent)
+  await headerManage.click()
+  await expect(page.getByRole('region', { name: 'Agent apps' })).toBeVisible()
+  await expect(page.locator('.apps-thread select')).toHaveValue(lead)
+  await capture(page, 'manage-apps-current-chat')
+  await page.getByRole('button', { name: 'Chat with Bolt', exact: true }).click()
+  await expect(composer).toHaveValue(unsent)
+  await composer.fill('')
+  await page.getByRole('button', { name: 'Chat with Mina', exact: true }).click()
+  await expect(headerManage).toBeVisible()
+  await expect(pins).toHaveCount(0)
+  const unpinnedThread = page.locator('.apps-thread select')
+  await headerManage.click()
+  await expect(unpinnedThread).toHaveValue(first)
+  await page.getByRole('button', { name: 'Chat with Mina', exact: true }).click()
+  await capture(page, 'manage-apps-unpinned')
+
+  const normalSize = await win.evaluate((w) => w.getContentSize())
+  for (const width of [720, 560, 420]) {
+    await win.evaluate((w, width) => w.setContentSize(Math.round(width * w.webContents.getZoomFactor()), 700), width)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+    await expect(headerManage).toBeVisible()
+    const boxes = await Promise.all([header, header.locator('.identity'), headerManage, find, model].map((l) => l.boundingBox()))
+    const [bar, title, manageBox, findBox, modelBox] = boxes
+    assert(bar && title && manageBox && findBox && modelBox)
+    assert(title.x + title.width <= manageBox.x, 'The title must not overlap Manage apps')
+    assert(manageBox.x + manageBox.width <= findBox.x && findBox.x + findBox.width <= modelBox.x,
+      'Header controls must stay in order without overlap')
+    for (const box of [manageBox, findBox, modelBox]) {
+      assert(box.x >= bar.x && box.x + box.width <= bar.x + bar.width, 'The header button must fit in the titlebar')
+      assert(box.y >= bar.y && box.y + box.height <= bar.y + bar.height, 'The header button must fit vertically')
+    }
+    await find.click({ trial: true })
+    await model.click({ trial: true })
+    await headerManage.click({ trial: true })
+    await capture(page, 'manage-apps-narrow-' + width)
+  }
+  await win.evaluate((w, size) => w.setContentSize(size[0], size[1]), normalSize)
+  console.log('PASS · Manage apps header, Builders pin, current chat and draft, unpinned chat, and narrow header')
+  await headerManage.click()
   await page.locator('.apps-thread select').selectOption(first)
   await page.getByRole('button', { name: 'Image Gallery', exact: true }).click()
   const view = page.frameLocator('iframe')

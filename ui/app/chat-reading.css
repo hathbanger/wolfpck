@@ -1,5 +1,5 @@
 /* Direct chats only. Other conversations and side quests have their own reading layouts. */
-.transcript[data-personal], .chat-find, .header-right .chat-find-open {
+.transcript[data-personal], .chat-find, .header-right :is(.chat-find-open, .chat-app-manage) {
   --chat-muted: color-mix(in oklab, var(--quiet) 75%, var(--ink));
   --chat-accent: color-mix(in oklab, var(--blue) 78%, var(--ink));
   --chat-wash: color-mix(in oklab, var(--blue) 9%, transparent);
@@ -63,7 +63,7 @@
 }
 .entry[data-completed-reply] .reply-public-activity .task-view { color: var(--chat-accent); }
 .entry[data-completed-reply] .reply-public-activity > .task-view:last-child { justify-self: end; }
-.chat-work-details, .header-right .chat-find-open {
+.chat-work-details, .header-right :is(.chat-find-open, .chat-app-manage) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -76,13 +76,13 @@
   color: var(--chat-muted);
   line-height: 1.35;
 }
-.chat-work-details:is(:hover,[aria-expanded=true]), .header-right .chat-find-open:hover {
+.chat-work-details:is(:hover,[aria-expanded=true]), .header-right :is(.chat-find-open, .chat-app-manage):hover {
   background: var(--chat-wash);
   border-color: color-mix(in oklab,var(--blue) 32%, var(--line));
   color: var(--chat-accent);
 }
 .chat-work-details[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
-.chat-work-details:focus-visible, .chat-find-open:focus-visible, .chat-find button:focus-visible {
+.chat-work-details:focus-visible, :is(.chat-find-open, .chat-app-manage):focus-visible, .chat-find button:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
@@ -162,8 +162,8 @@
 .chat-find-help svg:nth-of-type(3) { margin-left: 9px; }
 .chat-find-help span { margin-left: auto; }
 @container workspace (max-width: 820px) {
-  .header-right .chat-find-open { padding: 7px; border-color: transparent; }
-  .chat-find-open > span { display: none; }
+  .header-right :is(.chat-find-open, .chat-app-manage) { padding: 7px; border-color: transparent; }
+  :is(.chat-find-open, .chat-app-manage) > span { display: none; }
 }
 @container workspace (max-width: 525px) {
   .chat-work-details { padding: 5px 7px; gap: 4px; font-size: 11px; }
