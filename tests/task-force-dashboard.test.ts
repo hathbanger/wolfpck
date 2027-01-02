@@ -76,6 +76,21 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(snap.funnel.ready, 2)
     assert.equal(snap.funnel.moving, 3)
     assert.equal(snap.funnel.blocked, 4)
+    assert.deepEqual(snap.funnel.buckets, {
+      ready: 2,
+      ci: 2,
+      threads: 1,
+      changes: 1,
+      failed: 1,
+      conflict: 1,
+      draft: 1,
+    })
+    assert.deepEqual(
+      snap.funnel.lanes.map((lane) => lane.number),
+      [42, 41, 49, 46, 48, 45, 47, 44, 43],
+      'lanes are sorted closest-to-merge first',
+    )
+    assert.equal(snap.funnel.lanes.find((lane) => lane.number === 48)?.detail, '1 thread')
     assert.deepEqual(snap.queue.map((item) => item.label).sort(), ['Approve #42', 'Review #45'])
     assert.ok(snap.queue.every((item) => item.actionLabel === 'Open PR'))
     assert.equal(snap.funnel.lanes.find((lane) => lane.number === 41)?.state, 'ready')
@@ -133,6 +148,41 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(lane()?.state, 'moving', 'a newer check poll does not erase a required workflow')
     pack.run("update watch_live set snapshot=? where watch='w1'", JSON.stringify({ ...poll, head: 'next' }))
     assert.equal(lane()?.state, 'ready', 'the old workflow cannot block a different head')
+
+    // Complete required checks ignore non-required failures (e.g., License compliance check) and name real ones.
+    insertWatch('w10', patchId, 50, {
+      baseBranch: 'staging',
+      head: 'h50',
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'UNSTABLE',
+      ci: 'FAILURE',
+      failed: ['License compliance check'],
+      threads: 0,
+      review: '',
+      requiredChecks: {
+        head: 'h50',
+        base: 'staging',
+        complete: true,
+        checks: [{ name: 'Lint / Build / Test', state: 'SUCCESS' }],
+      },
+    })
+    insertWatch('w11', patchId, 51, {
+      baseBranch: 'staging',
+      head: 'h51',
+      mergeable: 'MERGEABLE',
+      ci: 'FAILURE',
+      threads: 0,
+      requiredChecks: {
+        head: 'h51',
+        base: 'staging',
+        complete: true,
+        checks: [{ name: 'Agent app contract', state: 'FAILURE' }],
+      },
+    })
+    const v3 = dashboardTaskForce(pack)
+    assert.equal(v3.funnel.lanes.length, v3.funnel.total, 'all open PRs are returned without a 10-PR cap')
+    assert.equal(v3.funnel.lanes.find((row) => row.number === 50)?.state, 'ready')
+    assert.equal(v3.funnel.lanes.find((row) => row.number === 51)?.detail, 'Agent app contract')
   } finally {
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })

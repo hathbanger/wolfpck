@@ -4,6 +4,7 @@ import type { Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 
 export type TaskForceLaneState = 'ready' | 'moving' | 'blocked'
+export type TaskForceBucket = 'ready' | 'ci' | 'threads' | 'changes' | 'failed' | 'conflict' | 'draft'
 
 export interface TaskForceRoutine {
   id: string
@@ -26,7 +27,9 @@ export interface TaskForceLane {
   base: string
   owner: string
   state: TaskForceLaneState
+  bucket: TaskForceBucket
   detail: string
+  threads: number
   isDraft: boolean
 }
 
@@ -72,6 +75,7 @@ export interface TaskForceSnapshot {
     ready: number
     moving: number
     blocked: number
+    buckets: Record<TaskForceBucket, number>
     lanes: TaskForceLane[]
   }
   queue: TaskForceQueueItem[]
@@ -80,8 +84,38 @@ export interface TaskForceSnapshot {
   laps: TaskForceLap[]
 }
 
-const MAX_LANES = 10
 const MAX_QUEUE = 5
+
+const BUCKET_ORDER: Record<TaskForceBucket, number> = {
+  ready: 0,
+  ci: 1,
+  threads: 2,
+  changes: 3,
+  failed: 4,
+  conflict: 5,
+  draft: 6,
+}
+
+function emptyBuckets(): Record<TaskForceBucket, number> {
+  return { ready: 0, ci: 0, threads: 0, changes: 0, failed: 0, conflict: 0, draft: 0 }
+}
+
+function failedLabel(names: string[]) {
+  if (names.length === 0) return 'Checks failed'
+  return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`
+}
+
+function checkName(check: { name?: string; path?: string }) {
+  return (check.name ?? check.path ?? '').trim()
+}
+
+function rawFailedNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((item) => (typeof item === 'string' ? item : item && typeof item === 'object' ? (item.name ?? item.context ?? '') : ''))
+    .map((s) => String(s).trim())
+    .filter(Boolean)
+}
 
 function safeJson(raw: unknown): Record<string, any> | null {
   if (typeof raw !== 'string' || !raw) return null
@@ -95,7 +129,9 @@ function safeJson(raw: unknown): Record<string, any> | null {
 
 function classifyPullRequest(snap: Record<string, any>): {
   state: TaskForceLaneState
+  bucket: TaskForceBucket
   detail: string
+  threads: number
   needsHuman: 'approval' | 'review' | null
 } {
   const isDraft = snap.isDraft === true || snap.draft === true
@@ -105,34 +141,66 @@ function classifyPullRequest(snap: Record<string, any>): {
   const review = String(snap.review ?? snap.reviewDecision ?? '').toUpperCase()
   const ci = String(snap.ci ?? '').toUpperCase()
   const base = snap.baseBranch ?? snap.baseRefName
+  const threads = typeof snap.threads === 'number' && snap.threads > 0 ? snap.threads : 0
 
   if (mergeable === 'CONFLICTING' || snap.conflicted || mergeState === 'DIRTY') {
-    return { state: 'blocked', detail: 'Conflict', needsHuman: null }
+    return { state: 'blocked', bucket: 'conflict', detail: 'Conflict', threads, needsHuman: null }
   }
-  if (isDraft) return { state: 'moving', detail: 'Draft', needsHuman: null }
+  if (isDraft) return { state: 'moving', bucket: 'draft', detail: 'Draft', threads, needsHuman: null }
   if (review === 'CHANGES_REQUESTED') {
-    return { state: 'blocked', detail: 'Changes requested', needsHuman: 'review' }
+    return { state: 'blocked', bucket: 'changes', detail: 'Changes requested', threads, needsHuman: 'review' }
   }
   const policy = snap.requiredChecks
-  const required = policy?.complete && policy.head === snap.head && policy.base === base ? requiredEntries(policy) : []
-  if (failedCheck(ci) || snap.failed?.length || required.some((check) => failedCheck(check.state))) {
-    return { state: 'blocked', detail: 'Checks failed', needsHuman: null }
+  const hasCompletePolicy = Boolean(policy?.complete && policy.head === snap.head && policy.base === base)
+  const required = hasCompletePolicy ? requiredEntries(policy) : []
+  const requiredFailed = required.filter((check) => failedCheck(check.state))
+  if (requiredFailed.length > 0) {
+    return {
+      state: 'blocked',
+      bucket: 'failed',
+      detail: failedLabel(requiredFailed.map(checkName).filter(Boolean)),
+      threads,
+      needsHuman: null,
+    }
   }
-  if (snap.threads > 0) return { state: 'blocked', detail: 'Open review threads', needsHuman: null }
-  if (ci === 'PENDING' || ci === 'EXPECTED' || required.some((check) => !requirementMet(check)))
-    return { state: 'moving', detail: 'In CI', needsHuman: null }
+  // When required-check policy is complete for this head/base, ignore non-required check failures (e.g., License compliance check).
+  if (!hasCompletePolicy && (failedCheck(ci) || snap.failed?.length)) {
+    return {
+      state: 'blocked',
+      bucket: 'failed',
+      detail: failedLabel(rawFailedNames(snap.failed)),
+      threads,
+      needsHuman: null,
+    }
+  }
+  if (threads > 0) {
+    return {
+      state: 'blocked',
+      bucket: 'threads',
+      detail: threads === 1 ? '1 thread' : `${threads} threads`,
+      threads,
+      needsHuman: null,
+    }
+  }
+  if (required.some((check) => !requirementMet(check))) {
+    return { state: 'moving', bucket: 'ci', detail: 'In CI', threads, needsHuman: null }
+  }
+  if (!hasCompletePolicy && (ci === 'PENDING' || ci === 'EXPECTED')) {
+    return { state: 'moving', bucket: 'ci', detail: 'In CI', threads, needsHuman: null }
+  }
 
   const incomplete = policy && policy.head === snap.head && policy.base === base && !policy.complete
-  const checked = !incomplete && mergeable === 'MERGEABLE' && ci === 'SUCCESS' && snap.threads === 0
+  const allRequiredMet = hasCompletePolicy ? required.every((check) => requirementMet(check)) : ci === 'SUCCESS'
+  const checked = !incomplete && mergeable === 'MERGEABLE' && allRequiredMet && threads === 0
   if (review === 'REVIEW_REQUIRED') {
     return checked && base === 'main'
-      ? { state: 'ready', detail: 'Needs approval', needsHuman: 'approval' }
-      : { state: 'moving', detail: 'Waiting for review', needsHuman: null }
+      ? { state: 'ready', bucket: 'ready', detail: 'Needs approval', threads, needsHuman: 'approval' }
+      : { state: 'moving', bucket: 'ci', detail: 'Waiting for review', threads, needsHuman: null }
   }
-  if (mergeState === 'CLEAN' || (checked && review === 'APPROVED' && mergeState !== 'BLOCKED')) {
-    return { state: 'ready', detail: 'Ready', needsHuman: null }
+  if (mergeState === 'CLEAN' || (checked && (review === 'APPROVED' || (hasCompletePolicy && base !== 'main')) && mergeState !== 'BLOCKED')) {
+    return { state: 'ready', bucket: 'ready', detail: 'Ready', threads, needsHuman: null }
   }
-  return { state: 'moving', detail: 'Waiting for checks or review', needsHuman: null }
+  return { state: 'moving', bucket: 'ci', detail: 'Waiting for checks or review', threads, needsHuman: null }
 }
 
 // The existing schedule starts with a Task Force Lap heading, optionally prefixed by the Pack name.
@@ -204,6 +272,7 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
   let ready = 0
   let moving = 0
   let blocked = 0
+  const buckets = emptyBuckets()
 
   for (const row of watchRows) {
     const link = githubItemLink(row.url)
@@ -219,28 +288,29 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
       snap.requiredChecks =
         requiredAtObservation(snap, baseline.requiredChecks, row.observed) ?? baseline.requiredChecks
     }
-    const { state, detail, needsHuman } = classifyPullRequest(snap)
+    const { state, bucket, detail, threads, needsHuman } = classifyPullRequest(snap)
     if (state === 'ready') ready += 1
     else if (state === 'blocked') blocked += 1
     else moving += 1
+    buckets[bucket] += 1
 
     const base = String(snap.baseBranch ?? snap.baseRefName ?? '')
     const title = typeof snap.title === 'string' && snap.title.trim() ? snap.title.trim() : `PR #${link.number}`
 
-    if (allLanes.length < MAX_LANES) {
-      allLanes.push({
-        id: String(row.id),
-        number: link.number,
-        repo: link.repo,
-        url: link.url,
-        title,
-        base,
-        owner: typeof row.owner === 'string' && row.owner.trim() ? row.owner.trim() : 'Wolf',
-        state,
-        detail,
-        isDraft: snap.isDraft === true || snap.draft === true,
-      })
-    }
+    allLanes.push({
+      id: String(row.id),
+      number: link.number,
+      repo: link.repo,
+      url: link.url,
+      title,
+      base,
+      owner: typeof row.owner === 'string' && row.owner.trim() ? row.owner.trim() : 'Wolf',
+      state,
+      bucket,
+      detail,
+      threads,
+      isDraft: snap.isDraft === true || snap.draft === true,
+    })
 
     if (needsHuman && queue.length < MAX_QUEUE) {
       queue.push({
@@ -313,6 +383,8 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
         }))
     : []
 
+  allLanes.sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] || b.number - a.number)
+
   return {
     routine,
     funnel: {
@@ -320,6 +392,7 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
       ready,
       moving,
       blocked,
+      buckets,
       lanes: allLanes,
     },
     queue,

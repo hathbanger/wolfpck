@@ -1,8 +1,20 @@
 import { useState } from 'react'
 import { ArrowUpRight, ChevronDown, Pause, Play, RefreshCw } from 'lucide-react'
 import { api } from './cards'
-import type { TaskForceSnapshot } from '../runtime/task-force'
+import type { TaskForceBucket, TaskForceSnapshot } from '../runtime/task-force'
 import './task-force-card.css'
+
+const BUCKET_META: Array<{ key: TaskForceBucket; label: string; tone: 'ready' | 'moving' | 'blocked' }> = [
+  { key: 'ready', label: 'Ready', tone: 'ready' },
+  { key: 'ci', label: 'In CI', tone: 'moving' },
+  { key: 'threads', label: 'Threads', tone: 'blocked' },
+  { key: 'changes', label: 'Changes req.', tone: 'blocked' },
+  { key: 'failed', label: 'CI failed', tone: 'blocked' },
+  { key: 'conflict', label: 'Conflict', tone: 'blocked' },
+  { key: 'draft', label: 'Draft', tone: 'moving' },
+]
+
+const DEFAULT_VISIBLE_LANES = 6
 
 function formatCadence(minutes: number) {
   if (!minutes || minutes <= 0) return 'Scheduled'
@@ -35,15 +47,19 @@ export function TaskForceCard({
 }) {
   const [busy, setBusy] = useState<'run' | 'toggle' | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [filter, setFilter] = useState<TaskForceBucket | 'all'>('all')
+  const [showAll, setShowAll] = useState(false)
   const { routine, funnel, queue, scorecard, squad = [], laps = [] } = data
 
   if (!routine && funnel.total === 0 && queue.length === 0) return null
 
-  const total = Math.max(1, funnel.total)
-  const readyPct = (funnel.ready / total) * 100
-  const movingPct = (funnel.moving / total) * 100
-  const blockedPct = (funnel.blocked / total) * 100
   const countdown = routine && !routine.paused ? formatCountdown(routine.nextAt) : null
+  const buckets = funnel.buckets
+  const activeFilter = filter !== 'all' && buckets && (buckets[filter] ?? 0) === 0 ? 'all' : filter
+  const filteredLanes =
+    activeFilter === 'all' ? funnel.lanes : funnel.lanes.filter((lane) => lane.bucket === activeFilter)
+  const visibleLanes = showAll ? filteredLanes : filteredLanes.slice(0, DEFAULT_VISIBLE_LANES)
+  const hiddenCount = filteredLanes.length - visibleLanes.length
 
   async function runNow() {
     if (!routine || busy) return
@@ -131,40 +147,74 @@ export function TaskForceCard({
       <div className="tf-funnel">
         <div className="tf-funnel-head">
           <span>Active PR funnel</span>
-          <small>
-            {funnel.total === 0
-              ? 'No open PRs'
-              : `${funnel.ready} ready · ${funnel.moving} in CI · ${funnel.blocked} blocked`}
-          </small>
+          <small>{funnel.total === 0 ? 'No open PRs' : `${funnel.total} open`}</small>
         </div>
         {funnel.total > 0 && (
           <>
-            <div
-              className="tf-bar"
-              role="img"
-              aria-label={`${funnel.ready} ready, ${funnel.moving} in CI, ${funnel.blocked} blocked`}
-            >
-              {funnel.ready > 0 && <span className="tf-seg ready" style={{ width: `${readyPct}%` }} />}
-              {funnel.moving > 0 && <span className="tf-seg moving" style={{ width: `${movingPct}%` }} />}
-              {funnel.blocked > 0 && <span className="tf-seg blocked" style={{ width: `${blockedPct}%` }} />}
+            <div className="tf-tabs" role="tablist" aria-label="Filter pull requests by status">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeFilter === 'all'}
+                className="tf-tab"
+                data-active={activeFilter === 'all' ? 'true' : undefined}
+                onClick={() => {
+                  setFilter('all')
+                  setShowAll(false)
+                }}
+              >
+                <span>All</span>
+                <small>{funnel.total}</small>
+              </button>
+              {BUCKET_META.filter(({ key }) => (buckets?.[key] ?? 0) > 0).map(({ key, label, tone }) => {
+                const selected = activeFilter === key
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    className="tf-tab"
+                    data-tone={tone}
+                    data-active={selected ? 'true' : undefined}
+                    onClick={() => {
+                      setFilter(selected ? 'all' : key)
+                      setShowAll(false)
+                    }}
+                  >
+                    <i aria-hidden="true" />
+                    <span>{label}</span>
+                    <small>{buckets[key]}</small>
+                  </button>
+                )
+              })}
             </div>
-            <div className="tf-lanes">
-              {funnel.lanes.map((lane) => (
-                <button
-                  key={lane.id}
-                  type="button"
-                  className="tf-chip"
-                  data-state={lane.state}
-                  title={`${lane.owner} · #${lane.number} (${lane.detail}) — ${lane.title}`}
-                  onClick={() => openExternal(lane.url)}
-                >
-                  <i aria-hidden="true" />
-                  <strong>#{lane.number}</strong>
-                  <span>{lane.owner}</span>
-                  <small>{lane.detail}</small>
-                </button>
+            <ul className="tf-lane-list">
+              {visibleLanes.map((lane) => (
+                <li key={lane.id} data-state={lane.state}>
+                  <button type="button" className="tf-lane-row" onClick={() => openExternal(lane.url)}>
+                    <span className="tf-lane-main">
+                      <i aria-hidden="true" />
+                      <strong>#{lane.number}</strong>
+                      <span className="tf-lane-title">{lane.title}</span>
+                      {lane.base && <span className="tf-lane-base">{lane.base}</span>}
+                    </span>
+                    <span className="tf-lane-meta">
+                      <span className="tf-lane-owner">{lane.owner}</span>
+                      <span className="tf-lane-detail" data-state={lane.state}>
+                        {lane.detail}
+                      </span>
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </span>
+                  </button>
+                </li>
               ))}
-            </div>
+            </ul>
+            {(hiddenCount > 0 || (showAll && filteredLanes.length > DEFAULT_VISIBLE_LANES)) && (
+              <button type="button" className="tf-btn tf-btn-quiet tf-show-more" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${filteredLanes.length}`}
+              </button>
+            )}
           </>
         )}
       </div>
