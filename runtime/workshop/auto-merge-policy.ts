@@ -74,7 +74,10 @@ function normalizePath(raw: string): string | null {
  * auto-merge and deploy. Returns every blocking reason so callers can show an
  * auditable explanation when a PR stays human-gated.
  */
-export function canAutoMerge(candidate: AutoMergeCandidate): AutoMergeVerdict {
+export function canAutoMerge(
+  candidate: AutoMergeCandidate,
+  extraSensitive?: (paths: string[]) => string[],
+): AutoMergeVerdict {
   const reasons: string[] = []
   const add = (reason: string) => {
     if (!reasons.includes(reason)) reasons.push(reason)
@@ -89,10 +92,16 @@ export function canAutoMerge(candidate: AutoMergeCandidate): AutoMergeVerdict {
   let sourceFiles = 0
   let sourceLines = 0
 
+  const normalizedPaths: string[] = []
   for (const file of candidate.files) {
     const path = normalizePath(file.path)
     if (!path) {
       add(`unsafe file path: ${file.path}`)
+      continue
+    }
+    normalizedPaths.push(path)
+    if (![file.added, file.deleted].every((count) => Number.isSafeInteger(count) && count >= 0)) {
+      add(`${path} has invalid line counts`)
       continue
     }
 
@@ -117,7 +126,13 @@ export function canAutoMerge(candidate: AutoMergeCandidate): AutoMergeVerdict {
     }
 
     sourceFiles++
-    sourceLines += Math.max(0, file.added) + Math.max(0, file.deleted)
+    sourceLines += file.added + file.deleted
+  }
+
+  if (extraSensitive && normalizedPaths.length) {
+    for (const path of extraSensitive(normalizedPaths)) {
+      add(`${path} touches a sensitive file`)
+    }
   }
 
   if (sourceFiles > autoMergeLimits.maxSourceFiles)

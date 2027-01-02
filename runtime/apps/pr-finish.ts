@@ -12,6 +12,7 @@ import {
   type PullTarget,
 } from '../authority/merge.ts'
 import { requiredEntries, type RequiredChecks } from './required-checks.ts'
+import { canAutoMerge, type AutoMergeFile } from '../workshop/auto-merge-policy.ts'
 
 // The owner can let finished pull requests land by themselves. The setting covers one repository, and each merge
 // still needs an owner's own request behind it, a required check, and a teammate's review of sensitive code.
@@ -161,6 +162,68 @@ export async function landingHold(
   if (!task) return 'Merging this is your decision'
   const landing = await landAuthority(p, task, finishTarget(w, state), signal, true)
   return landing.lands ? passes?.(landing.gate) : landing.why
+}
+
+async function changedFileStats(
+  api: (path: string) => Promise<any>,
+  number: number,
+): Promise<AutoMergeFile[] | undefined> {
+  const files: AutoMergeFile[] = []
+  for (let page = 1; page <= filePages; page++) {
+    const rows = await api('pulls/' + number + '/files?per_page=100&page=' + page)
+    if (!Array.isArray(rows)) throw Error('GitHub did not return the changed files.')
+    for (const row of rows) {
+      files.push({
+        path: String(row.filename),
+        added: row.additions,
+        deleted: row.deletions,
+        removed: row.status === 'removed',
+      })
+      if (row.previous_filename) {
+        // The old path still needs review. A move out of tests removes a test from the suite.
+        files.push({
+          path: String(row.previous_filename),
+          added: 0,
+          deleted: 0,
+          removed: row.status === 'removed' || !String(row.filename).startsWith('tests/'),
+        })
+      }
+    }
+    if (rows.length < 100) return files
+  }
+}
+
+/**
+ * Checks whether a Workshop fix PR may proceed through automatic finishing.
+ * Reuses the repository's existing owner opt-in (`finishPolicy`) and canonical
+ * `sensitiveFiles()` patterns on top of `canAutoMerge()`.
+ */
+export async function workshopAutoMergeHold(
+  p: Pack,
+  w: Row,
+  candidate: {
+    slipId?: string
+    draft: boolean
+    ciPassed: boolean
+    reproPassed: boolean
+    report: string
+    files?: ReadonlyArray<AutoMergeFile>
+  },
+  api: (path: string) => Promise<any>,
+): Promise<{ allowed: boolean; hold?: string; reasons: string[] }> {
+  if (!finishPolicy(p, w.repository)) {
+    const reason = 'Finishing pull requests automatically is off'
+    return { allowed: false, hold: reason, reasons: [reason] }
+  }
+  const files = candidate.files ?? (await changedFileStats(api, w.number))
+  if (!files) {
+    const reason = 'PR changed too many files to inspect for auto-merge'
+    return { allowed: false, hold: reason, reasons: [reason] }
+  }
+  const verdict = canAutoMerge({ ...candidate, files }, sensitiveFiles)
+  return verdict.allowed
+    ? { allowed: true, reasons: [] }
+    : { allowed: false, hold: verdict.reasons[0], reasons: verdict.reasons }
 }
 
 // Returns why an automatic merge has to wait. Undefined means nothing here holds it.
