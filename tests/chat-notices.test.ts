@@ -21,6 +21,14 @@ test('checkpoint updates keep one row per task, report the last budget and prese
   assert.doesNotMatch(shown[2].body.text, /continuing/)
   assert.deepEqual(events,before)
   assert.deepEqual(checkpointNotices([reply]),[reply])
+  const card = {id:'work',kind:'live_message',body:{id:'work'}}
+  const cards = new Map([['a','work'],['b','outside']])
+  const visible = checkpointNotices([card,...events], cards)
+  assert.deepEqual(visible.map(e => e.id), ['work','2','reply'])
+  assert.equal(visible[0].checkpointText,shown[2].body.text)
+  assert.equal(visible[1].body.text,shown[0].body.text)
+  assert.ok(!('checkpointText' in card))
+  assert.deepEqual(checkpointNotices([card,{...events[0],author:'owner'}],cards),[card,{...events[0],author:'owner'}])
 })
 
 test('only the latest current allowance stop can offer a guarded continuation', () => {

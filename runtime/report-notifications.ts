@@ -28,17 +28,18 @@ export type ReportNotice = {
 // Resolve the canonical Pack receipt again on each APNs attempt. It can still
 // be pending when the daemon handles the first notice; after acknowledgement
 // the notified table is authoritative. Never match an arbitrary linked page.
-export function reportNotificationAuthor(p: Pack, thread: string, event: string, report: string) {
+export function reportNotificationSource(p: Pack, thread: string, event: string, report: string) {
   const sender = notificationAuthor(p,thread,event)
   if (!sender || !/^[a-f0-9]{64}$/.test(report)) return
   const receipts = p.rows(`select token from report_push_notified where event=?
     union select token from report_push_pending where event=? and thread=?`,event,event,thread)
   for (const {token} of receipts) {
     if (createHash('sha256').update(token).digest('hex') !== report) continue
-    if (p.rows(`select 1 from pages where token=? and member=? and revoked is null and not expired_task(task)`,token,sender.member).length) return sender
+    const published = p.rows(`select title from pages where token=? and member=? and revoked is null and not expired_task(task)`,token,sender.member)[0]
+    if (published) return {sender,title:typeof published.title==='string' ? published.title : undefined}
     const page = readOwnerReportPage(p,token,{thread})
     if (page && p.rows(`select 1 from events e join tasks t on e.task=t.id and e.author=t.owner
-      where e.id=? and e.thread=? and e.task=? and e.kind='text' and json_extract(e.body,'$.ownerPage')=?`,event,thread,page.task,token).length) return sender
+      where e.id=? and e.thread=? and e.task=? and e.kind='text' and json_extract(e.body,'$.ownerPage')=?`,event,thread,page.task,token).length) return {sender,title:String(page.result).match(/^\s*#{1,3} +([^\r\n]+)(?:\r?\n|$)/)?.[1]?.replace(/ +#+ *$/, '')}
   }
 }
 

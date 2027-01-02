@@ -8,7 +8,7 @@ export const skillsTools = {
       'Skills',
       'Workshop',
       'read',
-      'Inspect only the authorized completed execution bound to your current review. Page through entries or read a procedure in its authorized catalog.',
+      'Inspect only this review’s authorized execution or catalog. Entry pages list citable evidenceIds, including messages with no tool calls.',
       {
         review: z.uuid(),
         page: z.number().int().min(0).default(0),
@@ -24,7 +24,7 @@ export const skillsTools = {
       'Skills',
       'Workshop',
       'propose',
-      'Record an evidence-backed skill proposal, no-change decision, or engineering handoff for a native Babysitting defect. Submit portable SKILL.md content in package.markdown. Follow the release policy in the review assignment.',
+      'Propose a skill, no change, or a native Babysitting repair. Copy relevant sessions.inspect evidenceIds into evidence, not review, session, or task IDs. Put portable SKILL.md in package.markdown and follow the review release policy.',
       proposalFields,
     ),
     object,

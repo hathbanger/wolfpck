@@ -177,6 +177,7 @@ export function entryFrame({
           {...activityExpansion(liveTask.id)}
           replyComplete={!!inlineResult}
           compact={completedReply}
+          checkpoint={slot.checkpointText}
           onReadHistory={() => {
             if (view.scroll.current && view.scroll.current.scrollHeight > view.scroll.current.clientHeight) {
               view.setTranscriptFollow(false)

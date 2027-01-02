@@ -78,10 +78,12 @@ try {
     'What changed since the last run?',
     '**The checkout fix passed all 32 tests.** Flint approved it and closed the last technical blocker.\n\n- **Ready** · Checkout, receipts and the dashboard\n- **Waiting** · Sage’s final copy review',
   )
-  exchange(
+  const lastReply = exchange(
     'What would you do next?',
     'I’d keep the release on staging until Sage signs off. Then run one final smoke test against `main`.\n\nThe five PRs are still being watched. No handoff is needed.',
   )
+  const lastTask = p.one('select task from events where id=?', lastReply).task
+  p.event(thread, lastTask, 'system', 'status', { inputBudgetCheckpoint: { input: 1521000, budget: 1500000 } })
   app = await launchDesktop(profile)
   const page = await app.firstWindow()
   page.setDefaultTimeout(20000)
@@ -142,13 +144,17 @@ try {
     .setInputFiles([{ name: 'checklist.txt', mimeType: 'text/plain', buffer: Buffer.from('draft') }])
   await expect(dock.getByText('checklist.txt')).toBeVisible()
   const details = chat.getByRole('button', { name: 'Work details' }).last()
+  const checkpoint = chat.getByText(/1521K input tokens/)
+  await expect(checkpoint).toHaveCount(0)
   await details.press('Enter')
   await expect(details).toHaveAttribute('aria-expanded', 'true')
   await expect(chat.getByText('Checked the release branch.').last()).toBeVisible()
+  await expect(checkpoint).toBeVisible()
   await shot('details')
   await page.keyboard.press('Escape')
   await expect(details).toBeFocused()
   await expect(details).toHaveAttribute('aria-expanded', 'false')
+  await expect(checkpoint).toHaveCount(0)
   await page.keyboard.press('Control+f')
   const find = page.getByRole('dialog', { name: 'Find in HathBot’s chat' })
   await expect(find).toBeVisible()

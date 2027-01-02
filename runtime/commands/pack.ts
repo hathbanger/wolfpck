@@ -7,7 +7,7 @@ import { assertCouncilActive, saveCouncilSettings, setCouncilArchived } from '..
 import { councilIssueOutputEnabled, queueCouncilIssuePost, resolveCouncilIssue } from '../council-outputs.ts'
 import { telegramOwnerAnswer, telegramOwnerMessage, telegramOwnerReplies, telegramOwnerSource, telegramRepository } from '../telegram-owner.ts'
 import { commandCenterPack } from '../command-center-id.ts'
-import { reportNotificationAuthor } from '../report-notifications.ts'
+import { reportNotificationSource } from '../report-notifications.ts'
 import { answerNotice, directAnswer, directAnswerForPush } from '../answer-notifications.ts'
 import { alphaReplyAccess, chiefChat } from '../command-center.ts'
 import { slackDMReplies, slackDMVerdict } from '../slack-dm.ts'
@@ -125,8 +125,8 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'reportNotificationAuthorRead') {
     const thread = uid(a.thread), event = uid(a.event)
     const report = z.string().regex(/^[a-f0-9]{64}$/).parse(a.report)
-    const sender = reportNotificationAuthor(p,thread,event,report)
-    return sender ? {pack:p.id,thread,event,report,sender} : null
+    const source = reportNotificationSource(p,thread,event,report)
+    return source ? {pack:p.id,thread,event,report,...source} : null
   }
   if (action === 'answerNotificationNotify') {
     const answer = directAnswer(p,uid(a.thread),uid(a.event),true)

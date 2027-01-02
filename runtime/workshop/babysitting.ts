@@ -264,7 +264,7 @@ export function queueBabysittingIncident(w: Pack, p: Pack, i: Row) {
       system,
       'Investigate Babysitting operational incident ' +
         id +
-        '. Read review-execution, use sessions.inspect and skills.list. Separate external CI or provider waits from defects in Wolfpack’s own watch and repair code. For a native watch or test-runner defect use skills.propose with decision=engineering, citing the observation and the verification needed. Dexter will assign a Workshop engineer and have the source babysitter verify the repair. For external or already handled causes, record no-change with evidence.',
+        '. Read review-execution, use sessions.inspect and skills.list. Copy the observation ID from sessions.inspect evidenceIds into skills.propose evidence, even when there are no tool calls. Separate external CI or provider waits from defects in Wolfpack’s own watch and repair code. For a native watch or test-runner defect use skills.propose with decision=engineering, citing the observation and the verification needed. Dexter will assign a Workshop engineer and have the source babysitter verify the repair. For external or already handled causes, record no-change with evidence.',
       true,
     )
     w.run(

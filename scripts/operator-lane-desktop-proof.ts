@@ -55,7 +55,6 @@ try {
   p.event(thread,water,'system','text',{text:'Check release notes again.',wateringHole:1,operator:'Release desk',taskAmendment:true})
   const final=p.event(thread,water,agent.owner,'text',{text:'Release notes reviewed again.',lane:'operator',operator:'Release desk'})
   p.run("update tasks set state='completed' where id=?",water)
-  p.event(thread,null,'owner','text',{text:'Keep my copy.',quote:{id:final,author:agent.owner,text:'Release notes reviewed again.'}})
   function assigned(from: 'Gauge'|'Chief', instruction: string, answer: string) {
     const root=randomUUID()
     p.run('insert into roots(id,objective) values(?,?)',root,instruction)
@@ -64,11 +63,17 @@ try {
       text:'Assignment from '+from+'\n\n'+instruction,
       ...(from==='Chief'?{chiefAssignment:root}:{alphaAssignment:{id:root}}),
     })
-    if(from==='Gauge') publishNativeLiveMessage(p,'work-proof/'+root,thread,agent.owner,'Verification',
-      {title:'Private receipt for Gauge',summary:'Assignment verified.',status:'succeeded'},origin)
+    if(from==='Gauge') {
+      p.event(thread,task,agent.owner,'text',{text:'The release notes are ready for you.',ownerNotify:'done'})
+      p.event(thread,null,'owner','text',{text:'Keep my copy.',quote:{id:final,author:agent.owner,text:'Release notes reviewed again.'}})
+      publishNativeLiveMessage(p,'work-proof/'+root,thread,agent.owner,'Verification',
+        {title:'Private receipt for Gauge',summary:'Assignment verified.',status:'succeeded'},origin)
+    }
     const id=p.event(thread,task,agent.owner,'text',{text:answer,executionRevision:1})
     trackConversationWork(p,thread,task,instruction,origin)
     if(from==='Chief') {
+      p.run("insert into pages(token,member,task,title,body,published) values(?,?,?,?,?,?)",
+        randomUUID(),agent.owner,task,'Review evidence for Chief','Review details',Date.now())
       p.event(thread,task,'owner','text',{text:'Paste the full report here.',selectedResult:id})
       p.event(thread,task,agent.owner,'text',{text:'Both citations match the review.',selectedResult:id,defaultView:'full'})
     }
@@ -138,6 +143,8 @@ try {
     await expect(chat.locator(':scope > .entry-text:not(.mine)').getByText('Both citations match the review.',{exact:true})).toBeVisible()
     await expect(chat.getByText('The receipt matches the log.',{exact:true}).filter({visible:true})).toHaveCount(1) // quote only
     await expect(chat.getByText('Citations checked.',{exact:true})).toHaveCount(0)
+    await expect(chat.getByText('The release notes are ready for you.',{exact:true})).toBeVisible()
+    await expect(chat.getByText('Review evidence for Chief')).toHaveCount(0)
     await expect(chat.getByText('Private receipt for Gauge',{exact:true})).toHaveCount(0)
     const personal=chat.locator(':scope > .entry-text:not(.mine) > .markdown').filter({hasText:'Try the preview build.'})
     await expect(personal).toBeVisible()
@@ -153,6 +160,7 @@ try {
     await assignments.getByRole('button',{name:/From Chief/}).click()
     await expect(assignments).toContainText('Citations checked.')
     await expect(assignments).toContainText('Assignment from Chief')
+    await expect(assignments).toContainText('Review evidence for Chief')
     await shot('-pack')
     await page.setViewportSize({width:620,height:680})
     await page.emulateMedia({colorScheme:'dark'})

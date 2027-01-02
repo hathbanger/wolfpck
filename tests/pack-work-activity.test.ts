@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { conversationTask, trackConversationWork } from '../runtime/conversation-work.ts'
 import { liveMessageView } from '../runtime/live-messages.ts'
+import { actionReceipts } from '../runtime/orchestration-receipts.ts'
 import { Pack } from '../runtime/store.ts'
 import { agentPrincipal, invoke } from '../runtime/toolkit/host.ts'
 import type { Row } from '../runtime/toolkit/contracts.ts'
@@ -28,6 +29,12 @@ test('only the system assignment for this root identifies Pack work and its veri
   trackConversationWork(p, thread, task, text, origin)
   const kind = () => conversationTask(p, thread, owner, task)?.assignmentKind
   assert.equal(kind(), 'alpha')
+  p.run("insert into pages(token,member,task,title,body,published) values('review',?,?,'Review','body',1)", owner, task)
+  const page = () => actionReceipts(p)[thread].receipts.find((receipt) => receipt.kind === 'page')
+  assert.equal(page()?.sourceEvent, origin)
+  p.run('insert into hidden_messages(event) values(?)', origin)
+  assert.equal(page()?.sourceEvent, undefined)
+  p.run('delete from hidden_messages where event=?', origin)
   const run = randomUUID(),
     job = p.claim()!
   p.run('insert into segments(id,thread,task,manifest) values(?,?,?,?)', run, thread, task, '{}')
@@ -104,6 +111,7 @@ test('the live assignment stays in Pack work across history windows without hidi
     event('interim', 'text', { executionRevision: 1 }),
     event('instruction', 'text', {}, 'owner'),
     event('alert', 'text', { notifyOwner: true, executionRevision: 2 }),
+    event('notification', 'text', { ownerNotify: 'done', executionRevision: 2 }),
     event('decision', 'card', { ownerQuestion: true }),
     event('allow', 'approval'),
     event('chat', 'text', { conversationTurn: 'turn' }),

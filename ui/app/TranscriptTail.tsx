@@ -87,6 +87,7 @@ export function TranscriptTail({
                 pack={pack}
                 task={task}
                 {...activityExpansion(task.id)}
+                checkpoint={slot.checkpointText}
                 execution={tasksById.get(task.id)}
                 act={act}
                 paused={!!data?.pack.paused}

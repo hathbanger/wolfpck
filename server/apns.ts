@@ -4,6 +4,7 @@ import { connect, type ClientHttp2Session } from 'node:http2'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { clearTimeout, setTimeout } from 'node:timers'
+import { iosPushCopy } from '../runtime/ios-push-copy.ts'
 import type { Devices } from './devices.ts'
 import type { AnswerMode } from '../runtime/answer-notifications.ts'
 import { agentColors, agentGlasses, agentPatterns } from '../runtime/agent-colors.ts'
@@ -16,7 +17,7 @@ const hosts = { development: 'api.sandbox.push.apple.com', production: 'api.push
 const reportLifetime = days
 const reportAuthorTimeoutMs = 500
 type AnswerPreview = { title: string; body: string }
-type Destination = { pack: string; thread: string; event: string; attention?: boolean; report?: string; answerPreview?: AnswerPreview; sender?: unknown }
+type Destination = { pack: string; thread: string; event: string; attention?: boolean; report?: string; answerPreview?: AnswerPreview; sender?: unknown; iosPushContext?: unknown }
 type ReportDelivery = PushRegistration & Destination & { report: string; attempts: number; kind: 'report' | 'answer'; answer_mode: AnswerMode | null }
 
 export function pushRegistrations(file: string, now = Date.now) {
@@ -132,12 +133,13 @@ function senderAvatar(pack: string, value: unknown) {
   return { id: digest([pack,member]), portrait: portrait % 4, color: coat, pattern: marking, glasses: eyewear }
 }
 
-export function pushPayload(destination: Destination, avatarAllowed = false) {
+export function pushPayload(destination: Destination, ownerDevice = false) {
   const group = digest([destination.pack, destination.thread])
   const collapse = destination.report ? digest([destination.pack,destination.report]) : destination.attention ? digest([destination.pack, destination.thread, destination.event]) : group
-  const avatar = avatarAllowed ? senderAvatar(destination.pack,destination.sender) : undefined
+  const avatar = ownerDevice ? senderAvatar(destination.pack,destination.sender) : undefined
+  const copy = ownerDevice ? iosPushCopy(destination.iosPushContext) : undefined
   return { group, collapse, body: JSON.stringify({
-    aps: { alert: destination.answerPreview ?? { title: 'Wolfpack', body: destination.report ? 'A report is ready.' : destination.attention ? 'A decision needs your attention.' : 'You have a new message.' }, sound: 'default', 'thread-id': group, ...(avatar && {'mutable-content':1}) },
+    aps: { alert: destination.answerPreview ?? copy ?? { title: 'Wolfpack', body: destination.report ? 'A report is ready.' : destination.attention ? 'A decision needs your attention.' : 'You have a new message.' }, sound: 'default', 'thread-id': group, ...(avatar && {'mutable-content':1}) },
     ...(avatar && {wolfpackSender:avatar}),
     wolfpack: { pack: destination.pack, thread: destination.thread, event: destination.event, ...(destination.answerPreview ? {kind:'answer'} : destination.report && {kind:'report'}) },
   }) }
@@ -209,7 +211,7 @@ export function iosPush(
   let delivering = false
   let closed = false
   let answerResolver: ((destination: Destination, mode: AnswerMode) => Promise<(AnswerPreview & { sender?: unknown }) | null>) | undefined
-  let reportAuthorResolver: ((destination: Destination & { report: string }) => Promise<unknown>) | undefined
+  let reportAuthorResolver: ((destination: Destination & { report: string }) => Promise<{sender?: unknown; title?: string} | undefined>) | undefined
   const allowed = () => {
     const access = devices.settings()
     return access.remote && !access.lockdown
@@ -235,14 +237,14 @@ export function iosPush(
               // Portraits are optional; runtime startup must not hold the delivery queue.
               let cancelTimeout: (() => void) | undefined
               try {
-                const sender = await Promise.race([
+                const source = await Promise.race([
                   reportAuthorResolver(reportDelivery),
                   new Promise<undefined>(resolve => {
                     const timeout = setTimeout(resolve, reportAuthorTimeoutMs)
                     cancelTimeout = () => clearTimeout(timeout)
                   }),
                 ])
-                destination = {...reportDelivery,sender}
+                destination = {...reportDelivery,sender:source?.sender,iosPushContext:{kind:'report',topic:source?.title}}
               } catch { /* Optional sender lookup must not block a neutral report. */ }
               finally { cancelTimeout?.() }
             }
@@ -312,7 +314,7 @@ export function iosPush(
       }
       if (!apns) return
       const attention = notice.attention === true
-      pending.set(JSON.stringify(attention ? [pack, thread, event] : [pack, thread]), { pack, thread, event, attention, sender: notice.sender })
+      pending.set(JSON.stringify(attention ? [pack, thread, event] : [pack, thread]), { pack, thread, event, attention, sender: notice.sender, iosPushContext: notice.iosPushContext })
       if (pending.size > 200) pending.delete(pending.keys().next().value!)
       void deliver().catch(() => report('push.delivery_failed'))
     },

@@ -167,6 +167,7 @@ test('APNs provider delivers a signed and private alert for eligible live events
   const token = 'ab'.repeat(32)
   push.register(phone.id, token, 'development')
   const destination = { pack: 'pack-a', thread: 'thread-a', event: 'event-a', title: 'Private agent', body: 'Private message',
+    iosPushContext: {kind:'blocked',topic:'Build the iPhone app'},
     sender: { member:'gauge', portrait_index:1, color:'jade', pattern:'freckles', glasses:'round' } }
   push.notify(destination) // Remote access is off.
   d.configure({ remote: true, lockdown: true })
@@ -189,7 +190,9 @@ test('APNs provider delivers a signed and private alert for eligible live events
   assert.equal(JSON.parse(Buffer.from(claims, 'base64url').toString()).iss, 'DEMO123456')
   assert.ok(verify('sha256', Buffer.from(head + '.' + claims), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')))
   assert.equal(Buffer.concat(chunks).toString(), pushPayload(destination,true).body)
-  assert.equal(JSON.parse(Buffer.concat(chunks).toString()).aps['mutable-content'],1)
+  const payload = JSON.parse(Buffer.concat(chunks).toString())
+  assert.deepEqual(payload.aps.alert,{title:'Task: Build the iPhone app',body:'Blocked. Open the chat to see what’s needed.'})
+  assert.equal(payload.aps['mutable-content'],1)
   await delay(15)
   assert.deepEqual(errors, [])
 })
@@ -236,7 +239,7 @@ test('report alerts are distinct, owner-only, and retry a transient failure acro
   let authorized = true
   const resolveAuthor = async ({pack,thread,event,report}: Pick<typeof first,'pack'|'thread'|'event'|'report'>) => {
     lookups.push({pack,thread,event,report})
-    return authorized ? sender : undefined
+    return authorized ? {sender,title:'Friday release report'} : undefined
   }
   push.setReportAuthorResolver(resolveAuthor)
   push.notify(first);push.notify(second);push.notify(first)
@@ -255,7 +258,7 @@ test('report alerts are distinct, owner-only, and retry a transient failure acro
   assert.ok(seen.every(r=>r.path==='/3/device/'+'ab'.repeat(32)))
   assert.ok(seen.every(r=>r.expiration-Math.floor(Date.now()/1000)>86_380))
   const body=JSON.parse(seen[0].body)
-  assert.equal(body.aps.alert.body,'A report is ready.')
+  assert.deepEqual(body.aps.alert,{title:'Friday release report',body:'Your report is ready to open.'})
   assert.equal(body.wolfpackSender.color,'jade')
   assert.equal(JSON.parse(seen[1].body).wolfpackSender.id,body.wolfpackSender.id)
   assert.equal(JSON.parse(seen[2].body).wolfpackSender,undefined)
@@ -386,7 +389,8 @@ test('answer previews reach only authorized owner phones, reuse a durable receip
       for (let i=0;i<100&&received.length<before+3;i++) await delay(20)
       const notifications = received.slice(before)
       assert.equal(notifications.length,3)
-      assert.ok(notifications.every(r=>r.body.wolfpack.event===event && r.body.aps.alert.body==='You have a new message.'))
+      assert.ok(notifications.every(r=>r.body.wolfpack.event===event))
+    for (const row of notifications) assert.deepEqual(row.body.aps.alert,{title:'Wolfpack',body:'You have a new message.'})
       assert.ok(notifications.some(r=>r.token===otherToken))
       push.notify({pack:pack.id,thread,event,answer:'d'.repeat(64),answerMode:'explicit',pushOnly:true})
       await delay(80)

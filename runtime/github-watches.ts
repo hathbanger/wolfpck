@@ -1593,6 +1593,7 @@ export async function runWatchCheck(
             const advisorySummary = advisories.join(' · ')
             const event = p.event(w.thread,t.id,w.member,'text',{
               text:`Ready for review — [PR #${w.number}](${w.url}) · ${head.slice(0,12)}\nVerified checks: ${checks.join(', ')}. No unresolved review threads.${advisorySummary ? '\nAdvisory checks: '+advisorySummary : ''}${linkedIssues ? '\n'+linkedIssues : ''}`,
+              watchPullRequest: {number:w.number,title:state.title},
               reviewReady: true, reviewReadyHead:head, reviewReadyIssues:issueUrls, reviewReadyChecks:checks,
               reviewReadyAdvisories:advisories, segment: seg,
             })
@@ -1681,6 +1682,12 @@ export async function runWatchCheck(
             .replace(/[\r\n]/g, ' ')
             .replace(/([\\`*_\[\]<>])/g, '\\$1')
           const link = asked.findLast(r => r.member !== h.owner)?.link ?? feedback?.link
+          const watchNotice = halt ? 'stopped' : failure ? 'retry' : state?.state === 'MERGED' ? 'merged' : blocker ?? (asked.length ? 'review' : undefined)
+          const pushStatus = watchNotice ?? (state?.state === 'CLOSED' ? 'closed' :
+            state?.review === 'APPROVED' && previous.review !== state.review ? 'approved' :
+            feedback?.messages.length ? 'feedback' :
+            state?.ci === 'SUCCESS' && previous.ci !== state.ci ? 'passed' :
+            state?.head && previous.head !== state.head ? 'new-commit' : undefined)
           p.event(h.id, h.id===t.thread?t.id:null, h.owner, 'text', {
             text:
               '[#' +
@@ -1690,7 +1697,8 @@ export async function runWatchCheck(
               ') · ' +
               safeMessage + (link ? ' · [View feedback]('+link+')' : '') +
               (status === 'finished' ? '. Watch complete.' : ''),
-            watchNotice: halt ? 'stopped' : failure ? 'retry' : state?.state === 'MERGED' ? 'merged' : blocker ?? (asked.length ? 'review' : undefined),
+            ...((state?.kind ?? previous.kind)==='pull_request' && {watchPullRequest:{number:w.number,title:state?.title ?? previous.title,state:pushStatus}}),
+            watchNotice,
             segment: seg,
           })
         }

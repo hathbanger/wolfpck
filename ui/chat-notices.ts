@@ -3,7 +3,7 @@ import { allowanceText, automaticResume, groupToolLimit } from '../runtime/allow
 import type { Row } from './cards'
 
 // Operate only on the visible timeline. Raw events remain available in task history.
-export function checkpointNotices(timeline: Row[]) {
+export function checkpointNotices(timeline: Row[], taskCards?: ReadonlyMap<string, string>) {
   const checkpoints = new Map<string, { last: Row; count: number }>()
   const superseded = new Set<Row>()
   for (const e of timeline) {
@@ -15,15 +15,21 @@ export function checkpointNotices(timeline: Row[]) {
     checkpoints.set(e.task, { last:e, count:(previous?.count ?? 0) + 1 })
   }
   if (!checkpoints.size) return timeline
-  return timeline.filter(e => !superseded.has(e)).map(e => {
-    const group = checkpoints.get(e.task)
-    if (group?.last !== e) return e
-    const { input, budget } = e.body.inputBudgetCheckpoint
+  const notices = new Map<Row, Row>()
+  const cards = taskCards && new Map(timeline.filter(e => e.kind === 'live_message').map(e => [e.id, e]))
+  for (const [task, group] of checkpoints) {
+    const { input, budget } = group.last.body.inputBudgetCheckpoint
     const saved = group.count === 1 ? 'a Codex checkpoint' : group.count+' Codex checkpoints'
     const text = 'Wolfpack saved '+saved+' for this task. The last checkpoint followed '+
       Math.round(input/1000)+'K input tokens against a '+Math.round(budget/1000)+'K budget.'
-    return { ...e, body:{ ...e.body, text } }
-  })
+    // Keep an inline fallback if the work card is outside this history window.
+    const card = cards?.get(taskCards?.get(task))
+    if (card) {
+      superseded.add(group.last)
+      notices.set(card, { ...card, checkpointText: text })
+    } else notices.set(group.last, { ...group.last, body:{ ...group.last.body, text } })
+  }
+  return timeline.filter(e => !superseded.has(e)).map(e => notices.get(e) ?? e)
 }
 
 export function allowanceNotice(e: Row, tasks: Row[], events: Row[], group = false) {

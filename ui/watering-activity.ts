@@ -21,6 +21,7 @@ function personalMessage(row?: Row) {
     body?.selectedResult ||
     body?.chiefOwnerReport ||
     body?.notifyOwner ||
+    body?.ownerNotify ||
     body?.ownerQuestion ||
     body?.permissionCase
   )
@@ -80,9 +81,14 @@ export function wateringActivity(
         : slot.task
     if (!task) continue
     const job = work.get(task)
+    const assignedPage =
+      slot.kind === 'orchestration_receipt' &&
+      slot.body?.kind === 'page' &&
+      !!job?.origin &&
+      slot.body.sourceEvent === job.origin
     let operator: string
     if (job?.assignmentKind) {
-      if (!assignmentEntry(slot, job, source, events.get(job.result))) continue
+      if (!assignedPage && !assignmentEntry(slot, job, source, events.get(job.result))) continue
       // The sender in the system header is for display only.
       operator =
         job.assignmentKind === 'chief'
@@ -93,7 +99,8 @@ export function wateringActivity(
       if (!(job?.wateringHole || marked.has(task))) continue
       if (slot.kind === 'text') {
         if (!slot.body?.wateringHole && !operatorLaneLabel(slot)) continue
-      } else if (!item || !['live_message', 'error', 'orchestration_receipt'].includes(slot.kind)) continue
+      } else if (!assignedPage && (!item || !['live_message', 'error', 'orchestration_receipt'].includes(slot.kind)))
+        continue
       if (slot.kind === 'live_message' && (job?.pendingInput || job?.state === 'waiting_for_user')) continue
       operator = item?.label || slot.body?.operator || 'Operator'
     }

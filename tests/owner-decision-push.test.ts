@@ -53,7 +53,8 @@ test('new owner questions and approvals generate one private push each; history 
     const notice = notices.find(n => n.event === event)
     assert.ok(notice)
     const { sender, ...decisionNotice } = notice
-    assert.deepEqual(decisionNotice, {
+    const {iosPushContext: _, ...desktop} = decisionNotice
+    assert.deepEqual(desktop, {
       pack: p.id, thread: chat, event, attention: true, pushOnly: true,
       title: 'Wolfpack', body: 'A decision needs your attention.',
     })

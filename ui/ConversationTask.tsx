@@ -124,8 +124,9 @@ export function HistoryRow({ item, icon: UpdateIcon = MessageSquare, note }: { i
   </li>
 }
 
-function PublicActivity({ pack, task, details, running, version, visible, id }: {
+function PublicActivity({ pack, task, details, running, version, visible, id, checkpoint }: {
   pack: string; task: string; details: () => void; running: boolean; version: number; visible: boolean; id: string
+  checkpoint?: string
 }) {
   const [items, setItems] = useState<TaskFeedHistoryItem[]>([])
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
@@ -185,11 +186,12 @@ function PublicActivity({ pack, task, details, running, version, visible, id }: 
   }}>View task <ArrowUpRight size={13} aria-hidden="true" /></a>
   return <div id={id} className="reply-public-activity">
     {taskLink()}
+    {checkpoint && <p className="task-feed-note">{checkpoint}</p>}
     {!!items.length && <ol className="task-history-rows" aria-label="Activity history">
       {items.map(item => <HistoryRow key={item.id} item={item} />)}
     </ol>}
     {state === 'loading' && <p role="status">Loading activity…</p>}
-    {state === 'ready' && !items.length && <p>No public updates yet.</p>}
+    {state === 'ready' && !items.length && !checkpoint && <p>No public updates yet.</p>}
     {state === 'failed' && <p>Couldn’t load activity. <Button onClick={() => { setState('loading'); setRetry(value => value + 1) }}>Retry</Button></p>}
     {taskLink()}
   </div>
@@ -198,6 +200,7 @@ function PublicActivity({ pack, task, details, running, version, visible, id }: 
 export function ConversationTask({
   pack,
   task,
+  checkpoint,
   replyComplete = false,
   compact = false,
   onReadHistory,
@@ -214,6 +217,7 @@ export function ConversationTask({
 }: {
   pack: string
   task: Row
+  checkpoint?: string
   replyComplete?: boolean
   compact?: boolean
   onReadHistory?: () => void
@@ -308,7 +312,7 @@ export function ConversationTask({
       {!replyComplete && description && !open && <p className="task-activity-error">{description}</p>}
       {!expanded && feedState === 'failed' && <small className="task-feed-note">Couldn’t load activity.</small>}
       {expanded ? <PublicActivity id={historyId} key={task.id} pack={pack} task={task.id} details={() => { setExpanded(false); details() }}
-        running={open || task.state === 'cancelling'} version={task.updatedAt} visible={visible} /> : <div id={historyId} hidden />}
+        checkpoint={checkpoint} running={open || task.state === 'cancelling'} version={task.updatedAt} visible={visible} /> : <div id={historyId} hidden />}
     </section>
   )
 }

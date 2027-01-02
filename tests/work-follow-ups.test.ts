@@ -117,6 +117,63 @@ test('only personal work docks in a DM, and operator turns never take the person
   assert.equal(progress.pendingReply, undefined)
 })
 
+test('a delegated Page stays with its assignment between personal Pages, even with no brief in view', async () => {
+  const { chatTimelineEntries } = await import('../ui/app/chatTimeline.ts')
+  const { foldHandoffs } = await import('../ui/app/foldHandoffs.ts')
+  const { useOperatorLanes } = await import('../ui/app/operatorLanes.tsx')
+  const jobs = [
+    { id: 'bg', origin: 'brief', assignmentKind: 'chief' },
+    { id: 'wh', origin: 'wh-brief', wateringHole: true },
+    { id: 'dm', origin: 'ask' },
+  ]
+  const receipts = ['ask', 'brief', 'brief', 'wh-brief', 'other', 'ask'].map((sourceEvent, at) => ({
+    id: 'page/' + at, at, sourceEvent, kind: 'page',
+  }))
+  const input = {
+    shell: { thread: 'thread', ch: {}, data: { orchestration: { thread: { receipts } } } },
+    talk: {
+      events: [], tasks: [], consultations: [], visibleEvents: new Map(), operatorTasks: new Map(),
+      liveMessages: new Map(), liveWork: new Map(jobs.map((job) => [job.id, job])),
+      conversationWork: new Map(jobs.map((job) => [job.origin, job])),
+    },
+    work: { serialIssues: [], rounds: new Map() },
+    view: {},
+  } as unknown as Parameters<typeof chatTimelineEntries>[0] & Parameters<typeof useOperatorLanes>[0]
+  const lineup = chatTimelineEntries(input)
+  const folding = foldHandoffs({ ...input, lineup })
+  const { watering } = useOperatorLanes({ ...input, lineup, folding })
+  assert.equal(watering.byEvent.get('page/1'), 'assignment/bg')
+  assert.equal(watering.byEvent.get('page/3'), 'watering/wh')
+  assert.deepEqual(folding.receiptGroups.get('page/1')?.map((r) => r.id), ['page/1', 'page/2'])
+  assert.deepEqual(folding.receiptGroups.get('page/4')?.map((r) => r.id), ['page/4', 'page/5'])
+  assert.deepEqual(folding.chatTimeline.filter((e) => !watering.byEvent.has(e.id)).map((e) => e.id), ['page/0', 'page/4'])
+})
+
+test('checkpoints stay inline when a batch or a question replaces Work details', async () => {
+  const { chatTimelineEntries } = await import('../ui/app/chatTimeline.ts')
+  const lineup = (batch: boolean, pendingInput?: string) => chatTimelineEntries({
+    shell: { thread: 'thread', ch: {} },
+    talk: {
+      events: [
+        { id: 'slot', kind: 'live_message', body: {}, at: 1 },
+        { id: 'checkpoint', task: 'job', author: 'system', kind: 'status', at: 2,
+          body: { inputBudgetCheckpoint: { input: 1521000, budget: 1500000 } } },
+      ],
+      tuckedErrors: new Set(),
+      liveMessages: new Map([['slot', { id: 'slot', source: 'task/job' }]]),
+      liveWork: new Map([['job', { id: 'job', pendingInput }]]),
+    },
+    work: { serialIssues: batch ? [{batch: 'job'}] : [], rounds: new Map(), isBatchNarration: () => false },
+  } as unknown as Parameters<typeof chatTimelineEntries>[0]).timeline
+  const normal = lineup(false)
+  assert.equal(normal.length, 1)
+  assert.match(normal[0].checkpointText, /1521K/)
+  for (const entries of [lineup(true), lineup(false, 'question')]) {
+    assert.deepEqual(entries.map((e) => e.id), ['slot', 'checkpoint'])
+    assert.match(entries[1].body.text, /1521K/)
+  }
+})
+
 test('the latest owner follow-up renders its pending status and saved edit', async () => {
   const { entryFrame } = await import('../ui/app/entryFrame.tsx')
   const e = { ...owner('steer', 'my'), at: Date.now() }

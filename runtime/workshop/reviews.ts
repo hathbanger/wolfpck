@@ -315,8 +315,10 @@ export function inspectReview(
     ...data.messages.map((x: Row) => ({ ...x, kind: 'message' })),
     ...data.calls.map((x: Row) => ({ ...x, kind: 'tool' })),
   ].sort((a, b) => a.at - b.at)
+  const pageEntries = entries.slice(page * 12, page * 12 + 12)
   return {
     review: id,
+    evidenceIds: pageEntries.map((entry) => entry.id),
     ...(data.incident && { incident: data.incident }),
     ...(data.nomination && { nomination: data.nomination }),
     sourceSession: data.session,
@@ -326,7 +328,7 @@ export function inspectReview(
     catalog: data.catalog,
     catalogOrigin: data.catalogOrigin,
     workshopApps: data.apps ?? [],
-    entries: entries.slice(page * 12, page * 12 + 12),
+    entries: pageEntries,
     next: entries.length > (page + 1) * 12 ? page + 1 : null,
   }
 }
@@ -355,7 +357,7 @@ export function validateReviewEvidence(w: Pack, c: Principal, r: Row, a: Row) {
     [...snapshot.messages, ...snapshot.calls].map((x) => x.id),
   )
   if (!a.evidence.every((id: string) => ids.has(id)))
-    throw Error('Cite event or tool IDs from the selected execution.')
+    throw Error('Cite event or tool IDs from the selected execution. Copy the relevant evidenceIds from sessions.inspect for this review.')
   if (scrub(JSON.stringify(a)) !== JSON.stringify(a))
     throw Error('Remove credential-like material before publishing.')
 }

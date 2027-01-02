@@ -1328,9 +1328,32 @@ for (const archived of [false, true]) test(`Dexter hands a runner defect to one 
   dispatchAutonomy(w,packs,now)
   const review=w.one('select * from improvement_reviews')
   const call=start(w,review.task)
-  for (const [tool,args] of [['skills.read',{id:'review-execution'}],['skills.list',{}],['sessions.inspect',{review:review.id}]] as const)
-    assert.equal((await call(tool,args)).outcome,'ok')
-  const result=await call('skills.propose',{review:review.id,decision:'engineering',problem:'The native test runner cannot prepare workspace dependencies.',evidence:[JSON.parse(review.snapshot).messages[0].id]})
+  assert.equal((await call('skills.read', { id: 'review-execution' })).outcome, 'ok')
+  assert.equal((await call('skills.list', {})).outcome, 'ok')
+  const inspected = await call('sessions.inspect', { review: review.id })
+  assert.equal(inspected.outcome, 'ok', inspected.summary)
+  const { entries, evidenceIds, next } = inspected.data as {
+    entries: { kind: string; id: string }[]
+    evidenceIds: string[]
+    next: number | null
+  }
+  assert.deepEqual(entries.map(({ kind }) => kind), ['message'])
+  assert.deepEqual(evidenceIds, [entries[0].id])
+  assert.equal(next, null)
+  const args = {
+    review: review.id,
+    decision: 'engineering',
+    problem: 'The native test runner cannot prepare workspace dependencies.',
+  }
+  assert.notEqual((await call('skills.propose', { ...args, evidence: [] })).outcome, 'ok')
+  for (const evidence of [[review.id], [review.task], [...evidenceIds, randomUUID()]]) {
+    const invalid = await call('skills.propose', { ...args, evidence })
+    assert.equal(invalid.outcome, 'failed', invalid.summary)
+    assert.match(invalid.summary, /Copy the relevant evidenceIds from sessions\.inspect/)
+  }
+  assert.equal(w.one('select status from improvement_reviews where id=?', review.id).status, 'submitted')
+  assert.equal(w.rows('select * from dexter_engineering').length, 0)
+  const result=await call('skills.propose', { ...args, evidence: evidenceIds })
   assert.equal(result.outcome,'ok',result.summary)
   w.run("update tasks set state='completed' where id=?",review.task)
   dispatchAutonomy(w,packs,now+60001)

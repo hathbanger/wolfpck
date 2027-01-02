@@ -17,7 +17,7 @@ export function chatTimelineEntries({
 }) {
   const { data, thread, ch, council, group } = shell
   const { events, tuckedErrors, conversationTurns, conversationErrors, conversationWork, liveMessages, liveWork } = talk
-  const { isBatchNarration, contactByChild, peersByChild, rounds } = work
+  const { isBatchNarration, contactByChild, peersByChild, rounds, serialIssues } = work
   const shownRounds = new Set<string>()
   const duplicateNotices = duplicateSignInNotices(events, tuckedErrors)
   const timeline = events.filter((e) => {
@@ -56,10 +56,14 @@ export function chatTimelineEntries({
       .map((event) => [event.body.conversationTurn, event]),
   )
   const eventOrder = new Map(events.map((event, index) => [event.id, index]))
+  const taskCards = new Map<string, string>()
   for (const view of liveMessages.values()) {
     const slot = timeline.findIndex((e) => e.id === view.id)
     if (slot < 0) continue
     const work = view.source?.startsWith('task/') ? liveWork.get(view.source.slice(5)) : undefined
+    // Issue batches and pending questions can replace the card that shows Work details.
+    if (work && !work.pendingInput && !serialIssues.some((item) => item.batch === work.id))
+      taskCards.set(work.id, view.id)
     const resultSlot = work?.result ? timeline.findIndex((e) => e.id === work.result) : -1
     if (resultSlot >= 0) {
       // Keep the card identity for chat links, but show the finished reply when it arrived.
@@ -98,18 +102,30 @@ export function chatTimelineEntries({
   if (showTeamConsultations) {
     for (const receipt of orchestration?.receipts ?? []) {
       const index = receiptInsertionIndex(timeline, receipt)
+      // Resolve the original task before adjacent Pages can be combined.
+      const source =
+        ownerChat && receipt.kind === 'page' && receipt.sourceEvent
+          ? conversationWork.get(receipt.sourceEvent)
+          : undefined
       if (index !== undefined)
         timeline.splice(index, 0, {
           id: receipt.id,
           thread,
           kind: 'orchestration_receipt',
+          task: source?.assignmentKind || source?.wateringHole ? source.id : undefined,
           author: 'system',
           at: receipt.at,
           body: receipt,
         })
     }
   }
-  return { showTeamConsultations, timeline: checkpointNotices(timeline), ownerChat, orchestration, duplicateNotices }
+  return {
+    showTeamConsultations,
+    timeline: checkpointNotices(timeline, ownerChat ? taskCards : undefined),
+    ownerChat,
+    orchestration,
+    duplicateNotices,
+  }
 }
 
 export type ChatTimelineEntriesState = ReturnType<typeof chatTimelineEntries>

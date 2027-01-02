@@ -68,7 +68,9 @@ type Available = ReturnType<typeof available>
 
 const generalDirect = new Set(['assignment.brief', 'project.context', 'source.read', 'code.inspect',
   'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof', 'profile.edit',
-  'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions'])
+  'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions',
+  // The instructions name skills and say to load them with this, so it cannot depend on the request's words.
+  'skills.read'])
 
 // The unshown tools remain available through exactly the same host dispatcher.
 export function taskDirectTools(tools: Pick<Available[number], 'id' | 'd'>[], query?: string, oracle = false) {

@@ -111,16 +111,20 @@ export function actionReceipts(p: Pack) {
     // Published Pages are sparse compared with root tasks. Drive the lookup from Pages
     // so context expiry is checked only for actual publication receipts.
     const pages = p.rows(`with personal as materialized (${personal}), ranked as (
-      select t.thread,p.token,p.title,p.published,p.revoked,
+      select t.thread,p.token,p.title,p.published,p.revoked,case when t.owner=p.member then t.id end task,
       row_number() over(partition by t.thread order by p.published desc) rank
       from pages p cross join tasks t on t.id=p.task cross join personal h on h.id=t.thread and h.owner=p.member
       where t.parent is null and not context_expired(t.id)
-    ) select * from ranked where rank<=24`)
+    ) select ranked.*, (select w.origin from conversation_work w join events e on e.id=w.origin
+      where w.task=ranked.task and w.thread=ranked.thread and e.task=w.task and e.thread=w.thread
+      and not exists(select 1 from hidden_messages where event=w.origin)) origin
+      from ranked where rank<=24`)
     for (const p of pages) {
       const base = (process.env.WOLFPACK_PAGE_BASE ?? process.env.WOLFPACK_PUBLIC_URL ?? '').replace(/\/+$/, '')
       const url = base + '/p/' + p.token
       thread(p.thread).receipts.push({ id: 'page/' + p.token, at: p.published, kind: 'page',
         label: 'Page published', detail: clean(p.title),
+        ...(p.origin ? { sourceEvent: p.origin } : {}),
         target: !p.revoked && externalEvidenceUrl(url) ? { kind: 'external', id: url } : undefined })
     }
   }

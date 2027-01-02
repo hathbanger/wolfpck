@@ -42,7 +42,7 @@ test('desktop announces new replies and verified recoveries while routine Worksh
     const acknowledgment = p.event(chat, null, dexter, 'text', { text: 'I’ll check.', acknowledgment: true })
     const reply = p.event(group, null, rivet, 'text', { text: 'Verified.' })
     feed.watch(p)
-    assert.deepEqual(feed.collect(p), [
+    assert.deepEqual(feed.collect(p).map(({iosPushContext: _, ...desktop}) => desktop), [
       { pack: p.id, thread: chat, event: news, title: 'Dexter · Workshop', sender: { member: dexter, name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'Fixed the build.' },
       { pack: p.id, thread: chat, event: acknowledgment, title: 'Dexter · Workshop', push: false, sender: { member: dexter, name: 'Dexter', portrait_index: 0, color: null, pattern: 'solid', glasses: 'none', avatar: 'D' }, body: 'I’ll check.' },
       { pack: p.id, thread: group, event: reply, title: 'Rivet · Workshop', sender: { member: rivet, name: 'Rivet', portrait_index: 1, color: null, pattern: 'solid', glasses: 'none', avatar: 'R' }, body: 'Verified.' },

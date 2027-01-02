@@ -10,14 +10,35 @@ export type DirectAnswer = {
   title: string; body: string; answerMode: AnswerMode
 }
 
+const mentionsNotificationPrivacy = (request: string) => /\b(?:notif\w*|ping\w*|alert\w*|banner\w*|preview\w*|lock[ -]?screen|push|private|confidential)\b/iu.test(request)
+
 // Device enrollment is the standing consent for ordinary direct questions.
 // A message about notification delivery is left neutral. A user can explicitly
 // select a saved answer for a one-time preview through the authenticated action.
 function isDirectQuestion(text: string): boolean {
   const request = ownerCommandText(text).replace(/```[\s\S]*?```|`[^`]*`|“[^”]*”|"[^"]*"|‘[^’]*’|(^|\s)'[^'\r\n]*'(?=\s|[.,?!]|$)/gu,' ').replace(/^\s*>.*$/gm,' ')
-  if (/\b(?:notif\w*|ping\w*|alert\w*|banner\w*|preview\w*|lock[ -]?screen|push|private|confidential)\b/iu.test(request)) return false
+  if (mentionsNotificationPrivacy(request)) return false
   if (/^\/goal\b/i.test(request)) return false
   return /\?/u.test(request) || /^(?:(?:please|hey|yo)\s+)*(?:what|why|how|where|when|who|which|can|could|would|will|do|does|did|is|are|should|have|has)\b/iu.test(request)
+}
+
+function replyOrigin(p: Pack, thread: string, row: Record<string, any>) {
+  const recordedOrigin = row.origin && p.rows("select case when kind='upload' then json_extract(body,'$.captionEvent') else id end id from events where id=? and thread=?",row.origin,thread)[0]?.id
+  const originId = recordedOrigin || row.turn || p.rows(`select id from events where task=? and thread=? and author='owner' and kind='text'
+    and rowid<? order by rowid limit 1`,row.task,thread,row.rowid)[0]?.id
+  if (!originId) return
+  const origin = p.rows(`select body from events where id=? and thread=? and author='owner' and kind='text' and rowid<?
+    and not exists(select 1 from hidden_messages where event=events.id)
+    and not expired_task(events.task)
+    and not context_expired(json_extract(events.body,'$.segment'))`,originId,thread,row.rowid)[0]
+  if (!origin) return
+  return JSON.parse(origin.body)
+}
+
+// A privacy-sensitive owner request keeps even the supplemental alert copy neutral.
+export function replyNeedsNeutralPush(p: Pack, thread: string, row: Record<string, any>) {
+  const source = replyOrigin(p,thread,row)
+  return typeof source?.text === 'string' && mentionsNotificationPrivacy(ownerCommandText(source.text))
 }
 
 export function directAnswer(p: Pack, thread: string, event: string, force = false): DirectAnswer | undefined {
@@ -43,16 +64,8 @@ export function directAnswer(p: Pack, thread: string, event: string, force = fal
   // Reports have a dedicated alert. A direct answer should have no second alert for the same event.
   if (p.rows("select 1 from sqlite_master where type='table' and name='report_push_notified'").length &&
       p.rows('select 1 from report_push_notified where event=?',event).length) return
-  const recordedOrigin = row.origin && p.rows("select case when kind='upload' then json_extract(body,'$.captionEvent') else id end id from events where id=? and thread=?",row.origin,thread)[0]?.id
-  const originId = recordedOrigin || row.turn || p.rows(`select id from events where task=? and thread=? and author='owner' and kind='text'
-    and rowid<? order by rowid limit 1`,row.task,thread,row.rowid)[0]?.id
-  if (!originId) return
-  const origin = p.rows(`select body from events where id=? and thread=? and author='owner' and kind='text' and rowid<?
-    and not exists(select 1 from hidden_messages where event=events.id)
-    and not expired_task(events.task)
-    and not context_expired(json_extract(events.body,'$.segment'))`,originId,thread,row.rowid)[0]
-  if (!origin) return
-  const source = JSON.parse(origin.body)
+  const source = replyOrigin(p,thread,row)
+  if (!source) return
   if (typeof source.text !== 'string' || source.lane === 'operator' || source.chiefConnector || source.slackOwnerDM || source.telegramOwner || source.connectedAssignment) return
   const outcome = resolution(p,row,source)
   if (outcome === 'skip' && !force) return

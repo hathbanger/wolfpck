@@ -247,8 +247,9 @@ export async function startServer(o: ServerOptions) {
       appLayout: (args, signal) => inspectAppLayout(args.views, signal),
     }), () => log('broker.failed')),
     notice: (notice) => {
-      if (notice.pushOnly !== true) events.notice({ type: 'notice', notice })
-      push.notify(notice)
+      const {iosPushContext, ...desktopNotice} = notice
+      if (notice.pushOnly !== true) events.notice({ type: 'notice', notice: desktopNotice })
+      push.notify({...desktopNotice,iosPushContext})
     },
     chiefNotice: (target) => events.chiefNotice({ type: 'chiefNotice', target }),
     changed: (pack, rev) => {
@@ -264,7 +265,8 @@ export async function startServer(o: ServerOptions) {
     const result = await host.command('reportNotificationAuthorRead',{pack,thread,event,report})
     if (!result || typeof result!=='object') return
     const receipt = result as Record<string,unknown>
-    if (receipt.pack===pack && receipt.thread===thread && receipt.event===event && receipt.report===report) return receipt.sender
+    if (receipt.pack===pack && receipt.thread===thread && receipt.event===event && receipt.report===report)
+      return {sender:receipt.sender,title:typeof receipt.title==='string' ? receipt.title : undefined}
   })
   push.setAnswerResolver(async (destination,mode) => {
     const result = await host.command('answerNotificationRead',{pack:destination.pack,thread:destination.thread,event:destination.event,manual:mode==='manual'})

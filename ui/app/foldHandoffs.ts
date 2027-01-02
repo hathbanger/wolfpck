@@ -73,6 +73,7 @@ export function foldHandoffs({
       if (
         previous?.kind === 'orchestration_receipt' &&
         previous.body.kind === event.body.kind &&
+        previous.task === event.task &&
         !(ownerChat && workUpdate(previous))
       ) {
         const receipts = receiptGroups.get(previous.id) ?? [previous.body as OrchestrationReceipt]

@@ -8,7 +8,7 @@ import test from 'node:test'
 import { Pack } from '../runtime/store.ts'
 import { publishPage, revokePage } from '../runtime/pages.ts'
 import { saveOwnerReportPage } from '../runtime/owner-report-page.ts'
-import { reportNotificationAuthor, reportNotifications } from '../runtime/report-notifications.ts'
+import { reportNotificationSource, reportNotifications } from '../runtime/report-notifications.ts'
 import { desktopMessages } from '../runtime/desktop-messages.ts'
 import { chiefChat, setupCommandCenter } from '../runtime/command-center.ts'
 
@@ -101,13 +101,13 @@ test('report portraits require the exact canonical receipt and a still-authorize
   const [delivery]=feed.collect(p)
   assert.equal(delivery.notice.event,event)
   const id=delivery.notice.report
-  const resolve=()=>reportNotificationAuthor(p,thread,event,id)
-  assert.equal(resolve()?.member,member)
+  const resolve=()=>reportNotificationSource(p,thread,event,id)
+  assert.equal(resolve()?.sender.member,member)
   feed.acknowledge(p,page.token)
-  assert.equal(resolve()?.member,member)
-  assert.equal(reportNotificationAuthor(p,thread,copy,id),undefined)
-  assert.equal(reportNotificationAuthor(p,uuid(),event,id),undefined)
-  assert.equal(reportNotificationAuthor(p,thread,event,'0'.repeat(64)),undefined)
+  assert.equal(resolve()?.sender.member,member)
+  assert.equal(reportNotificationSource(p,thread,copy,id),undefined)
+  assert.equal(reportNotificationSource(p,uuid(),event,id),undefined)
+  assert.equal(reportNotificationSource(p,thread,event,'0'.repeat(64)),undefined)
   p.run('insert into hidden_messages(event) values(?)',event)
   assert.equal(resolve(),undefined)
   p.run('delete from hidden_messages where event=?',event)
@@ -117,7 +117,7 @@ test('report portraits require the exact canonical receipt and a still-authorize
   p.run('insert into removed_members values(?,?)',member,Date.now())
   assert.equal(resolve(),undefined)
   p.run('delete from removed_members where member=?',member)
-  assert.equal(resolve()?.member,member)
+  assert.equal(resolve()?.sender.member,member)
   revokePage(p,page.token)
   assert.equal(resolve(),undefined)
   p.run('update pages set revoked=null where token=?',page.token)
@@ -132,14 +132,15 @@ test('private Page sender uses the authorized native receipt rather than thread 
   const source=p.event(thread,task,'owner','text',{text:'Make a private report.',ownerReportAuthorized:1})
   const segment=uuid()
   p.run('insert into segments(id,thread,task) values(?,?,?)',segment,thread,task)
-  const id=saveOwnerReportPage(p,{id:task,thread,owner:member,root},segment,source,'Private report text.')!
+  const id=saveOwnerReportPage(p,{id:task,thread,owner:member,root},segment,source,'# Friday release report\n\nPrivate report text.')!
   assert.ok(id)
   const event=p.event(thread,task,member,'text',{text:`[Open report](#owner-page/${id})`,ownerPage:id})
   const [delivery]=feed.collect(p)
   assert.equal(delivery.notice.event,event)
   feed.acknowledge(p,id)
-  const resolve=()=>reportNotificationAuthor(p,thread,event,delivery.notice.report)
-  assert.equal(resolve()?.member,member)
+  const resolve=()=>reportNotificationSource(p,thread,event,delivery.notice.report)
+  assert.equal(resolve()?.sender.member,member)
+  assert.equal(resolve()?.title,'Friday release report')
   p.run("update events set body=json_remove(body,'$.ownerReportAuthorized') where id=?",source)
   assert.equal(resolve(),undefined)
   p.run("update events set body=json_set(body,'$.ownerReportAuthorized',1) where id=?",source)
