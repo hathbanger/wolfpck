@@ -40,9 +40,15 @@ export function useCommandShortcut({
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
   useEffect(() => {
-    if (!window.wolfpack?.macWindowControls || !openSettings) return
+    if (!window.wolfpack?.macWindowControls) return
     const shortcut = (event: KeyboardEvent) => {
-      if (!document.querySelector('dialog[open]')) handleAppSettingsShortcut(event, page, openSettings)
+      const dialog = document.querySelector('dialog[open]')
+      if (dialog && !dialog.classList.contains('command-shell')) return
+      handleAppSearchShortcut(event, () => {
+        if (dialog) dialog.querySelector<HTMLInputElement>('input[role="combobox"]')?.focus()
+        else showCommands()
+      })
+      if (!dialog && openSettings) handleAppSettingsShortcut(event, page, openSettings)
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
@@ -51,6 +57,22 @@ export function useCommandShortcut({
 }
 
 export type CommandShortcutState = ReturnType<typeof useCommandShortcut>
+
+export function handleAppSearchShortcut(event: KeyboardEvent, openSearch: () => void) {
+  if (
+    event.key.toLowerCase() !== 'f' ||
+    !event.metaKey ||
+    !event.shiftKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.repeat
+  )
+    return
+  event.preventDefault()
+  openSearch()
+}
 
 export function handleAppSettingsShortcut(event: KeyboardEvent, page: string, openSettings: () => void) {
   if (
