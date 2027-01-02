@@ -179,10 +179,27 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
         checks: [{ name: 'Agent app contract', state: 'FAILURE' }],
       },
     })
+    insertWatch('w12', patchId, 52, { ...green, review: 'REVIEW_REQUIRED', threads: null })
+    insertWatch('w13', patchId, 53, {
+      ...green,
+      ci: 'FAILURE',
+      requiredChecks: { complete: true, base: 'main', checks: [] },
+    })
     const v3 = dashboardTaskForce(pack)
     assert.equal(v3.funnel.lanes.length, v3.funnel.total, 'all open PRs are returned without a 10-PR cap')
     assert.equal(v3.funnel.lanes.find((row) => row.number === 50)?.state, 'ready')
     assert.equal(v3.funnel.lanes.find((row) => row.number === 51)?.detail, 'Agent app contract')
+    assert.equal(
+      v3.funnel.lanes.find((row) => row.number === 52)?.state,
+      'moving',
+      'unknown threads do not clear a PR for approval',
+    )
+    assert.ok(!v3.queue.some((item) => item.label === 'Approve #52'))
+    assert.equal(
+      v3.funnel.lanes.find((row) => row.number === 53)?.bucket,
+      'failed',
+      'a policy without a head cannot erase a failed check',
+    )
   } finally {
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })

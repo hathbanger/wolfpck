@@ -112,7 +112,9 @@ function checkName(check: { name?: string; path?: string }) {
 function rawFailedNames(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   return raw
-    .map((item) => (typeof item === 'string' ? item : item && typeof item === 'object' ? (item.name ?? item.context ?? '') : ''))
+    .map((item) =>
+      typeof item === 'string' ? item : item && typeof item === 'object' ? (item.name ?? item.context ?? '') : '',
+    )
     .map((s) => String(s).trim())
     .filter(Boolean)
 }
@@ -151,7 +153,8 @@ function classifyPullRequest(snap: Record<string, any>): {
     return { state: 'blocked', bucket: 'changes', detail: 'Changes requested', threads, needsHuman: 'review' }
   }
   const policy = snap.requiredChecks
-  const hasCompletePolicy = Boolean(policy?.complete && policy.head === snap.head && policy.base === base)
+  const currentPolicy = Boolean(snap.head && base && policy?.head === snap.head && policy.base === base)
+  const hasCompletePolicy = currentPolicy && policy.complete === true
   const required = hasCompletePolicy ? requiredEntries(policy) : []
   const requiredFailed = required.filter((check) => failedCheck(check.state))
   if (requiredFailed.length > 0) {
@@ -189,15 +192,18 @@ function classifyPullRequest(snap: Record<string, any>): {
     return { state: 'moving', bucket: 'ci', detail: 'In CI', threads, needsHuman: null }
   }
 
-  const incomplete = policy && policy.head === snap.head && policy.base === base && !policy.complete
+  const incomplete = currentPolicy && !hasCompletePolicy
   const allRequiredMet = hasCompletePolicy ? required.every((check) => requirementMet(check)) : ci === 'SUCCESS'
-  const checked = !incomplete && mergeable === 'MERGEABLE' && allRequiredMet && threads === 0
+  const checked = !incomplete && mergeable === 'MERGEABLE' && allRequiredMet && snap.threads === 0
   if (review === 'REVIEW_REQUIRED') {
     return checked && base === 'main'
       ? { state: 'ready', bucket: 'ready', detail: 'Needs approval', threads, needsHuman: 'approval' }
       : { state: 'moving', bucket: 'ci', detail: 'Waiting for review', threads, needsHuman: null }
   }
-  if (mergeState === 'CLEAN' || (checked && (review === 'APPROVED' || (hasCompletePolicy && base !== 'main')) && mergeState !== 'BLOCKED')) {
+  if (
+    mergeState === 'CLEAN' ||
+    (checked && (review === 'APPROVED' || (hasCompletePolicy && base !== 'main')) && mergeState !== 'BLOCKED')
+  ) {
     return { state: 'ready', bucket: 'ready', detail: 'Ready', threads, needsHuman: null }
   }
   return { state: 'moving', bucket: 'ci', detail: 'Waiting for checks or review', threads, needsHuman: null }
