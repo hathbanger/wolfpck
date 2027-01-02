@@ -10,7 +10,7 @@ import {
   type OwnerItem,
   type OwnerNotice,
 } from '../owner-actions.ts'
-import { mergeTimes, mergedPullRequests, namedPullRequests } from '../pull-request-mentions.ts'
+import { mergeTimes, namedPullRequests } from '../pull-request-mentions.ts'
 import { agentBackground, orderClosing } from '../order-background.ts'
 import { helperTurn } from '../helper-turn.ts'
 import type { Pack } from '../store.ts'
@@ -177,12 +177,7 @@ type Slip = {
 }
 
 /** When each problem was last fixed and merged (if it named a PR). Only what goes wrong after that still counts. */
-function lastFixed(
-  ledger: Pack,
-  w: Pack,
-  merged: ReadonlySet<string> = new Set(),
-  mergeAt: ReadonlyMap<string, number> = new Map(),
-) {
+function lastFixed(ledger: Pack, w: Pack, mergeAt: ReadonlyMap<string, number>) {
   if (!hasTable(ledger, 'howl_actions')) return new Map<string, number>()
   const fixed = new Map<string, number>()
   for (const row of ledger.rows(
@@ -191,7 +186,7 @@ function lastFixed(
     w.id,
   )) {
     const prs = namedPullRequests(String(row.result ?? ''))
-    if (prs.some((ref) => !merged.has(ref))) continue
+    if (prs.some((ref) => !mergeAt.has(ref))) continue
     const at = prs.length
       ? Math.max(Number(row.finished), ...prs.map((ref) => mergeAt.get(ref) ?? 0))
       : Number(row.finished)
@@ -302,12 +297,40 @@ function attempts(ledger: Pack, w: Pack) {
 
 const rungs = { habit: ['workshop', 'engineer', 'you'], block: ['engineer', 'you'] } as const
 type Stage = (typeof rungs)['habit'][number]
-function pendingPullRequests(attempt: Attempt | undefined, merged: ReadonlySet<string>) {
+// A closed PR releases the wait, but only a merge resets the failure count.
+function pullRequestStatus(packs: Pack[]) {
+  const mergeAt = mergeTimes(packs)
+  const finished = new Set(mergeAt.keys())
+  // Different Packs may observe the same PR. A later reopening supersedes a stale closure.
+  const latest = new Map<string, { checked: number; closed: boolean }>()
+  for (const p of packs) {
+    for (const row of p.rows(
+      `select lower(w.repository)||'#'||w.number ref, coalesce(l.observed,w.checked) checked, w.status,
+              json_extract(coalesce(l.snapshot,w.snapshot),'$.state') state
+       from github_watches w
+       left join watch_live l on l.watch=w.id and w.status='watching'
+         and l.generation=w.generation and l.observed>w.checked
+       where json_extract(coalesce(l.snapshot,w.snapshot),'$.kind')='pull_request'
+         and json_extract(coalesce(l.snapshot,w.snapshot),'$.state') in ('OPEN','CLOSED')`,
+    )) {
+      const ref = String(row.ref)
+      const checked = Number(row.checked ?? 0)
+      const closed = row.status === 'finished' && row.state === 'CLOSED'
+      const prior = latest.get(ref)
+      if (!prior || checked > prior.checked || (checked === prior.checked && !closed))
+        latest.set(ref, { checked, closed })
+    }
+  }
+  for (const [ref, observation] of latest) if (observation.closed) finished.add(ref)
+  return { mergeAt, finished }
+}
+
+function pendingPullRequests(attempt: Attempt | undefined, finished: ReadonlySet<string>) {
   if (!attempt || (attempt.state !== 'done' && attempt.state !== 'reported')) return []
-  return namedPullRequests(attempt.result).filter((ref) => !merged.has(ref))
+  return namedPullRequests(attempt.result).filter((ref) => !finished.has(ref))
 }
 /** Where a problem stands: who has it now, and what the last try found. It reaches the owner only after the agents' own steps. */
-function ladder(slip: Slip, tried: Map<string, Attempt[]>, now: number, merged: ReadonlySet<string> = new Set()) {
+function ladder(slip: Slip, tried: Map<string, Attempt[]>, now: number, finished: ReadonlySet<string> = new Set()) {
   const rows = [...(tried.get(slip.id) ?? []), ...(slip.also ? (tried.get(slip.also) ?? []) : [])].sort(
     (a, b) => b.created - a.created,
   )
@@ -318,7 +341,7 @@ function ladder(slip: Slip, tried: Map<string, Attempt[]>, now: number, merged: 
   )
   const before = open ? settled.filter((row) => row.created < open.created).length : settled.length
   const last = settled[0]
-  const waitingOn = open ? [] : pendingPullRequests(last, merged)
+  const waitingOn = open ? [] : pendingPullRequests(last, finished)
   const asked = !open && last?.state === 'needs'
   const stage: Stage | 'waiting' = asked
     ? 'you'
@@ -559,8 +582,7 @@ export function workshopHome(
       : [],
   )
   const allPacks = [...byId.values()]
-  const merged = mergedPullRequests(allPacks)
-  const mergeAt = mergeTimes(allPacks)
+  const { mergeAt, finished } = pullRequestStatus(allPacks)
   const waiting = stalled(w, byId, now)
   const tried = attempts(ledger, w)
   const days = options.days === 28 || options.days === 14 ? options.days : 7
@@ -582,7 +604,7 @@ export function workshopHome(
     }),
     questions: groupQuestions(
       items.filter((item) => item.pack === w.id),
-      merged,
+      new Set(mergeAt.keys()),
     )
       .filter((group) => !group.settled)
       .map(({ item }) => {
@@ -607,8 +629,8 @@ export function workshopHome(
                 ],
         }
       }),
-    slips: slips(w, known, now, lastFixed(ledger, w, merged, mergeAt)).map((slip) => {
-      const step = ladder(slip, tried, now, merged)
+    slips: slips(w, known, now, lastFixed(ledger, w, mergeAt)).map((slip) => {
+      const step = ladder(slip, tried, now, finished)
       const count =
         slip.cases === undefined
           ? plural(slip.count, 'time')
@@ -710,12 +732,11 @@ export async function workshopAct(
       '',
     )
   const allPacks = [...new Map([w, ...packs].map((p) => [p.id, p])).values()]
-  const merged = mergedPullRequests(allPacks)
-  const mergeAt = mergeTimes(allPacks)
+  const { mergeAt, finished } = pullRequestStatus(allPacks)
   const known = habits(w, now)
-  const slip = slips(w, known, now, lastFixed(ledger, w, merged, mergeAt)).find((row) => row.id === act.id)
+  const slip = slips(w, known, now, lastFixed(ledger, w, mergeAt)).find((row) => row.id === act.id)
   if (!slip) throw Error('This has already stopped happening.')
-  const step = ladder(slip, attempts(ledger, w), now, merged)
+  const step = ladder(slip, attempts(ledger, w), now, finished)
   // A press by the owner goes to the furthest agent step, never back to the owner.
   return startSlip(
     w,
@@ -725,7 +746,6 @@ export async function workshopAct(
     step.last,
     key,
     now,
-    merged,
     mergeAt,
   )
 }
@@ -739,7 +759,6 @@ function startSlip(
   last: Attempt | undefined,
   key: string,
   now: number,
-  merged: ReadonlySet<string> = new Set(),
   mergeAt: ReadonlyMap<string, number> = new Map(),
 ) {
   prepare(w)
@@ -770,7 +789,7 @@ function startSlip(
         slip.count,
         now,
         orderClosing,
-        Math.max(now - 7 * day, lastFixed(ledger, w, merged, mergeAt).get(slip.id) ?? 0),
+        Math.max(now - 7 * day, lastFixed(ledger, w, mergeAt).get(slip.id) ?? 0),
       ),
       (task) =>
         w.run('insert into workshop_repeat_blocks values(?,?,?,?)', task, slip.subject, slip.cases ?? slip.count, now),
@@ -825,13 +844,12 @@ export async function recoverWorkshop(
     await run('retry', { pack: row.pack, id: row.task }).catch(() => undefined)
   }
   const allPacks = [...new Map([w, ...packs].map((p) => [p.id, p])).values()]
-  const merged = mergedPullRequests(allPacks)
-  const mergeAt = mergeTimes(allPacks)
+  const { mergeAt, finished } = pullRequestStatus(allPacks)
   const tried = attempts(ledger, w)
   const words = written(w)
-  const found = slips(w, habits(w, now), now, lastFixed(ledger, w, merged, mergeAt)).map((slip) => ({
+  const found = slips(w, habits(w, now), now, lastFixed(ledger, w, mergeAt)).map((slip) => ({
     slip,
-    step: ladder(slip, tried, now, merged),
+    step: ladder(slip, tried, now, finished),
   }))
   const digging = new Set(
     hasTable(w, 'workshop_repeat_blocks')
@@ -866,7 +884,7 @@ export async function recoverWorkshop(
       continue
     }
     if (running >= recoveriesAtOnce) continue
-    startSlip(w, ledger, slip, step.stage, step.last, 'auto:' + step.key, now, merged, mergeAt)
+    startSlip(w, ledger, slip, step.stage, step.last, 'auto:' + step.key, now, mergeAt)
     running++
   }
   return notices

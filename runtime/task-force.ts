@@ -1,3 +1,5 @@
+import { requiredAtObservation, requiredEntries, requirementMet } from './apps/required-checks.ts'
+import { failedCheck } from './apps/pr-observation.ts'
 import type { Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 
@@ -57,9 +59,7 @@ function safeJson(raw: unknown): Record<string, any> | null {
   if (typeof raw !== 'string' || !raw) return null
   try {
     const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, any>)
-      : null
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, any>) : null
   } catch {
     return null
   }
@@ -73,55 +73,74 @@ function classifyPullRequest(snap: Record<string, any>): {
   const isDraft = snap.isDraft === true || snap.draft === true
   const mergeable = String(snap.mergeable ?? '').toUpperCase()
   const mergeState = String(snap.mergeStateStatus ?? snap.mergeable_state ?? '').toUpperCase()
-  const review = String(snap.reviewDecision ?? '').toUpperCase()
-  const base = String(snap.baseBranch ?? snap.baseRefName ?? '')
+  // The PR watcher stores the tracking snapshot, not GitHub's raw pull request.
+  const review = String(snap.review ?? snap.reviewDecision ?? '').toUpperCase()
+  const ci = String(snap.ci ?? '').toUpperCase()
+  const base = snap.baseBranch ?? snap.baseRefName
 
-  if (mergeable === 'CONFLICTING' || mergeState === 'DIRTY') {
+  if (mergeable === 'CONFLICTING' || snap.conflicted || mergeState === 'DIRTY') {
     return { state: 'blocked', detail: 'Conflict', needsHuman: null }
   }
+  if (isDraft) return { state: 'moving', detail: 'Draft', needsHuman: null }
   if (review === 'CHANGES_REQUESTED') {
     return { state: 'blocked', detail: 'Changes requested', needsHuman: 'review' }
   }
-  if (isDraft) {
-    return { state: 'moving', detail: 'Draft', needsHuman: null }
+  const policy = snap.requiredChecks
+  const required = policy?.complete && policy.head === snap.head && policy.base === base ? requiredEntries(policy) : []
+  if (failedCheck(ci) || snap.failed?.length || required.some((check) => failedCheck(check.state))) {
+    return { state: 'blocked', detail: 'Checks failed', needsHuman: null }
   }
-  if (mergeState === 'CLEAN' || mergeState === 'UNSTABLE') {
-    return {
-      state: 'ready',
-      detail: mergeState === 'UNSTABLE' ? 'Ready (non-req red)' : 'Ready',
-      needsHuman: null,
-    }
+  if (snap.threads > 0) return { state: 'blocked', detail: 'Open review threads', needsHuman: null }
+  if (ci === 'PENDING' || ci === 'EXPECTED' || required.some((check) => !requirementMet(check)))
+    return { state: 'moving', detail: 'In CI', needsHuman: null }
+
+  const incomplete = policy && policy.head === snap.head && policy.base === base && !policy.complete
+  const checked = !incomplete && mergeable === 'MERGEABLE' && ci === 'SUCCESS' && snap.threads === 0
+  if (review === 'REVIEW_REQUIRED') {
+    return checked && base === 'main'
+      ? { state: 'ready', detail: 'Needs approval', needsHuman: 'approval' }
+      : { state: 'moving', detail: 'Waiting for review', needsHuman: null }
   }
-  if (mergeState === 'BLOCKED') {
-    const needsApproval = review === 'REVIEW_REQUIRED' || base === 'main'
-    return {
-      state: needsApproval ? 'ready' : 'moving',
-      detail: needsApproval ? 'Needs approval' : 'Checks / threads',
-      needsHuman: needsApproval ? 'approval' : null,
-    }
+  if (mergeState === 'CLEAN' || (checked && review === 'APPROVED' && mergeState !== 'BLOCKED')) {
+    return { state: 'ready', detail: 'Ready', needsHuman: null }
   }
-  return { state: 'moving', detail: 'In CI', needsHuman: null }
+  return { state: 'moving', detail: 'Waiting for checks or review', needsHuman: null }
+}
+
+// The existing schedule starts with a Task Force Lap heading, optionally prefixed by the Pack name.
+// A reference to the Task Force in an unrelated instruction must not expose controls for that job.
+function taskForceHeading(instruction: string, packName: string) {
+  const text = instruction.trimStart().toLowerCase()
+  const prefix = packName.trim().toLowerCase() + ' '
+  const matches = (value: string) =>
+    /^task force(?: lap)?(?:\s*\([^()]*\))?\.?$/.test(value.split(/[\r\n:]/, 1)[0].trim())
+  return matches(text) || (text.startsWith(prefix) && matches(text.slice(prefix.length)))
 }
 
 function readTaskForceRoutine(p: Pick<Pack, 'rows'>): TaskForceRoutine | null {
-  const rows = p.rows(
-    `select r.id, r.member, a.name memberName, r.thread,
+  const rows = p
+    .rows(
+      `select r.id, r.member, a.name memberName, r.thread,
        coalesce(c.every_minutes, r.every_minutes) everyMinutes,
        r.next_at nextAt,
        c.paused_next pausedNext,
        coalesce(c.revision, 0) revision,
-       (select count(*) from chat_routine_ticks k where k.routine = r.id) runs,
-       case when lower(r.instruction) like '%task force%' then 0 else 1 end rank
+       (select count(*) from chat_routine_ticks k where k.routine = r.id) runs, r.instruction, (select name from pack) packName
      from chat_routines r
      join active_agents a on a.id = r.member
+     join active_threads t on t.id = r.thread and t.owner = r.member and t.peer is null
      left join chat_routine_controls c on c.routine = r.id
      where r.stopped = 0
        and (r.next_at is not null or c.paused_next is not null)
-     order by rank asc, r.first_at desc
-     limit 1`,
-  )
+       and lower(r.instruction) like '%task force%'
+       and not exists(select 1 from groups g where g.id = r.thread)
+       and not exists(select 1 from work_watches w where w.routine = r.id)
+       and not exists(select 1 from slack_report_routines s where s.routine = r.id)`,
+    )
+    .filter((r) => taskForceHeading(r.instruction, r.packName))
+  // Never pick an arbitrary schedule for Run lap, Pause or Resume.
+  if (rows.length !== 1) return null
   const row = rows[0]
-  if (!row) return null
   return {
     id: String(row.id),
     member: String(row.member),
@@ -138,15 +157,16 @@ function readTaskForceRoutine(p: Pick<Pack, 'rows'>): TaskForceRoutine | null {
 export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
   const routine = readTaskForceRoutine(p)
 
+  // Match watchObservation's generation and freshness checks in one query for the whole Pack.
   const watchRows = p.rows(
-    `select w.id, w.url, w.repository, w.number, w.snapshot, w.checked,
-       a.name owner
+    `select w.id, w.url, w.snapshot, l.snapshot live, l.observed, a.name owner
      from github_watches w
+     left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked
      left join roster_agents a on a.id = w.member
      where w.status = 'watching'
-       and json_extract(w.snapshot, '$.kind') = 'pull_request'
-       and json_extract(w.snapshot, '$.state') = 'OPEN'
-     order by w.checked desc, w.number desc`,
+       and json_extract(coalesce(l.snapshot,w.snapshot), '$.kind') = 'pull_request'
+       and json_extract(coalesce(l.snapshot,w.snapshot), '$.state') = 'OPEN'
+     order by coalesce(l.observed,w.checked) desc, w.number desc`,
   )
 
   const seen = new Set<string>()
@@ -160,16 +180,19 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
     const link = githubItemLink(row.url)
     if (link?.kind !== 'PR' || seen.has(link.url)) continue
     seen.add(link.url)
-    const snap = safeJson(row.snapshot) ?? {}
+    const baseline = safeJson(row.snapshot) ?? {}
+    const snap = safeJson(row.live) ?? baseline
+    if (snap !== baseline) {
+      snap.requiredChecks =
+        requiredAtObservation(snap, baseline.requiredChecks, row.observed) ?? baseline.requiredChecks
+    }
     const { state, detail, needsHuman } = classifyPullRequest(snap)
     if (state === 'ready') ready += 1
     else if (state === 'blocked') blocked += 1
     else moving += 1
 
     const base = String(snap.baseBranch ?? snap.baseRefName ?? '')
-    const title = typeof snap.title === 'string' && snap.title.trim()
-      ? snap.title.trim()
-      : `PR #${link.number}`
+    const title = typeof snap.title === 'string' && snap.title.trim() ? snap.title.trim() : `PR #${link.number}`
 
     if (allLanes.length < MAX_LANES) {
       allLanes.push({

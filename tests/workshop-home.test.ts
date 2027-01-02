@@ -560,6 +560,34 @@ test('a fix with an open PR waits for merge instead of escalating to the owner, 
     mergedAt,
     mergedAt,
   )
+  const setWatch = (status: string, state: string) =>
+    p.run(
+      "update github_watches set status=?,snapshot=? where id='w1'",
+      status,
+      JSON.stringify({ kind: 'pull_request', state }),
+    )
+  setWatch('finished', 'CLOSED')
+  const [closed] = home(w, [p], center).slips
+  assert.equal(closed.stage, 'you', 'a closed, unmerged PR no longer holds the recovery ladder')
+  assert.equal(closed.count, '6 times this week', 'closure without a merge does not count as a fix')
+  w.run(
+    `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+     values('w2',(select owner from threads where id=?),?,'Acme/Shops',1603,'https://github.com/acme/shops/pull/1603','[]',?,'watching',?,?)`,
+    thread,
+    thread,
+    JSON.stringify({ kind: 'pull_request', state: 'OPEN' }),
+    mergedAt + 1,
+    mergedAt + 1,
+  )
+  assert.equal(home(w, [p], center).slips[0].stage, 'waiting', 'a newer watch saw this PR reopen')
+  w.run("update github_watches set checked=? where id='w2'", mergedAt - 1)
+  assert.equal(home(w, [p], center).slips[0].stage, 'you', 'an older open observation cannot undo closure')
+  w.run("insert into watch_care(watch) values('w2')")
+  w.run("insert into watch_live select id,generation,?,snapshot from github_watches where id='w2'", mergedAt + 2)
+  assert.equal(home(w, [p], center).slips[0].stage, 'waiting', 'a live observation saw the PR reopen')
+  w.run("update watch_live set generation=generation+1 where watch='w2'")
+  assert.equal(home(w, [p], center).slips[0].stage, 'you', 'a poll from a different generation is ignored')
+  setWatch('finished', 'MERGED')
   assert.deepEqual(home(w, [p], center).slips, [], 'merging the PR clears pre-merge occurrences')
 
   for (let i = 0; i < 3; i++) block('team.consult', mergedAt + 1000)

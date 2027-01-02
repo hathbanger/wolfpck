@@ -53,32 +53,17 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
         now + 60_000,
       )
 
-    insertWatch('w1', memberId, 41, {
-      title: 'Add pickup times',
-      baseBranch: 'staging',
-      mergeable: 'MERGEABLE',
-      mergeStateStatus: 'UNSTABLE',
-    })
-    insertWatch('w2', patchId, 42, {
-      title: 'Fix the shop fixture',
-      baseBranch: 'main',
-      mergeable: 'MERGEABLE',
-      mergeStateStatus: 'BLOCKED',
-    })
-    insertWatch('w3', patchId, 43, {
-      title: 'Paginate orders',
-      baseBranch: 'staging',
-      isDraft: true,
-      mergeable: 'MERGEABLE',
-      mergeStateStatus: 'BLOCKED',
-    })
-    insertWatch('w4', memberId, 44, {
-      title: 'Release checkout updates',
-      baseBranch: 'main',
-      mergeable: 'CONFLICTING',
-      mergeStateStatus: 'DIRTY',
-      reviewDecision: 'CHANGES_REQUESTED',
-    })
+    // The watcher stores review, ci, draft and threads in the snapshot.
+    const green = { baseBranch: 'main', mergeable: 'MERGEABLE', ci: 'SUCCESS', threads: 0, review: 'APPROVED' }
+    insertWatch('w1', memberId, 41, green)
+    insertWatch('w2', patchId, 42, { ...green, review: 'REVIEW_REQUIRED' })
+    insertWatch('w3', patchId, 43, { ...green, draft: true, review: 'REVIEW_REQUIRED' })
+    insertWatch('w4', memberId, 44, { ...green, mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED' })
+    insertWatch('w5', memberId, 45, { ...green, review: 'CHANGES_REQUESTED' })
+    insertWatch('w6', memberId, 46, { ...green, ci: 'PENDING' })
+    insertWatch('w7', memberId, 47, { ...green, ci: 'FAILURE', review: 'REVIEW_REQUIRED' })
+    insertWatch('w8', memberId, 48, { ...green, threads: 1 })
+    insertWatch('w9', memberId, 49, { baseBranch: 'main', mergeStateStatus: 'BLOCKED' })
 
     const snap = dashboardTaskForce(pack)
     assert.ok(snap.routine)
@@ -87,15 +72,97 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(snap.routine.paused, false)
     assert.equal(snap.routine.runs, 1)
 
-    assert.equal(snap.funnel.total, 4)
-    assert.equal(snap.funnel.ready, 2) // #41 UNSTABLE + #42 main BLOCKED (needs approval)
-    assert.equal(snap.funnel.moving, 1) // #43 draft
-    assert.equal(snap.funnel.blocked, 1) // #44 conflict
+    assert.equal(snap.funnel.total, 9)
+    assert.equal(snap.funnel.ready, 2)
+    assert.equal(snap.funnel.moving, 3)
+    assert.equal(snap.funnel.blocked, 4)
+    assert.deepEqual(snap.queue.map((item) => item.label).sort(), ['Approve #42', 'Review #45'])
+    assert.ok(snap.queue.every((item) => item.actionLabel === 'Open PR'))
+    assert.equal(snap.funnel.lanes.find((lane) => lane.number === 41)?.state, 'ready')
+    assert.equal(snap.funnel.lanes.find((lane) => lane.number === 49)?.state, 'moving')
 
-    // Only #42 (approval on main) enters Your queue; drafts/conflicts stay out.
-    assert.equal(snap.queue.length, 1)
-    assert.equal(snap.queue[0]?.label, 'Approve #42')
-    assert.equal(snap.queue[0]?.actionLabel, 'Open PR')
+    // A newer poll for this generation takes priority over the stored baseline.
+    const live = JSON.stringify({ ...green, kind: 'pull_request', state: 'OPEN', review: 'CHANGES_REQUESTED' })
+    pack.run("insert into watch_care(watch) values('w1')")
+    pack.run("insert into watch_live select id,generation,?,? from github_watches where id='w1'", now + 1, live)
+    const lane = () => dashboardTaskForce(pack).funnel.lanes.find((row) => row.number === 41)
+    assert.equal(lane()?.detail, 'Changes requested')
+    pack.run("update watch_live set generation=generation+1 where watch='w1'")
+    assert.equal(lane()?.state, 'ready')
+
+    const policy = { head: 'head', base: 'main', complete: true, checks: [{ name: 'test', state: 'PENDING' }] }
+    const observation = { ...green, kind: 'pull_request', state: 'OPEN', head: 'head', requiredChecks: policy }
+    pack.run("update github_watches set snapshot=? where id='w1'", JSON.stringify(observation))
+    assert.equal(lane()?.state, 'moving')
+    pack.run("update github_watches set snapshot=? where id='w1'", JSON.stringify({ ...observation, head: 'new' }))
+    assert.equal(lane()?.state, 'ready')
+
+    const workflow = { path: 'required.yml', state: 'PENDING' }
+    const waiting = { ...observation, requiredChecks: { ...policy, checks: [], workflows: [workflow] } }
+    pack.run("update github_watches set snapshot=? where id='w1'", JSON.stringify(waiting))
+    const poll = {
+      ...green,
+      kind: 'pull_request',
+      state: 'OPEN',
+      head: 'head',
+      coverage: 'Check details complete',
+      checks: [],
+    }
+    pack.run("update watch_live set generation=generation-1,snapshot=? where watch='w1'", JSON.stringify(poll))
+    assert.equal(lane()?.state, 'moving', 'a newer check poll does not erase a required workflow')
+    pack.run("update watch_live set snapshot=? where watch='w1'", JSON.stringify({ ...poll, head: 'next' }))
+    assert.equal(lane()?.state, 'ready', 'the old workflow cannot block a different head')
+  } finally {
+    pack.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Task Force never offers controls for an unrelated or ambiguous schedule', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wp-task-force-'))
+  const pack = new Pack(dir, randomUUID(), 'Acme')
+  try {
+    const thread = pack.agent('Robin', 'Host', 'R', { provider: 'ollama', model: 'fixture' })
+    const { owner } = pack.one('select owner from threads where id=?', thread)
+    const schedule = (instruction: string) => {
+      const root = randomUUID()
+      const id = randomUUID()
+      pack.run('insert into roots(id,objective) values(?,?)', root, instruction)
+      const task = pack.task(root, owner, thread, instruction, 'completed')
+      pack.run(
+        `insert into chat_routines(id,member,thread,request_task,instruction,every_minutes,first_at,next_at,stopped)
+         values(?,?,?,?,?,120,?,?,0)`,
+        id,
+        owner,
+        thread,
+        task,
+        instruction,
+        Date.now(),
+        Date.now() + 60000,
+      )
+      return id
+    }
+    schedule('Weekly expenses')
+    assert.equal(dashboardTaskForce(pack).routine, null)
+    schedule('Summarize weekly expenses for the Task Force')
+    assert.equal(dashboardTaskForce(pack).routine, null, 'a passing mention is not a Task Force schedule')
+    schedule('Summarize weekly expenses for the Task Force Lap')
+    assert.equal(dashboardTaskForce(pack).routine, null, 'only a Pack name can precede the heading')
+    const id = schedule('Task Force lap')
+    assert.equal(dashboardTaskForce(pack).routine?.id, id)
+    pack.run('insert into chat_routine_controls(routine,revision,paused_next) values(?,1,?)', id, Date.now() + 60000)
+    pack.run('update chat_routines set next_at=null where id=?', id)
+    assert.equal(dashboardTaskForce(pack).routine?.paused, true)
+    const other = schedule('Acme Task Force lap')
+    assert.equal(dashboardTaskForce(pack).routine, null)
+    pack.run('update chat_routines set stopped=1 where id=?', other)
+    assert.equal(dashboardTaskForce(pack).routine?.id, id)
+    pack.run("update pack set name='Task Force'")
+    assert.equal(
+      dashboardTaskForce(pack).routine?.id,
+      id,
+      'a bare heading works even when it starts with the Pack name',
+    )
   } finally {
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })
