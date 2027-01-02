@@ -31,16 +31,27 @@ final class PackRoutinesTests: XCTestCase {
         }
         """
         let data = try JSONDecoder().decode(PackRoutines.self, from: Data(wire.utf8))
-        let otherItems = data.items.filter { $0.id != "chat-paused" }
-        XCTAssertEqual(otherItems.map(\.id), ["chat-sooner", "watch-watch", "chat-later", "preset-github-issue-triage", "chat-end"])
-        XCTAssertEqual(otherItems.map(\.section), [.attention, .attention, .scheduled, .paused, .past])
-        XCTAssertNil(otherItems[3].nextAt)
-        let custom = try XCTUnwrap(data.items.first { $0.id == "chat-paused" })
+        // Overdue routines and polling watches share a stable time bucket. The watch has
+        // recent activity, then the two overdue chats sort by title rather than retry time.
+        let items = data.items
+        let active = items.filter { $0.nextAt != nil }
+        XCTAssertEqual(active.map(\.id), ["watch-watch", "chat-later", "chat-sooner"])
+        let sections = Dictionary(grouping: items, by: \.section)
+        XCTAssertEqual(sections[.attention]?.map(\.id), ["watch-watch", "chat-sooner"])
+        XCTAssertEqual(sections[.scheduled]?.map(\.id), ["chat-later"])
+        XCTAssertEqual(sections[.paused]?.map(\.id), ["preset-github-issue-triage", "chat-paused"])
+        XCTAssertEqual(sections[.past]?.map(\.id), ["chat-end"])
+        let preset = try XCTUnwrap(items.first { $0.id == "preset-github-issue-triage" })
+        XCTAssertNil(preset.nextAt)
+        let custom = try XCTUnwrap(items.first { $0.id == "chat-paused" })
         XCTAssertEqual(custom.section, .paused)
         XCTAssertEqual(custom.status, "paused")
         XCTAssertNil(custom.nextAt)
         XCTAssertEqual(data.presets["github-issue-triage"]?.runs.first?.status, "recovered")
-        XCTAssertEqual(PackRoutines.statusLabel(data.items[0].status), "Needs your answer")
+        let waiting = try XCTUnwrap(items.first { $0.id == "chat-sooner" })
+        let failed = try XCTUnwrap(items.first { $0.id == "watch-watch" })
+        XCTAssertEqual(PackRoutines.statusLabel(waiting.status), "Needs your answer")
+        XCTAssertEqual(PackRoutines.statusLabel(failed.status), "Check failed")
     }
 
     func testChatDestinationsUseAVisibleReplyFromAnExactRunInAPersonalChat() throws {
