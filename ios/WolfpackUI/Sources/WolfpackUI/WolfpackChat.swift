@@ -226,6 +226,14 @@ public struct WolfpackChatDraft: Sendable, Equatable {
     }
 }
 
+// Building the whole chat and all its modifiers in one pass exhausted the
+// iPhone main stack in unoptimized builds. Store a closure so SwiftUI evaluates
+// each layer's body after its parent has returned, keeping the view types intact.
+private struct ChatLayer<Content: View>: View {
+    let content: () -> Content
+    var body: some View { content() }
+}
+
 public struct WolfpackChat: View {
     public struct Actions {
         let selectMember: (WolfpackMember) -> Void
@@ -652,8 +660,7 @@ public struct WolfpackChat: View {
         self.actions = actions
     }
 
-    public var body: some View {
-        let palette = WolfpackPalette.resolve(theme, scheme: colorScheme)
+    private func chatLayout(_ palette: WolfpackPalette) -> some View {
         HStack(spacing: 0) {
             if sizeClass != .compact {
                 rail(palette)
@@ -745,6 +752,10 @@ public struct WolfpackChat: View {
             composerFocused = false
             openWolfProfile?()
         })
+    }
+
+    private func chatPanels(_ palette: WolfpackPalette) -> some View {
+        ChatLayer { chatLayout(palette) }
         .modifier(WolfpackPanel(isPresented: switcherPresented, palette: palette,
                                 maxWidth: sizeClass == .compact ? .infinity : 360,
                                 inset: sizeClass == .compact ? 0 : 40, edgeSwipe: false) {
@@ -858,6 +869,10 @@ public struct WolfpackChat: View {
                 }
             }
         })
+    }
+
+    private func chatSheets(_ palette: WolfpackPalette) -> some View {
+        ChatLayer { chatPanels(palette) }
         .sensoryFeedback(.impact(weight: .light), trigger: sendFeedback)
         .task(id: messageSaveFeedback) {
             guard messageSaveFeedback != nil else { return }
@@ -998,6 +1013,11 @@ public struct WolfpackChat: View {
                 }
             }
         })
+    }
+
+    public var body: some View {
+        let palette = WolfpackPalette.resolve(theme, scheme: colorScheme)
+        ChatLayer { chatSheets(palette) }
         .modifier(ChatMenuOverlay(active: $chatMenu, palette: palette, dismissed: {
             let action = afterMessageMenu
             afterMessageMenu = nil
