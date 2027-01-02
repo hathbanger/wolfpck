@@ -90,12 +90,20 @@ export interface TaskForceLinearSnapshot {
   updatedAt: number | null
 }
 
+export interface TaskForceCommentsSnapshot {
+  total: number
+  openThreads: number
+  commentSources: number
+  threadSources: number
+}
+
 export interface TaskForceScorecard {
   merged7d: number
   activeWolves: number
   playbooks: number
   latestPlaybook: string | null
   linear: TaskForceLinearSnapshot | null
+  comments: TaskForceCommentsSnapshot
 }
 
 export interface TaskForceSnapshot {
@@ -370,6 +378,10 @@ export function dashboardTaskForce(p: Pack): TaskForceSnapshot {
   let ready = 0
   let moving = 0
   let blocked = 0
+  let commentSources = 0
+  let threadSources = 0
+  let totalComments = 0
+  let openThreads = 0
   const buckets = emptyBuckets()
 
   for (const row of watchRows) {
@@ -391,6 +403,16 @@ export function dashboardTaskForce(p: Pack): TaskForceSnapshot {
     else if (state === 'blocked') blocked += 1
     else moving += 1
     buckets[bucket] += 1
+    // Comments and unresolved review threads are separate GitHub counts. A list of
+    // recent comments can be truncated and cannot stand in for the total.
+    if (Number.isSafeInteger(snap.totalComments) && snap.totalComments >= 0) {
+      commentSources++
+      totalComments += snap.totalComments
+    }
+    if (Number.isSafeInteger(snap.threads) && snap.threads >= 0) {
+      threadSources++
+      openThreads += snap.threads
+    }
 
     const base = String(snap.baseBranch ?? snap.baseRefName ?? '')
     const title = typeof snap.title === 'string' && snap.title.trim() ? snap.title.trim() : `PR #${link.number}`
@@ -572,6 +594,12 @@ export function dashboardTaskForce(p: Pack): TaskForceSnapshot {
       playbooks: pubRows.length,
       latestPlaybook: pubRows[0]?.name ? String(pubRows[0].name) : null,
       linear: readLinearSnapshot(p, routine),
+      comments: {
+        total: totalComments,
+        openThreads,
+        commentSources,
+        threadSources,
+      },
     },
     squad,
     laps,

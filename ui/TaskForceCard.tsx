@@ -76,6 +76,8 @@ export function TaskForceCard({
   const countdown = routine && !routine.paused ? formatCountdown(routine.nextAt) : null
   const buckets = funnel.buckets
   const activeCount = funnel.active ?? 0
+  const comments = scorecard?.comments
+  const threadsClear = comments?.threadSources === funnel.total && comments?.openThreads === 0
   const maxStage = Math.max(1, ...FLOW_STAGES.map(({ key }) => buckets?.[key] ?? 0))
   const activeByBucket = new Set<TaskForceBucket>()
   for (const lane of funnel.lanes) {
@@ -215,6 +217,24 @@ export function TaskForceCard({
               {funnel.total} open · {activeCount} active
             </span>
           </div>
+          {comments && funnel.total > 0 && (
+            <div className="tf-metric" data-celebrate={threadsClear && comments.total > 0 ? 'true' : undefined}>
+              <small>PR comments</small>
+              <strong>{!comments.commentSources ? '—' : comments.total.toLocaleString()}</strong>
+              {comments.commentSources < funnel.total && (
+                <span className="tf-metric-sub">
+                  Count from {comments.commentSources} of {funnel.total} PRs
+                </span>
+              )}
+              <span className={threadsClear ? 'tf-metric-sub tf-metric-win' : 'tf-metric-sub'}>
+                {!comments.threadSources
+                  ? 'Thread count unavailable'
+                  : threadsClear
+                    ? 'No open threads'
+                    : `${comments.openThreads.toLocaleString()} open ${comments.openThreads === 1 ? 'thread' : 'threads'}${comments.threadSources < funnel.total ? ` on ${comments.threadSources} of ${funnel.total} PRs` : ''}`}
+              </span>
+            </div>
+          )}
           <div className="tf-metric">
             <small>Active wolves</small>
             <strong>{scorecard.activeWolves.toLocaleString()}</strong>

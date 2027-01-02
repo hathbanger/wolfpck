@@ -307,6 +307,46 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(v5.scorecard.linear?.assignedOpen, 11)
     assert.equal(v5.scorecard.linear?.closed7d, 4)
     assert.deepEqual(v5.scorecard.linear?.recentClosed, ['DEMO-939', 'DEMO-904', 'DEMO-929', 'DEMO-905'])
+
+    // PR comments scorecard aggregates totalComments and openThreads across open PRs.
+    pack.run(
+      "update github_watches set snapshot=? where id='w8'",
+      JSON.stringify({ ...green, kind: 'pull_request', state: 'OPEN', threads: 2, totalComments: 15 }),
+    )
+    const v6 = dashboardTaskForce(pack)
+    assert.equal(v6.scorecard.comments.total, 15)
+    assert.equal(v6.scorecard.comments.openThreads, 2)
+    assert.equal(v6.scorecard.comments.commentSources, 1)
+    assert.ok(v6.scorecard.comments.threadSources < v6.funnel.total)
+    assert.equal('resolved' in v6.scorecard.comments, false)
+    // An issue comment is not a review thread. Zero, missing and partial counts differ.
+    pack.run('delete from watch_live')
+    pack.run("update github_watches set status='stopped' where id!='w8'")
+    const setCounts = (counts: Record<string, unknown>) => {
+      pack.run(
+        "update github_watches set snapshot=? where id='w8'",
+        JSON.stringify({ kind: 'pull_request', state: 'OPEN', ...counts }),
+      )
+      return dashboardTaskForce(pack).scorecard.comments
+    }
+    assert.deepEqual(setCounts({ totalComments: 15, threads: 2 }), {
+      total: 15,
+      openThreads: 2,
+      commentSources: 1,
+      threadSources: 1,
+    })
+    assert.deepEqual(setCounts({ totalComments: 0, threads: 0 }), {
+      total: 0,
+      openThreads: 0,
+      commentSources: 1,
+      threadSources: 1,
+    })
+    assert.deepEqual(setCounts({ comments: ['partial'], threads: null }), {
+      total: 0,
+      openThreads: 0,
+      commentSources: 0,
+      threadSources: 0,
+    })
   } finally {
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })
