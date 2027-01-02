@@ -211,14 +211,14 @@ export function TaskForceCard({
           <div className="tf-metric">
             <small>Merged PRs · 7d</small>
             <strong>{scorecard.merged7d.toLocaleString()}</strong>
-            <span className="tf-metric-sub">{funnel.total} open · {activeCount} active</span>
+            <span className="tf-metric-sub">
+              {funnel.total} open · {activeCount} active
+            </span>
           </div>
           <div className="tf-metric">
             <small>Active wolves</small>
             <strong>{scorecard.activeWolves.toLocaleString()}</strong>
-            <span className="tf-metric-sub">
-              {squad.filter((m) => m.state === 'working').length} working now
-            </span>
+            <span className="tf-metric-sub">{squad.filter((m) => m.state === 'working').length} working now</span>
           </div>
           <div className="tf-metric">
             <small>Shared playbooks</small>
@@ -240,6 +240,7 @@ export function TaskForceCard({
                 key={key}
                 type="button"
                 className="tf-flow-stage"
+                aria-pressed={selected}
                 data-tone={tone}
                 data-active={selected ? 'true' : undefined}
                 data-live={hasLive ? 'true' : undefined}
@@ -360,7 +361,10 @@ export function TaskForceCard({
                           </span>
                         </span>
                         {lane.lastActivity && (
-                          <span className="tf-lane-activity" data-active={lane.lastActivity.active ? 'true' : undefined}>
+                          <span
+                            className="tf-lane-activity"
+                            data-active={lane.lastActivity.active ? 'true' : undefined}
+                          >
                             <i aria-hidden="true" />
                             <strong>{lane.lastActivity.wolf}</strong>
                             <span>{formatAgo(lane.lastActivity.at)}</span>
@@ -372,7 +376,11 @@ export function TaskForceCard({
                   ))}
                 </ul>
                 {(hiddenCount > 0 || (showAll && filteredLanes.length > DEFAULT_VISIBLE_LANES)) && (
-                  <button type="button" className="tf-btn tf-btn-quiet tf-show-more" onClick={() => setShowAll(!showAll)}>
+                  <button
+                    type="button"
+                    className="tf-btn tf-btn-quiet tf-show-more"
+                    onClick={() => setShowAll(!showAll)}
+                  >
                     {showAll ? 'Show fewer' : `Show all ${filteredLanes.length}`}
                   </button>
                 )}
@@ -456,31 +464,31 @@ export function TaskForceCard({
 
           {laps.length > 0 && (
             <details className="tf-laps tf-side-section">
-          <summary>
-            <span>Lap timeline</span>
-            <small>
-              {laps.length} recent <ChevronDown size={13} aria-hidden="true" />
-            </small>
-          </summary>
-          <ul className="tf-lap-list">
-            {laps.map((lap) => (
-              <li key={lap.taskId} data-state={lap.state}>
-                <strong>L{lap.slot}</strong>
-                <span className="tf-lap-title">{lap.title}</span>
-                <small>{lap.state}</small>
-                <button
-                  type="button"
-                  className="tf-btn tf-btn-quiet"
-                  aria-label={`Open lap ${lap.slot}`}
-                  onClick={() => chat(lap.thread)}
-                >
-                  <ArrowUpRight size={13} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+              <summary>
+                <span>Lap timeline</span>
+                <small>
+                  {laps.length} recent <ChevronDown size={13} aria-hidden="true" />
+                </small>
+              </summary>
+              <ul className="tf-lap-list">
+                {laps.map((lap) => (
+                  <li key={lap.taskId} data-state={lap.state}>
+                    <strong>L{lap.slot}</strong>
+                    <span className="tf-lap-title">{lap.title}</span>
+                    <small>{lap.state}</small>
+                    <button
+                      type="button"
+                      className="tf-btn tf-btn-quiet"
+                      aria-label={`Open lap ${lap.slot}`}
+                      onClick={() => chat(lap.thread)}
+                    >
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </aside>
       </div>
     </section>
