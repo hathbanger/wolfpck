@@ -223,6 +223,7 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(v4.activity[0]?.wolf, 'Patch')
     assert.equal(v4.funnel.lanes.find((row) => row.number === 51)?.lastActivity?.active, true)
     assert.equal(v4.funnel.lanes.find((row) => row.number === 50)?.lastActivity, null)
+    assert.equal(v4.funnel.lanes[0]?.number, 51, 'active PRs float to the top of the funnel')
 
     // PR numbers are unique only within a repository.
     const other = randomUUID()

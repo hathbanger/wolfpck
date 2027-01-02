@@ -14,6 +14,16 @@ const BUCKET_META: Array<{ key: TaskForceBucket; label: string; tone: 'ready' | 
   { key: 'draft', label: 'Draft', tone: 'moving' },
 ]
 
+const FLOW_STAGES: Array<{ key: TaskForceBucket; label: string; tone: 'ready' | 'moving' | 'blocked' }> = [
+  { key: 'draft', label: 'Draft', tone: 'moving' },
+  { key: 'failed', label: 'CI failed', tone: 'blocked' },
+  { key: 'conflict', label: 'Conflict', tone: 'blocked' },
+  { key: 'changes', label: 'Changes req.', tone: 'blocked' },
+  { key: 'threads', label: 'Threads', tone: 'blocked' },
+  { key: 'ci', label: 'In CI', tone: 'moving' },
+  { key: 'ready', label: 'Ready', tone: 'ready' },
+]
+
 const DEFAULT_VISIBLE_LANES = 6
 
 function formatCadence(minutes: number) {
@@ -59,13 +69,18 @@ export function TaskForceCard({
   const [err, setErr] = useState<string | null>(null)
   const [filter, setFilter] = useState<TaskForceBucket | 'all' | 'active'>('all')
   const [showAll, setShowAll] = useState(false)
-  const { routine, funnel, activity = [], queue, scorecard, squad = [], laps = [] } = data
+  const { routine, funnel, queue, scorecard, squad = [], laps = [] } = data
 
   if (!routine && funnel.total === 0 && queue.length === 0) return null
 
   const countdown = routine && !routine.paused ? formatCountdown(routine.nextAt) : null
   const buckets = funnel.buckets
   const activeCount = funnel.active ?? 0
+  const maxStage = Math.max(1, ...FLOW_STAGES.map(({ key }) => buckets?.[key] ?? 0))
+  const activeByBucket = new Set<TaskForceBucket>()
+  for (const lane of funnel.lanes) {
+    if (lane.lastActivity?.active) activeByBucket.add(lane.bucket)
+  }
   const activeFilter =
     filter === 'active'
       ? activeCount === 0
@@ -166,168 +181,9 @@ export function TaskForceCard({
         </p>
       )}
 
-      <div className="tf-funnel">
-        <div className="tf-funnel-head">
-          <span>Active PR funnel</span>
-          <small>{funnel.total === 0 ? 'No open PRs' : `${funnel.total} open`}</small>
-        </div>
-        {funnel.total > 0 && (
-          <>
-            <div className="tf-tabs" role="tablist" aria-label="Filter pull requests by status">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeFilter === 'all'}
-                className="tf-tab"
-                data-active={activeFilter === 'all' ? 'true' : undefined}
-                onClick={() => {
-                  setFilter('all')
-                  setShowAll(false)
-                }}
-              >
-                <span>All</span>
-                <small>{funnel.total}</small>
-              </button>
-              {activeCount > 0 && (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeFilter === 'active'}
-                  className="tf-tab"
-                  data-tone="ready"
-                  data-active={activeFilter === 'active' ? 'true' : undefined}
-                  onClick={() => {
-                    setFilter(activeFilter === 'active' ? 'all' : 'active')
-                    setShowAll(false)
-                  }}
-                >
-                  <i aria-hidden="true" />
-                  <span>Active</span>
-                  <small>{activeCount}</small>
-                </button>
-              )}
-              {BUCKET_META.filter(({ key }) => (buckets?.[key] ?? 0) > 0).map(({ key, label, tone }) => {
-                const selected = activeFilter === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    className="tf-tab"
-                    data-tone={tone}
-                    data-active={selected ? 'true' : undefined}
-                    onClick={() => {
-                      setFilter(selected ? 'all' : key)
-                      setShowAll(false)
-                    }}
-                  >
-                    <i aria-hidden="true" />
-                    <span>{label}</span>
-                    <small>{buckets[key]}</small>
-                  </button>
-                )
-              })}
-            </div>
-            <ul className="tf-lane-list">
-              {visibleLanes.map((lane) => (
-                <li key={lane.id} data-state={lane.state}>
-                  <button type="button" className="tf-lane-row" onClick={() => openExternal(lane.url)}>
-                    <span className="tf-lane-top">
-                      <span className="tf-lane-main">
-                        <i aria-hidden="true" />
-                        <strong>#{lane.number}</strong>
-                        <span className="tf-lane-title">{lane.title}</span>
-                        {lane.base && <span className="tf-lane-base">{lane.base}</span>}
-                      </span>
-                      <span className="tf-lane-meta">
-                        <span className="tf-lane-owner">{lane.owner}</span>
-                        <span className="tf-lane-detail" data-state={lane.state}>
-                          {lane.detail}
-                        </span>
-                        <ArrowUpRight size={13} aria-hidden="true" />
-                      </span>
-                    </span>
-                    {lane.lastActivity && (
-                      <span className="tf-lane-activity" data-active={lane.lastActivity.active ? 'true' : undefined}>
-                        <i aria-hidden="true" />
-                        <strong>{lane.lastActivity.wolf}</strong>
-                        <span>{formatAgo(lane.lastActivity.at)}</span>
-                        <span className="tf-lane-activity-text">{lane.lastActivity.text}</span>
-                      </span>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {(hiddenCount > 0 || (showAll && filteredLanes.length > DEFAULT_VISIBLE_LANES)) && (
-              <button type="button" className="tf-btn tf-btn-quiet tf-show-more" onClick={() => setShowAll(!showAll)}>
-                {showAll ? 'Show fewer' : `Show all ${filteredLanes.length}`}
-              </button>
-            )}
-          </>
-        )}
-      </div>
-
-      {activity.length > 0 && (
-        <div className="tf-activity" aria-label="Recent PR movement">
-          <div className="tf-activity-head">
-            <span>Recent PR movement</span>
-            <small>
-              {activity.length} {activity.length === 1 ? 'update' : 'updates'} · 24h
-            </small>
-          </div>
-          <ul className="tf-activity-list">
-            {activity.map((item) => (
-              <li key={item.id}>
-                <button type="button" className="tf-activity-row" onClick={() => openExternal(item.prUrl)}>
-                  <span className="tf-activity-meta">
-                    <strong>{item.wolf}</strong>
-                    <span className="tf-activity-pr">#{item.prNumber}</span>
-                    <small>{formatAgo(item.at)}</small>
-                  </span>
-                  <span className="tf-activity-text">{item.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      <div className="tf-queue">
-        <div className="tf-queue-head">
-          <span>Your queue</span>
-          {queue.length > 0 && <small>{queue.length} waiting on you</small>}
-        </div>
-        {queue.length === 0 ? (
-          <p className="dash-empty">Nothing waiting on you.</p>
-        ) : (
-          <ul className="tf-queue-list">
-            {queue.map((item) => (
-              <li key={item.id}>
-                <div>
-                  <strong>{item.label}</strong>
-                  <small>{item.detail}</small>
-                </div>
-                <button
-                  type="button"
-                  className="tf-btn"
-                  onClick={() => {
-                    if (item.url) openExternal(item.url)
-                    else if (item.thread) chat(item.thread)
-                  }}
-                >
-                  {item.actionLabel}
-                  <ArrowUpRight size={13} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
       {scorecard && (
         <div
-          className="tf-scorecard"
+          className="tf-scorecard tf-scorecard-top"
           data-linear={scorecard.linear ? 'true' : undefined}
           aria-label="Autonomy scorecard"
         >
@@ -337,11 +193,6 @@ export function TaskForceCard({
                 {scorecard.linear.reportedProject ? `${scorecard.linear.reportedProject} assigned` : 'Linear assigned'}
               </small>
               <strong>{scorecard.linear.assignedOpen.toLocaleString()}</strong>
-              {scorecard.linear.updatedAt != null && (
-                <span className="tf-metric-sub">
-                  {scorecard.linear.reportedProject ? 'Reported' : 'Updated'} {formatAgo(scorecard.linear.updatedAt)}
-                </span>
-              )}
               {scorecard.linear.closed7d > 0 && (
                 <span className="tf-metric-sub tf-metric-win">
                   {scorecard.linear.closed7d} closed · 7d
@@ -350,15 +201,24 @@ export function TaskForceCard({
                     : ''}
                 </span>
               )}
+              {scorecard.linear.updatedAt != null && (
+                <span className="tf-metric-sub">
+                  {scorecard.linear.reportedProject ? 'Reported' : 'Updated'} {formatAgo(scorecard.linear.updatedAt)}
+                </span>
+              )}
             </div>
           )}
           <div className="tf-metric">
             <small>Merged PRs · 7d</small>
             <strong>{scorecard.merged7d.toLocaleString()}</strong>
+            <span className="tf-metric-sub">{funnel.total} open · {activeCount} active</span>
           </div>
           <div className="tf-metric">
             <small>Active wolves</small>
             <strong>{scorecard.activeWolves.toLocaleString()}</strong>
+            <span className="tf-metric-sub">
+              {squad.filter((m) => m.state === 'working').length} working now
+            </span>
           </div>
           <div className="tf-metric">
             <small>Shared playbooks</small>
@@ -368,48 +228,234 @@ export function TaskForceCard({
         </div>
       )}
 
-      {squad.length > 0 && (
-        <div className="tf-squad" aria-label="Active squad">
-          <div className="tf-squad-head">
-            <span>Active squad</span>
-            <small>{squad.filter((m) => m.state === 'working').length} working</small>
-          </div>
-          <ul className="tf-squad-list">
-            {squad.map((member) => (
-              <li key={member.id} data-state={member.state}>
-                <span className="tf-wolf">
-                  <i aria-hidden="true" />
-                  <strong>{member.name}</strong>
+      {funnel.total > 0 && (
+        <div className="tf-flow" aria-label="PR pipeline flow">
+          {FLOW_STAGES.filter(({ key }) => (buckets?.[key] ?? 0) > 0).map(({ key, label, tone }) => {
+            const count = buckets[key] ?? 0
+            const pct = Math.max(12, Math.round((count / maxStage) * 100))
+            const selected = activeFilter === key
+            const hasLive = activeByBucket.has(key)
+            return (
+              <button
+                key={key}
+                type="button"
+                className="tf-flow-stage"
+                data-tone={tone}
+                data-active={selected ? 'true' : undefined}
+                data-live={hasLive ? 'true' : undefined}
+                onClick={() => {
+                  setFilter(selected ? 'all' : key)
+                  setShowAll(false)
+                }}
+              >
+                <span className="tf-flow-label">
+                  {hasLive && <i className="tf-pulse" aria-hidden="true" />}
+                  <span>{label}</span>
                 </span>
-                <small className="tf-wolf-counts">
-                  {member.openPrs > 0 ? `${member.openPrs} PR${member.openPrs === 1 ? '' : 's'}` : ''}
-                  {member.openPrs > 0 && (member.running > 0 || member.queued > 0) ? ' · ' : ''}
-                  {member.running > 0
-                    ? `${member.running} running`
-                    : member.queued > 0
-                      ? `${member.queued} queued`
-                      : member.openPrs === 0
-                        ? 'Idle'
-                        : ''}
-                </small>
-                {member.thread && (
-                  <button
-                    type="button"
-                    className="tf-btn tf-btn-quiet"
-                    aria-label={`Open chat with ${member.name}`}
-                    onClick={() => chat(member.thread!)}
-                  >
-                    <ArrowUpRight size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                <strong className="tf-flow-count">{count}</strong>
+                <span className="tf-flow-track" aria-hidden="true">
+                  <span style={{ width: `${pct}%` }} />
+                </span>
+              </button>
+            )
+          })}
+          {scorecard && (
+            <div className="tf-flow-stage tf-flow-done" data-tone="ready">
+              <span className="tf-flow-label">Merged · 7d</span>
+              <strong className="tf-flow-count">{scorecard.merged7d}</strong>
+              <span className="tf-flow-track" aria-hidden="true">
+                <span style={{ width: '100%' }} />
+              </span>
+            </div>
+          )}
         </div>
       )}
 
-      {laps.length > 0 && (
-        <details className="tf-laps">
+      <div className="tf-grid">
+        <div className="tf-col-main">
+          <div className="tf-funnel">
+            <div className="tf-funnel-head">
+              <span>Active PR funnel</span>
+              <small>
+                {funnel.total === 0
+                  ? 'No open PRs'
+                  : `${activeCount > 0 ? `${activeCount} active · ` : ''}${funnel.total} open`}
+              </small>
+            </div>
+            {funnel.total > 0 && (
+              <>
+                <div className="tf-tabs" role="tablist" aria-label="Filter pull requests by status">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeFilter === 'all'}
+                    className="tf-tab"
+                    data-active={activeFilter === 'all' ? 'true' : undefined}
+                    onClick={() => {
+                      setFilter('all')
+                      setShowAll(false)
+                    }}
+                  >
+                    <span>All</span>
+                    <small>{funnel.total}</small>
+                  </button>
+                  {activeCount > 0 && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeFilter === 'active'}
+                      className="tf-tab"
+                      data-tone="ready"
+                      data-active={activeFilter === 'active' ? 'true' : undefined}
+                      onClick={() => {
+                        setFilter(activeFilter === 'active' ? 'all' : 'active')
+                        setShowAll(false)
+                      }}
+                    >
+                      <i aria-hidden="true" />
+                      <span>Active</span>
+                      <small>{activeCount}</small>
+                    </button>
+                  )}
+                  {BUCKET_META.filter(({ key }) => (buckets?.[key] ?? 0) > 0).map(({ key, label, tone }) => {
+                    const selected = activeFilter === key
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        className="tf-tab"
+                        data-tone={tone}
+                        data-active={selected ? 'true' : undefined}
+                        onClick={() => {
+                          setFilter(selected ? 'all' : key)
+                          setShowAll(false)
+                        }}
+                      >
+                        <i aria-hidden="true" />
+                        <span>{label}</span>
+                        <small>{buckets[key]}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+                <ul className="tf-lane-list">
+                  {visibleLanes.map((lane) => (
+                    <li key={lane.id} data-state={lane.state}>
+                      <button type="button" className="tf-lane-row" onClick={() => openExternal(lane.url)}>
+                        <span className="tf-lane-top">
+                          <span className="tf-lane-main">
+                            <i aria-hidden="true" />
+                            <strong>#{lane.number}</strong>
+                            <span className="tf-lane-title">{lane.title}</span>
+                            {lane.base && <span className="tf-lane-base">{lane.base}</span>}
+                          </span>
+                          <span className="tf-lane-meta">
+                            <span className="tf-lane-owner">{lane.owner}</span>
+                            <span className="tf-lane-detail" data-state={lane.state}>
+                              {lane.detail}
+                            </span>
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                          </span>
+                        </span>
+                        {lane.lastActivity && (
+                          <span className="tf-lane-activity" data-active={lane.lastActivity.active ? 'true' : undefined}>
+                            <i aria-hidden="true" />
+                            <strong>{lane.lastActivity.wolf}</strong>
+                            <span>{formatAgo(lane.lastActivity.at)}</span>
+                            <span className="tf-lane-activity-text">{lane.lastActivity.text}</span>
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {(hiddenCount > 0 || (showAll && filteredLanes.length > DEFAULT_VISIBLE_LANES)) && (
+                  <button type="button" className="tf-btn tf-btn-quiet tf-show-more" onClick={() => setShowAll(!showAll)}>
+                    {showAll ? 'Show fewer' : `Show all ${filteredLanes.length}`}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <aside className="tf-col-side">
+          {squad.length > 0 && (
+            <div className="tf-squad tf-side-section" aria-label="Active squad">
+              <div className="tf-squad-head">
+                <span>Active squad</span>
+                <small>{squad.filter((m) => m.state === 'working').length} working</small>
+              </div>
+              <ul className="tf-squad-list">
+                {squad.map((member) => (
+                  <li key={member.id} data-state={member.state}>
+                    <span className="tf-wolf">
+                      <i aria-hidden="true" />
+                      <strong>{member.name}</strong>
+                    </span>
+                    <small className="tf-wolf-counts">
+                      {member.openPrs > 0 ? `${member.openPrs} PR${member.openPrs === 1 ? '' : 's'}` : ''}
+                      {member.openPrs > 0 && (member.running > 0 || member.queued > 0) ? ' · ' : ''}
+                      {member.running > 0
+                        ? `${member.running} running`
+                        : member.queued > 0
+                          ? `${member.queued} queued`
+                          : member.openPrs === 0
+                            ? 'Idle'
+                            : ''}
+                    </small>
+                    {member.thread && (
+                      <button
+                        type="button"
+                        className="tf-btn tf-btn-quiet"
+                        aria-label={`Open chat with ${member.name}`}
+                        onClick={() => chat(member.thread!)}
+                      >
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="tf-queue tf-side-section">
+            <div className="tf-queue-head">
+              <span>Your queue</span>
+              {queue.length > 0 && <small>{queue.length} waiting</small>}
+            </div>
+            {queue.length === 0 ? (
+              <p className="dash-empty">Nothing waiting on you.</p>
+            ) : (
+              <ul className="tf-queue-list">
+                {queue.map((item) => (
+                  <li key={item.id}>
+                    <div>
+                      <strong>{item.label}</strong>
+                      <small>{item.detail}</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="tf-btn tf-btn-quiet"
+                      aria-label={`${item.actionLabel}: ${item.label}`}
+                      onClick={() => {
+                        if (item.url) openExternal(item.url)
+                        else if (item.thread) chat(item.thread)
+                      }}
+                    >
+                      <ArrowUpRight size={13} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {laps.length > 0 && (
+            <details className="tf-laps tf-side-section">
           <summary>
             <span>Lap timeline</span>
             <small>
@@ -435,6 +481,8 @@ export function TaskForceCard({
           </ul>
         </details>
       )}
+        </aside>
+      </div>
     </section>
   )
 }

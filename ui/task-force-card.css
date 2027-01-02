@@ -374,8 +374,107 @@
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
+.tf-scorecard-top {
+  padding-top: 0;
+  border-top: 0;
+}
 .tf-scorecard[data-linear='true'] {
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.tf-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+}
+.tf-flow-stage {
+  display: grid;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+button.tf-flow-stage:hover {
+  background: var(--bubble);
+}
+.tf-flow-stage[data-active='true'] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.tf-flow-done {
+  cursor: default;
+  border-color: color-mix(in srgb, #38bb90 45%, var(--line));
+  background: color-mix(in srgb, #38bb90 6%, var(--surface));
+}
+.tf-flow-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tf-flow-count {
+  font-size: 17px;
+  line-height: 1.1;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.tf-flow-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bubble);
+  overflow: hidden;
+}
+.tf-flow-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--quiet);
+}
+.tf-flow-stage[data-tone='ready'] .tf-flow-track > span { background: #38bb90; }
+.tf-flow-stage[data-tone='moving'] .tf-flow-track > span { background: #eab16c; }
+.tf-flow-stage[data-tone='blocked'] .tf-flow-track > span { background: #d95a5a; }
+.tf-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: #38bb90;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #38bb90 25%, transparent);
+}
+.tf-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (min-width: 980px) {
+  .tf-grid {
+    grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.85fr);
+    gap: 16px;
+  }
+}
+.tf-col-main, .tf-col-side {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.tf-col-main .tf-funnel {
+  padding-top: 10px;
+}
+.tf-side-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.tf-col-side .tf-squad-list {
+  grid-template-columns: minmax(0, 1fr);
 }
 .tf-metric[data-celebrate='true'] {
   border-color: color-mix(in srgb, #38bb90 45%, var(--line));

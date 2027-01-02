@@ -546,7 +546,12 @@ export function dashboardTaskForce(p: Pack): TaskForceSnapshot {
   }
 
   const activeCount = allLanes.filter((lane) => lane.lastActivity?.active).length
-  allLanes.sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] || b.number - a.number)
+  allLanes.sort(
+    (a, b) =>
+      Number(Boolean(b.lastActivity?.active)) - Number(Boolean(a.lastActivity?.active)) ||
+      BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] ||
+      b.number - a.number,
+  )
 
   return {
     routine,
