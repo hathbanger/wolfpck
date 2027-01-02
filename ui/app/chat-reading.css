@@ -23,7 +23,6 @@
   opacity: 1;
 }
 .transcript[data-personal] > .entry.mine > .by { padding-right: 4px; color: var(--chat-muted); font-weight: 540; font-size: 12px; }
-.transcript[data-personal] > .mine:is(.entry-text,.entry-upload) + .mine:is(.entry-text,.entry-upload):not(:hover,:focus-within) > .by:has(> time:only-child) time { opacity: 0; }
 .transcript[data-personal] > .entry.mine > .markdown {
   border-radius: 17px 17px 5px 17px;
   padding: 10px 15px;
@@ -88,10 +87,16 @@
 }
 .transcript[data-personal] .entry > .conversation-task[data-activity=running] {
   padding: 10px 13px;
+  color: var(--chat-muted);
+}
+.transcript[data-personal] .entry > .conversation-task[data-activity=running]:not([data-thinking]) {
   border-radius: 12px;
   border: 1px solid var(--line);
   background: linear-gradient(110deg, var(--chat-wash),transparent);
-  color: var(--chat-muted);
+}
+.transcript[data-personal] .entry > .conversation-task[data-thinking] .task-phrase {
+  color: inherit;
+  font-weight: 500;
 }
 .chat-stage:has(> .transcript[data-personal]) + .chat-composer-dock .chat-jump-latest {
   border-radius: 18px;

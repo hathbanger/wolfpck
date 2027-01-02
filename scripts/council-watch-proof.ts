@@ -78,6 +78,8 @@ p.run("insert into council_posts values(?,?,'Not as written. Nobody owns refund 
 p.event(council, null, 'system', 'council_timeline', { session })
 p.event(council, null, atlas, 'text', { text: 'Ward, who owns refund settlement if we extend the vault? See [the PRD](https://github.com/example/prd/issues/1).' })
 p.event(council, null, ward, 'text', { text: 'Atlas, nobody owns it today. That is why I would not approve this as written.' })
+p.event(council, null, 'owner', 'text', { text: 'First from the owner.' })
+p.event(council, null, 'owner', 'text', { text: 'Second from the owner.' })
 p.run('update pack set paused=1')
 p.db.close()
 
@@ -90,15 +92,7 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
 try {
   const desk = await app.firstWindow()
   await desk.setViewportSize(size)
-  const packMenu = desk.getByRole('button', { name: 'Pack menu', exact: true })
-  await expect(desk.getByRole('button', { name: 'Den', exact: true })).toBeVisible()
-  if ((await packMenu.getAttribute('data-pack')) !== pack) {
-    await packMenu.click()
-    const drawer = desk.getByRole('navigation', { name: 'Pack management' })
-    await drawer.getByRole('button', { name: /^Switch Pack/ }).click()
-    await drawer.locator(`[data-pack-choice="${pack}"]`).click()
-    await packMenu.click()
-  }
+  await desk.locator('[data-pack-choice="' + pack + '"]').click({ timeout: 20_000 })
   await desk.getByRole('button', { name: 'Council: Payments review', exact: true }).click()
   const bar = desk.getByRole('region', { name: 'Council members and documents' })
   await expect(bar).toContainText('Gavel')
@@ -134,6 +128,10 @@ try {
   const readOnly = async (page: Page, link = 'Live · read-only') => {
     const vbar = page.getByRole('region', { name: 'Council members and documents' })
     await expect(vbar).toContainText('Gavel')
+    const messages = page.locator('.entry.mine')
+    await expect(messages.filter({ hasText: 'First from the owner.' }).locator('.by')).toBeVisible()
+    await expect(messages.filter({ hasText: 'Second from the owner.' })).toBeVisible()
+    await expect(messages.filter({ hasText: 'Second from the owner.' }).locator('.by')).toBeHidden()
     await expect(vbar).toContainText('agent-payments-prd.md')
     await expect(page.locator('.council-watch-link')).toContainText(link, { timeout: 20_000 })
     for (const name of ['More actions', 'New session', 'Assess proposal', 'View invitation', 'Download PDF', 'Download Markdown', 'Copy'])

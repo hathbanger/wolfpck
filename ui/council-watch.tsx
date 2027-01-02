@@ -204,16 +204,19 @@ function Watch() {
           {view.events.length === 0 && <p className="council-watch-quiet">The council has not started yet. This page updates on its own.</p>}
           {view.events.map((e) => {
             const who = member(e.author)
+            const ownerBubble = e.author === 'owner' && ['text', 'upload'].includes(e.kind)
             return (
               <article
                 key={e.id}
                 id={e.id}
+                data-owner-bubble={ownerBubble || undefined}
+                title={ownerBubble ? displayTime(e.at) : undefined}
                 className={'entry ' + (e.author === 'owner' ? 'mine ' : '') + (e.kind === 'text' && who ? 'council-voice ' : '') + 'entry-' + e.kind}
                 style={who ? voice(who) : undefined}
               >
                 <div className="by">
                   {who && <Face agent={who} />}
-                  {e.author === 'owner' ? 'Owner' : (who?.name ?? e.guest ?? 'Wolfpack')} <time>{displayTime(e.at)}</time>
+                  {e.author === 'owner' ? <span className="owner-name">Owner</span> : (who?.name ?? e.guest ?? 'Wolfpack')} <time>{displayTime(e.at)}</time>
                 </div>
                 {e.kind === 'council_assessments' ? (
                   <CouncilAssessments agents={agents} members={members} docked={e.body.session === session?.id}

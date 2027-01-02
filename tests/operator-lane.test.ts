@@ -193,12 +193,13 @@ test('desktop chat folds consecutive operator-lane messages into one expandable 
   assert.equal(operatorLaneSummary(runs.get('e')!), 'Codex · 1 update')
   assert.equal(operatorLaneLabel({ id: 'x', kind: 'outcome', body: { lane: 'operator' } }), undefined)
 
+  assert.equal(operatorLaneLabel(owner), undefined)
+  assert.equal(operatorLaneLabel(operator('a', 'Claude Code')), 'Claude Code')
+
   const chat = readFileSync(new URL('../ui/app/Transcript.tsx', import.meta.url), 'utf8') +
-    readFileSync(new URL('../ui/app/operatorLanes.tsx', import.meta.url), 'utf8') +
-    readFileSync(new URL('../ui/app/entryFrame.tsx', import.meta.url), 'utf8')
+    readFileSync(new URL('../ui/app/operatorLanes.tsx', import.meta.url), 'utf8')
   // The desktop proof expands the actual transcript and checks each operator’s updates.
   assert.match(chat, /if \(slot\.id !== run\.head && !first\) return open \? detail\(\) : null/)
-  assert.match(chat, /e\.author === 'owner'\s*\? \(operatorLaneLabel\(e\) \?\?/)
   const row = readFileSync(new URL('../ui/OperatorLane.tsx', import.meta.url), 'utf8')
   assert.match(row, /<button type="button" className="activity" aria-expanded=\{open\} onClick=\{toggle\}/)
 })

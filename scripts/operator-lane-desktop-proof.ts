@@ -139,7 +139,9 @@ try {
     const assignments=chat.getByRole('region',{name:'Pack work assignments'})
     const packSummary=assignments.locator('.wh-summary')
     await expect(packSummary).toContainText('2 assignments')
-    await expect(chat.locator(':scope > .mine').filter({hasText:'Paste the full report here.'}).locator('.by')).not.toContainText('You')
+    const continuation = chat.locator(':scope > .mine').filter({hasText:'Paste the full report here.'})
+    await expect(continuation).toBeVisible()
+    await expect(continuation.locator('.by')).toBeHidden()
     await expect(chat.locator(':scope > .entry-text:not(.mine)').getByText('Both citations match the review.',{exact:true})).toBeVisible()
     await expect(chat.getByText('The receipt matches the log.',{exact:true}).filter({visible:true})).toHaveCount(1) // quote only
     await expect(chat.getByText('Citations checked.',{exact:true})).toHaveCount(0)

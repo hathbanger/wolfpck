@@ -910,15 +910,18 @@ button.identity,
 .mine:is(.entry-text, .entry-upload) > .by time {
   order: -1;
 }
-.mine:is(.entry-text, .entry-upload):has(+ .mine:is(.entry-text, .entry-upload)) {
+/* Group the bubbles actually on screen. Docked tasks and hidden events aren't
+   siblings, and labels for operators and steered messages start their own rows. */
+.entry[data-owner-bubble]:has(+ [data-owner-bubble]) {
   margin-bottom: 6px;
 }
-/* Keep continuation timestamps available without reserving an empty label row.
-   Headers with a bookmark or routine control stay in flow. */
-.mine:is(.entry-text, .entry-upload) + .mine:is(.entry-text, .entry-upload) > .by:has(> time:only-child) {
-  position: absolute;
-  inset: auto 0 100% auto;
-  z-index: 1;
+[data-owner-bubble] + [data-owner-bubble] > .by > .owner-name {
+  display: none;
+}
+/* Keep controls and delivery status in flow. Plain continuations show their
+   timestamp on the bubble's title, never on top of the preceding message. */
+[data-owner-bubble] + [data-owner-bubble] > .by:has(> .owner-name:first-child + time:last-child) {
+  display: none;
 }
 .mine:is(.entry-text, .entry-upload):hover > .by time {
   background: var(--surface);

@@ -71,7 +71,6 @@ export function SideEntry({
   open = () => {},
   addText,
   frame,
-  continues = false,
   wolf,
 }: {
   entry: Row
@@ -84,7 +83,6 @@ export function SideEntry({
   open?: (id: string) => void
   addText?: (text: string) => void
   frame?: HTMLAttributes<HTMLElement>
-  continues?: boolean
   wolf?: Row
 }) {
   const upload = entry.type === 'upload' ? entry.event : entry.files
@@ -95,11 +93,18 @@ export function SideEntry({
   if (!drawn && !text) return null
   if (!drawn && entry.from === 'system') return <p className="side-note">{text}</p>
   const mine = entry.from === 'owner'
+  const ownerBubble = mine && !entry.steered && (!entry.event || entry.type === 'upload')
   return (
-    <article id={entry.id} className={'entry entry-text' + (mine ? ' mine' : '')} {...frame}>
+    <article
+      id={entry.id}
+      data-owner-bubble={ownerBubble || undefined}
+      title={ownerBubble ? displayTime(entry.at) : undefined}
+      className={'entry entry-text' + (mine ? ' mine' : '')}
+      {...frame}
+    >
       <div className="by">
         {wolf && !mine && <Face agent={wolf} />}
-        {!continues && (mine ? 'You' : agent)}
+        {mine ? <span className="owner-name">You</span> : agent}
         {returned &&
           (wolf ? (
             <span className="side-report-tag">{entry.type === 'return' ? 'Report' : 'Progress'}</span>
@@ -278,11 +283,6 @@ function SideChat({
   )
   const steps = blocks.reduce((count, block) => count + ('steps' in block ? block.steps.length : 0), 0)
   const hasContent = blocks.some((block) => !messagesOnly || !('steps' in block))
-  // Your next message in a row needs no name, as in the chat.
-  const mine = (at: number) => {
-    const block = blocks[at]
-    return !!block && 'entry' in block && block.entry.from === 'owner' && !block.entry.event
-  }
   const active = value.open && !['returning', 'stopping'].includes(value.state)
   return (
     <div className="side-chat" data-side-drop={writable || undefined}>
@@ -331,7 +331,7 @@ function SideChat({
               {value.from ? 'No messages in this part of the record.' : 'No messages yet.'}
             </p>
           )}
-          {blocks.map((block, index) =>
+          {blocks.map((block) =>
             'steps' in block ? (
               <SideSteps key={block.at} steps={block.steps} timeline />
             ) : 'failure' in block ? (
@@ -356,7 +356,6 @@ function SideChat({
                 wolf={host.shell.agent}
                 pack={pack}
                 thread={value.thread}
-                continues={mine(index) && mine(index - 1) && !block.entry.steered}
                 card={card}
                 member={host.shell.member}
                 source={events.find((event) => event.id === block.entry.quote?.id)}

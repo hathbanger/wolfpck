@@ -43,7 +43,6 @@ export function entryFrame({
   retryConversation,
   slot,
   e,
-  previous,
   agent,
   received,
   inlineResult,
@@ -72,7 +71,6 @@ export function entryFrame({
   retryConversation: boolean
   slot: Row
   e: Row
-  previous?: Row
   agent: NonNullable<ShellState['agent']>
   received: boolean
   inlineResult: Row | undefined
@@ -95,10 +93,14 @@ export function entryFrame({
 
   const completedReply = personal && !!liveTask && !!inlineResult && e.kind === 'text'
   const timestamp = displayTime(e.at)
+  const operator = operatorLaneLabel(e)
+  const ownerBubble = e.author === 'owner' && !operator && ['text', 'upload'].includes(e.kind)
   if (!content && !live && !batchItems.length && !appSource && !retryStopped && !retryConversation) return null
   return (
     <article
       id={slot.id}
+      data-owner-bubble={ownerBubble || undefined}
+      title={ownerBubble ? timestamp : undefined}
       data-completed-reply={completedReply || undefined}
       key={personal ? e.id : slot.id}
       {...(e.kind === 'live_message' ? {} : messageActions.props(e))}
@@ -118,12 +120,7 @@ export function entryFrame({
         {live && !live.source
           ? live.app
           : e.author === 'owner'
-            ? (operatorLaneLabel(e) ??
-              (['text', 'upload'].includes(e.kind) &&
-              previous?.author === 'owner' &&
-              ['text', 'upload'].includes(previous.kind)
-                ? null
-                : 'You'))
+            ? (operator ?? <span className="owner-name">You</span>)
             : (member(e.author)?.name ?? e.body.guest ?? 'Wolfpack')}
         {e.body.routine && (
           <>

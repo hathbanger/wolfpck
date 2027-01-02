@@ -22,7 +22,7 @@
   "ios-transcript-follow.test.ts": 5,
   "notification-service.test.ts": 9,
   "operator-lane-quiet.test.ts": 3,
-  "operator-lane.test.ts": 4,
+  "operator-lane.test.ts": 3,
   "plugin-catalog.test.ts": 2,
   "reconnect-load.test.ts": 2,
   "runtime-service-boundary.test.ts": 2,

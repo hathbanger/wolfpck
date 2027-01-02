@@ -149,11 +149,6 @@ export function transcriptEntry({
   const retryStopped = conversationTurns.get(e.id)?.state === 'stopped'
   const retryConversation = e.kind === 'error' && conversationTurns.get(e.body.conversationTurn)?.state === 'failed'
   const renderEntry = (content: React.ReactNode) => {
-    let prior = index - 1
-    // Assignments render in the drawer and don't break a run of your messages.
-    if (e.author === 'owner' && !lanes.watering.byEvent.has(slot.id)) {
-      while (prior >= visibleStart && lanes.watering.byEvent.has(folding.chatTimeline[prior].id)) prior--
-    }
     return entryFrame({
       personal: lineup.ownerChat,
       shell,
@@ -175,7 +170,6 @@ export function transcriptEntry({
       retryConversation,
       slot,
       e,
-      previous: prior >= visibleStart ? folding.chatTimeline[prior] : undefined,
       agent,
       received,
       inlineResult,

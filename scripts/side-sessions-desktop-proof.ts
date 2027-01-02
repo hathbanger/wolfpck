@@ -263,6 +263,9 @@ try {
     p.db.exec('COMMIT')
   }
   await expect(panel.getByRole('log').getByText('Check the backup too')).toBeVisible({ timeout: 20_000 })
+  const outgoing = panel.getByRole('log').locator('.entry.mine')
+  await expect(outgoing.filter({ hasText: 'Use the read replica' }).locator('.by')).toBeVisible()
+  await expect(outgoing.filter({ hasText: 'Check the backup too' }).locator('.by')).toBeHidden()
   await expect(panel.getByRole('button', { name: 'Send' })).toBeEnabled()
   await expect(box).toHaveValue('And tell me when')
   const arrived = p.rows(

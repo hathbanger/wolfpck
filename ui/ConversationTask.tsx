@@ -270,6 +270,7 @@ export function ConversationTask({
   }, [expanded])
   return (
     <section ref={compact ? undefined : target} className="conversation-task" aria-label={liveReply ? 'Reply activity' : 'Task: ' + task.title} data-activity={activity}
+      data-thinking={(showCurrent && !currentLabel) || undefined}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape' && !event.defaultPrevented) {
           event.preventDefault()
