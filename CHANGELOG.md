@@ -1,5 +1,51 @@
 # wolfpack-desktop
 
+## 0.7.0
+
+### Minor Changes
+
+- 20f18f4: An admin can enable managed project checks for one wolf. A side quest can run a typecheck or selected tests and resume with the command result while the main chat stays available.
+- c7518e3: The Workshop now shows your run rate: the average number of tokens all your Packs use a day, the last 24 hours beside it, how much of it was cached or went to looking after pull requests, and which Packs use the most.
+
+### Patch Changes
+
+- 949482c: Workshop avoids assigning the same repair twice while an engineer is working. It clears finished assignments a day after resolution when the source watch has ended.
+- 0f99bba: Move Manage apps next to Find in the agent chat header and keep pinned apps by the composer. Chats without pins no longer show an empty pin row.
+- 8cc8858: An agent that watches many pull requests now checks up to three of them at once, so it catches up quickly after an update or a break instead of running close to an hour behind. When many checks are late for the same reason, the Workshop opens one incident and one repair job instead of one per pull request.
+- c6cb0ba: Show finished side quest answers in the original desktop chat, keep background jobs from taking the result, and show when the main chat is already helping.
+- 9dffad9: Agents running on Claude can load a skill directly again, instead of having to search for the tool first.
+- 3f9f21b: The Task Force dashboard puts active pull requests first. Select a stage to filter the list or expand the lap timeline to revisit a run.
+- 8a268bf: Reports you ask a wolf to paste into a DM stay in the conversation. Older verification cards with a confirmed assignment appear in Pack work.
+- 2997c32: In desktop DMs, keep Page receipts with delegated assignments and show Codex checkpoints in the task’s activity details. Direct updates and questions stay in chat.
+- 2bb6794: Big moments in the Command Center feed now have a bold outline in their own color instead of a filled background, and everyday rows have no fill.
+- 69be5ba: Read full replies and task records inline in desktop chats. Delegated assignments stay in the Pack work drawer.
+- b80c1a4: Agents keep their own voice in chat. Long answers stay in the conversation unless you ask for a report or Page. Goal checks stay in the work record.
+- 19e7740: Direct chats show replies in bubbles again. Follow assignments between wolves in Pack work, with live progress and verification cards. Questions and approvals stay in chat.
+- 511cbda: Press ⌘⇧F in the Mac app to open and focus Search & commands. ⌘F still finds messages in the current chat.
+- 1090a57: Consecutive messages in Mac chats now share a single sender label without overlap. The thinking indicator is quieter while replies are in progress.
+- 0a73806: When an agent reads a check, job or log in any chat and the pull request has a newer commit, the result now says so and names both commits. Before, only an agent assigned to that pull request was told, so another could report an old failure as the current one.
+- 760fe69: Workshop keeps replay blockers for at least a day after resolution and leaves paused or active watches alone. Its activity log distinguishes cancelled reviews from expired replays.
+- b5e57c7: Side quests update their original status line and give the answer in chat. Report links are optional, not separate notifications. Open a quest's record from the context menu.
+- 904f3a9: Workshop stops waiting when a watched pull request closes without merging. Earlier failures still count, and reopening the pull request restores the wait.
+- 3e6c9b3: The run rate on the Workshop page now has a graph of tokens over time for each Pack, by hour or by day. Click a Pack to see it alone.
+- 678bbaf: The run rate graph on the Workshop page is bigger and easier to read, with the busiest Pack at the bottom of each bar and the Packs listed underneath.
+- b52861c: Keep older receipts in side quest reviews and check fresh evidence once more before asking for help.
+- ef36c45: Workshop reviews now show which evidence IDs Dexter can cite, even when the only evidence is a single incident message and no tools ran.
+- 3e32e4a: Agents with side quests enabled can use the side quest tool directly in chat without first looking it up.
+- f8c7df7: Clear in Workshop’s Your fixes list now works for automatic reports and groups that include them. The original chat messages stay available.
+- e34a2b8: Add the Task Force v1 strip to the Pack dashboard Overview (routine header with Run lap/Pause/Resume, active PR funnel with wolf lane chips, and human-only Your queue).
+- e5299ec: Expand the Task Force card to v2 with the Autonomy scorecard (merged PRs 7d, active wolves, shared playbooks), Active squad grid, and collapsible Lap timeline.
+- 1f28183: Filter watched pull requests by status in Task Force, see which required check failed, and expand the list to see every open pull request.
+- 9234743: The Task Force dashboard only shows schedule controls when it can identify one matching routine. Pull request status and review requests now use the checks and review decisions saved by the watcher.
+- 624746d: Keep side quests blocked until external work is verified, use main chat clarifications during review, and show complete scheduled results in the originating chat.
+- d654dbf: Fixed an iPhone crash when opening a direct chat or switching between wolves.
+- d252045: An app you have open beside a chat now stays open when a wolf starts changing its profile. The card in the chat opens the profile when you want it.
+- 261b45e: Mac and iPhone chats show the full original reply inline, including replies previously hidden behind Work record. Delivery status stays separate.
+  
+  When a slow chat reply times out, the backup model can wait briefly for the previous request to close and answer your original message without asking you to retry.
+- a1b95db: The Task Force card shows recent PR updates and lets you filter to active work. When several watched repositories share a PR number, Wolfpack uses the repository name or GitHub link to match updates. Its scorecard shows assignment counts from a Linear snapshot or the latest completed Task Force report.
+- 2143374: Workshop shows “Waiting for merge” when a reported fix names an unmerged pull request. Once the merge is recorded, only later occurrences count toward reopening the problem.
+
 ## 0.6.0
 
 ### Minor Changes

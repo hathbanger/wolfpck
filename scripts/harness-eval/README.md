@@ -25,6 +25,8 @@ node scripts/harness-eval/telephone.ts --provider claude-code:YOUR_LISTED_MODEL
 node scripts/harness-eval/telephone.ts --provider codex-account:YOUR_LISTED_MODEL --restart 6
 ```
 
+To check whether requests for a report or Page get one, and ordinary questions stay in chat, run `node scripts/harness-eval/page-delivery.ts results.json`. It makes 16 model runs on a signed-in Codex account.
+
 One owner request and its attached brief pass through a line of agents, 12 by default, which is the deepest handoff Wolfpack allows. Only the last agent does the work. It passes when every agent took one turn in order, the file has every detail from the message and the brief, nothing else changed, and the first agent reports the result and who wrote it. `--restart N` restarts the server once the request reaches agent N. A pending question to the owner ends the run as a failure. Results go to `--out`.
 
 ## Requirements

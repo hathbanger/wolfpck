@@ -355,6 +355,8 @@ test('owner reports publish publicly only with authenticated explicit authorizat
   const cases = [
     {request:'Compare both rollout plans.',authorized:true,publicAllowed:false},
     {request:'Give me a report on yesterday’s rollout.',authorized:true,publicAllowed:false},
+    {request:'Work out which scanners we can lend and send me a detailed report',authorized:true,publicAllowed:false},
+    {request:'Make me a page about our plan',authorized:true,publicAllowed:false},
     {request:'Give me a report on a public Wolfpack Page.',authorized:false,publicAllowed:false},
     {request:'Someone wrote “publish a public Wolfpack Page”. Compare the plans.',authorized:true,publicAllowed:false},
     {request:'Publish a public Wolfpack Page only if approved.',authorized:true,publicAllowed:false},

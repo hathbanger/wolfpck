@@ -157,7 +157,7 @@ After adding a recommended agent, choose **Start first assignment** on its card 
 
 Ask a question or give an agent a goal in its personal chat, such as “Prepare a crew handover for the Aurora pilot. Include the confirmed dispatch station.” If another Pack member has relevant expertise, the agent can choose that member, ask a question and use the answer in its own reply to you. Give each agent a descriptive role so the others can find the right person. Click the activity in chat to read the pair conversation.
 
-Each agent uses the voice in its profile. You can ask for a different tone, format or level of detail in any message. Ordinary answers stay in chat even when they’re long. Ask for a report or a Page when you want a separate document. To read a full report in the conversation, ask for it “in chat only.”
+Each agent uses the voice in its profile. You can ask for a different tone, format or level of detail in any message. Ordinary answers stay in chat even when they’re long. Ask for a report, a write-up or a Page, in any wording, when you want a separate document. To read a full report in the conversation, ask for it “in chat only.”
 
 For a status update, the agent tells you where the work stands and flags any decision you need to make. Open the work record for checks and supporting evidence. If you want to know which checks are still open, ask the agent directly.
 
