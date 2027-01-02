@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { createGroupThread, setGroupArchived } from '../runtime/group-room.ts'
 import { Pack } from '../runtime/store.ts'
 import { dashboardTaskForce } from '../runtime/task-force.ts'
 
@@ -200,6 +201,111 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
       'failed',
       'a policy without a head cannot erase a failed check',
     )
+
+    // Live task_public_updates populate per-PR lastActivity and recent PR movement feed.
+    const liveTask = pack.task(root, patchId, patchThread, 'Fix #51', 'running')
+    pack.run(
+      `insert into task_public_updates(task,at,text) values(?,?,?)`,
+      liveTask,
+      now + 1000,
+      'Patch reproduced the Agent app contract failure on #51 and is rerunning the gate.',
+    )
+    pack.run(
+      `insert into task_public_updates(task,at,text) values(?,?,?)`,
+      req,
+      now + 500,
+      'Unrelated update mentioning #99999 should not attach to any lane.',
+    )
+    const v4 = dashboardTaskForce(pack)
+    assert.equal(v4.funnel.active, 1)
+    assert.equal(v4.activity.length, 1)
+    assert.equal(v4.activity[0]?.prNumber, 51)
+    assert.equal(v4.activity[0]?.wolf, 'Patch')
+    assert.equal(v4.funnel.lanes.find((row) => row.number === 51)?.lastActivity?.active, true)
+    assert.equal(v4.funnel.lanes.find((row) => row.number === 50)?.lastActivity, null)
+
+    // PR numbers are unique only within a repository.
+    const other = randomUUID()
+    insertWatch(other, patchId, 9051, { title: 'The other repository' })
+    pack.run(
+      "update github_watches set repository='acme/tools',number=51,url='https://github.com/acme/tools/pull/51' where id=?",
+      other,
+    )
+    assert.equal(dashboardTaskForce(pack).activity.length, 0)
+    pack.run(
+      'insert into task_public_updates(task,at,text) values(?,?,?)',
+      liveTask,
+      now + 2000,
+      'Working on ACME/tools#51 and acme/shops#51',
+    )
+    pack.run(
+      'insert into task_public_updates(task,at,text) values(?,?,?)',
+      liveTask,
+      now + 3000,
+      'Retesting https://github.com/acme/tools/pull/51',
+    )
+    pack.run(
+      'insert into task_public_updates(task,at,text) values(?,?,?)',
+      liveTask,
+      now + 4000,
+      'Different project entirely/elsewhere#50',
+    )
+    const multi = dashboardTaskForce(pack)
+    assert.deepEqual(
+      multi.activity.map((item) => item.prUrl),
+      [
+        'https://github.com/acme/tools/pull/51',
+        'https://github.com/acme/tools/pull/51',
+        'https://github.com/acme/shops/pull/51',
+      ],
+    )
+    assert.equal(new Set(multi.activity.map((item) => item.id)).size, 3)
+    assert.equal(multi.funnel.active, 2)
+    assert.match(multi.funnel.lanes.find((lane) => lane.id === other)!.lastActivity!.text, /^Retesting/)
+    const group = createGroupThread(pack, [memberId, patchId], 'PR discussion')
+    const groupTask = pack.task(root, patchId, group, 'Follow up', 'completed')
+    pack.run('insert into task_public_updates(task,at,text) values(?,?,?)', groupTask, now + 5000, 'Discussed PR #50')
+    assert.equal(dashboardTaskForce(pack).activity.length, 4)
+    setGroupArchived(pack, group, true)
+    assert.deepEqual(dashboardTaskForce(pack).activity, multi.activity)
+    setGroupArchived(pack, group, false)
+    assert.equal(dashboardTaskForce(pack).activity.length, 4)
+
+    // Only the matching lap can report assignments. Generic issue counts and other tasks are unrelated.
+    const update = (task: string, text: string) =>
+      pack.run('insert into task_public_updates(task,at,text) values(?,?,?)', task, now + 6000, text)
+    update(req, 'The backlog has 96 open GitHub issues.')
+    update(req, 'Could not verify 28 open DEMO issues assigned to Blake.')
+    update(liveTask, 'Verified 41 unique open DEMO issues assigned to someone else.')
+    assert.equal(dashboardTaskForce(pack).scorecard.linear, null)
+    // Linear scorecard falls back to the assigned count, then prefers task-force-linear.json.
+    pack.run(
+      `insert into task_public_updates(task,at,text) values(?,?,?)`,
+      req,
+      now + 2000,
+      'Verified 12 unique open DEMO issues assigned to Blake.',
+    )
+    assert.equal(dashboardTaskForce(pack).scorecard.linear?.assignedOpen, 12)
+    assert.equal(dashboardTaskForce(pack).scorecard.linear?.closed7d, 0)
+    assert.equal(dashboardTaskForce(pack).scorecard.linear?.reportedProject, 'DEMO')
+    pack.run("update tasks set state='running' where id=?", req)
+    assert.equal(dashboardTaskForce(pack).scorecard.linear, null)
+    pack.run("update tasks set state='completed' where id=?", req)
+    writeFileSync(join(pack.dir, 'task-force-linear.json'), JSON.stringify({ assignedOpen: 9, updatedAt: now }))
+    assert.equal(dashboardTaskForce(pack).scorecard.linear?.assignedOpen, 12)
+    writeFileSync(
+      join(pack.dir, 'task-force-linear.json'),
+      JSON.stringify({
+        assignedOpen: 11,
+        closed7d: 4,
+        recentClosed: ['DEMO-939', 'DEMO-904', 'DEMO-929', 'DEMO-905'],
+        updatedAt: now + 3000,
+      }),
+    )
+    const v5 = dashboardTaskForce(pack)
+    assert.equal(v5.scorecard.linear?.assignedOpen, 11)
+    assert.equal(v5.scorecard.linear?.closed7d, 4)
+    assert.deepEqual(v5.scorecard.linear?.recentClosed, ['DEMO-939', 'DEMO-904', 'DEMO-929', 'DEMO-905'])
   } finally {
     pack.db.close()
     rmSync(dir, { recursive: true, force: true })

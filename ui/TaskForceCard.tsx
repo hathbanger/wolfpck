@@ -34,6 +34,16 @@ function formatCountdown(nextAt: number | null) {
   return rem > 0 ? `Next in ${hours}h ${rem}m` : `Next in ${hours}h`
 }
 
+function formatAgo(at: number) {
+  const diffSec = Math.max(0, Math.round((Date.now() - at) / 1000))
+  if (diffSec < 60) return 'just now'
+  const mins = Math.round(diffSec / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.round(hours / 24)}d ago`
+}
+
 export function TaskForceCard({
   pack,
   data,
@@ -47,17 +57,29 @@ export function TaskForceCard({
 }) {
   const [busy, setBusy] = useState<'run' | 'toggle' | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [filter, setFilter] = useState<TaskForceBucket | 'all'>('all')
+  const [filter, setFilter] = useState<TaskForceBucket | 'all' | 'active'>('all')
   const [showAll, setShowAll] = useState(false)
-  const { routine, funnel, queue, scorecard, squad = [], laps = [] } = data
+  const { routine, funnel, activity = [], queue, scorecard, squad = [], laps = [] } = data
 
   if (!routine && funnel.total === 0 && queue.length === 0) return null
 
   const countdown = routine && !routine.paused ? formatCountdown(routine.nextAt) : null
   const buckets = funnel.buckets
-  const activeFilter = filter !== 'all' && buckets && (buckets[filter] ?? 0) === 0 ? 'all' : filter
+  const activeCount = funnel.active ?? 0
+  const activeFilter =
+    filter === 'active'
+      ? activeCount === 0
+        ? 'all'
+        : 'active'
+      : filter !== 'all' && buckets && (buckets[filter] ?? 0) === 0
+        ? 'all'
+        : filter
   const filteredLanes =
-    activeFilter === 'all' ? funnel.lanes : funnel.lanes.filter((lane) => lane.bucket === activeFilter)
+    activeFilter === 'all'
+      ? funnel.lanes
+      : activeFilter === 'active'
+        ? funnel.lanes.filter((lane) => lane.lastActivity?.active)
+        : funnel.lanes.filter((lane) => lane.bucket === activeFilter)
   const visibleLanes = showAll ? filteredLanes : filteredLanes.slice(0, DEFAULT_VISIBLE_LANES)
   const hiddenCount = filteredLanes.length - visibleLanes.length
 
@@ -166,6 +188,24 @@ export function TaskForceCard({
                 <span>All</span>
                 <small>{funnel.total}</small>
               </button>
+              {activeCount > 0 && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeFilter === 'active'}
+                  className="tf-tab"
+                  data-tone="ready"
+                  data-active={activeFilter === 'active' ? 'true' : undefined}
+                  onClick={() => {
+                    setFilter(activeFilter === 'active' ? 'all' : 'active')
+                    setShowAll(false)
+                  }}
+                >
+                  <i aria-hidden="true" />
+                  <span>Active</span>
+                  <small>{activeCount}</small>
+                </button>
+              )}
               {BUCKET_META.filter(({ key }) => (buckets?.[key] ?? 0) > 0).map(({ key, label, tone }) => {
                 const selected = activeFilter === key
                 return (
@@ -193,19 +233,29 @@ export function TaskForceCard({
               {visibleLanes.map((lane) => (
                 <li key={lane.id} data-state={lane.state}>
                   <button type="button" className="tf-lane-row" onClick={() => openExternal(lane.url)}>
-                    <span className="tf-lane-main">
-                      <i aria-hidden="true" />
-                      <strong>#{lane.number}</strong>
-                      <span className="tf-lane-title">{lane.title}</span>
-                      {lane.base && <span className="tf-lane-base">{lane.base}</span>}
-                    </span>
-                    <span className="tf-lane-meta">
-                      <span className="tf-lane-owner">{lane.owner}</span>
-                      <span className="tf-lane-detail" data-state={lane.state}>
-                        {lane.detail}
+                    <span className="tf-lane-top">
+                      <span className="tf-lane-main">
+                        <i aria-hidden="true" />
+                        <strong>#{lane.number}</strong>
+                        <span className="tf-lane-title">{lane.title}</span>
+                        {lane.base && <span className="tf-lane-base">{lane.base}</span>}
                       </span>
-                      <ArrowUpRight size={13} aria-hidden="true" />
+                      <span className="tf-lane-meta">
+                        <span className="tf-lane-owner">{lane.owner}</span>
+                        <span className="tf-lane-detail" data-state={lane.state}>
+                          {lane.detail}
+                        </span>
+                        <ArrowUpRight size={13} aria-hidden="true" />
+                      </span>
                     </span>
+                    {lane.lastActivity && (
+                      <span className="tf-lane-activity" data-active={lane.lastActivity.active ? 'true' : undefined}>
+                        <i aria-hidden="true" />
+                        <strong>{lane.lastActivity.wolf}</strong>
+                        <span>{formatAgo(lane.lastActivity.at)}</span>
+                        <span className="tf-lane-activity-text">{lane.lastActivity.text}</span>
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
@@ -218,6 +268,31 @@ export function TaskForceCard({
           </>
         )}
       </div>
+
+      {activity.length > 0 && (
+        <div className="tf-activity" aria-label="Recent PR movement">
+          <div className="tf-activity-head">
+            <span>Recent PR movement</span>
+            <small>
+              {activity.length} {activity.length === 1 ? 'update' : 'updates'} · 24h
+            </small>
+          </div>
+          <ul className="tf-activity-list">
+            {activity.map((item) => (
+              <li key={item.id}>
+                <button type="button" className="tf-activity-row" onClick={() => openExternal(item.prUrl)}>
+                  <span className="tf-activity-meta">
+                    <strong>{item.wolf}</strong>
+                    <span className="tf-activity-pr">#{item.prNumber}</span>
+                    <small>{formatAgo(item.at)}</small>
+                  </span>
+                  <span className="tf-activity-text">{item.text}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="tf-queue">
         <div className="tf-queue-head">
@@ -251,7 +326,32 @@ export function TaskForceCard({
         )}
       </div>
       {scorecard && (
-        <div className="tf-scorecard" aria-label="Autonomy scorecard">
+        <div
+          className="tf-scorecard"
+          data-linear={scorecard.linear ? 'true' : undefined}
+          aria-label="Autonomy scorecard"
+        >
+          {scorecard.linear && (
+            <div className="tf-metric" data-celebrate={scorecard.linear.closed7d > 0 ? 'true' : undefined}>
+              <small>
+                {scorecard.linear.reportedProject ? `${scorecard.linear.reportedProject} assigned` : 'Linear assigned'}
+              </small>
+              <strong>{scorecard.linear.assignedOpen.toLocaleString()}</strong>
+              {scorecard.linear.updatedAt != null && (
+                <span className="tf-metric-sub">
+                  {scorecard.linear.reportedProject ? 'Reported' : 'Updated'} {formatAgo(scorecard.linear.updatedAt)}
+                </span>
+              )}
+              {scorecard.linear.closed7d > 0 && (
+                <span className="tf-metric-sub tf-metric-win">
+                  {scorecard.linear.closed7d} closed · 7d
+                  {scorecard.linear.recentClosed.length > 0
+                    ? ` · ${scorecard.linear.recentClosed.slice(0, 3).join(', ')}`
+                    : ''}
+                </span>
+              )}
+            </div>
+          )}
           <div className="tf-metric">
             <small>Merged PRs · 7d</small>
             <strong>{scorecard.merged7d.toLocaleString()}</strong>

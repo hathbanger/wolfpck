@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { requiredAtObservation, requiredEntries, requirementMet } from './apps/required-checks.ts'
 import { failedCheck } from './apps/pr-observation.ts'
+import { archivedThreadIds, quietWatchCheck } from './task-visibility.ts'
 import type { Pack } from './store.ts'
 import { githubItemLink } from './toolkit/evidence-url.ts'
 
@@ -18,6 +21,23 @@ export interface TaskForceRoutine {
   runs: number
 }
 
+export interface TaskForceLaneActivity {
+  wolf: string
+  text: string
+  at: number
+  active: boolean
+}
+
+export interface TaskForceActivityItem {
+  id: string
+  prNumber: number
+  prUrl: string
+  wolf: string
+  text: string
+  at: number
+  state: string
+}
+
 export interface TaskForceLane {
   id: string
   number: number
@@ -31,6 +51,7 @@ export interface TaskForceLane {
   detail: string
   threads: number
   isDraft: boolean
+  lastActivity: TaskForceLaneActivity | null
 }
 
 export interface TaskForceQueueItem {
@@ -61,11 +82,20 @@ export interface TaskForceLap {
   thread: string
 }
 
+export interface TaskForceLinearSnapshot {
+  reportedProject?: string
+  assignedOpen: number
+  closed7d: number
+  recentClosed: string[]
+  updatedAt: number | null
+}
+
 export interface TaskForceScorecard {
   merged7d: number
   activeWolves: number
   playbooks: number
   latestPlaybook: string | null
+  linear: TaskForceLinearSnapshot | null
 }
 
 export interface TaskForceSnapshot {
@@ -75,9 +105,11 @@ export interface TaskForceSnapshot {
     ready: number
     moving: number
     blocked: number
+    active: number
     buckets: Record<TaskForceBucket, number>
     lanes: TaskForceLane[]
   }
+  activity: TaskForceActivityItem[]
   queue: TaskForceQueueItem[]
   scorecard: TaskForceScorecard
   squad: TaskForceSquadMember[]
@@ -85,6 +117,12 @@ export interface TaskForceSnapshot {
 }
 
 const MAX_QUEUE = 5
+const MAX_ACTIVITY = 6
+const ACTIVE_WINDOW_MS = 2 * 60 * 60_000
+const ACTIVITY_LOOKBACK_MS = 24 * 60 * 60_000
+// A bare #number must identify a single watched PR across the Pack.
+const PR_REF_RE =
+  /(?<![\w./-])(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/|(?:([\w.-]+\/[\w.-]+))?#)([1-9]\d*)\b/gi
 
 const BUCKET_ORDER: Record<TaskForceBucket, number> = {
   ready: 0,
@@ -256,7 +294,61 @@ function readTaskForceRoutine(p: Pick<Pack, 'rows'>): TaskForceRoutine | null {
   }
 }
 
-export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
+const OPEN_ISSUES_RE = /^Verified (\d+) (?:unique )?open ([A-Z][A-Z0-9]*|Linear) issues? assigned to \S/
+
+function readLinearSnapshot(p: Pack, routine: TaskForceRoutine | null): TaskForceLinearSnapshot | null {
+  let snapshot: TaskForceLinearSnapshot | null = null
+  const file = join(p.dir, 'task-force-linear.json')
+  if (existsSync(file)) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      if (Number.isSafeInteger(parsed?.assignedOpen) && parsed.assignedOpen >= 0) {
+        snapshot = {
+          assignedOpen: parsed.assignedOpen,
+          closed7d: Number.isSafeInteger(parsed.closed7d) && parsed.closed7d >= 0 ? parsed.closed7d : 0,
+          recentClosed: Array.isArray(parsed.recentClosed)
+            ? parsed.recentClosed.filter((item: unknown) => typeof item === 'string' && item.trim()).slice(0, 6)
+            : [],
+          updatedAt: Number.isSafeInteger(parsed.updatedAt) && parsed.updatedAt > 0 ? parsed.updatedAt : null,
+        }
+      }
+    } catch {
+      // A new snapshot may still be in the process of being written.
+    }
+  }
+
+  // Scope text reports to completed runs of the same routine as the controls.
+  // An issue count in ordinary chat does not identify a project or assignee.
+  if (!routine) return snapshot
+  const latest = p.rows(
+    `select u.text, u.at from chat_routine_ticks k
+     join tasks t on t.id = k.task
+     join task_public_updates u on u.task = t.id
+     where k.routine = ? and t.thread = ? and t.owner = ? and t.state = 'completed'
+       and u.at > ? and u.text like 'Verified %'
+     order by u.at desc, u.id desc
+     limit 20`,
+    routine.id,
+    routine.thread,
+    routine.member,
+    snapshot?.updatedAt ?? 0,
+  )
+  for (const row of latest) {
+    const m = OPEN_ISSUES_RE.exec(row.text)
+    if (m && Number.isSafeInteger(Number(m[1]))) {
+      return {
+        assignedOpen: Number(m[1]),
+        reportedProject: m[2],
+        closed7d: 0,
+        recentClosed: [],
+        updatedAt: row.at,
+      }
+    }
+  }
+  return snapshot
+}
+
+export function dashboardTaskForce(p: Pack): TaskForceSnapshot {
   const routine = readTaskForceRoutine(p)
 
   // Match watchObservation's generation and freshness checks in one query for the whole Pack.
@@ -316,6 +408,7 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
       detail,
       threads,
       isDraft: snap.isDraft === true || snap.draft === true,
+      lastActivity: null,
     })
 
     if (needsHuman && queue.length < MAX_QUEUE) {
@@ -389,6 +482,70 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
         }))
     : []
 
+  const laneByNumber = new Map<number, TaskForceLane | null>()
+  const laneByRef = new Map<string, TaskForceLane>()
+  for (const lane of allLanes) {
+    laneByNumber.set(lane.number, laneByNumber.has(lane.number) ? null : lane)
+    laneByRef.set(`${lane.repo}#${lane.number}`, lane)
+  }
+
+  const now = Date.now()
+  const updateRows = allLanes.length
+    ? p.rows(
+        `select u.id, u.at, u.text, t.state, a.name wolf
+     from task_public_updates u
+     join tasks t on t.id = u.task
+     join roster_agents a on a.id = t.owner
+     where u.at >= ?
+       and t.thread in (select id from active_threads)
+       and t.thread not in (select value from json_each(?))
+       and not ${quietWatchCheck}
+     order by u.at desc, u.id desc
+     limit 200`,
+        now - ACTIVITY_LOOKBACK_MS,
+        JSON.stringify([...archivedThreadIds(p)]),
+      )
+    : []
+
+  const activity: TaskForceActivityItem[] = []
+  for (const row of updateRows) {
+    const text = typeof row.text === 'string' ? row.text.trim().replace(/\s+/g, ' ') : ''
+    if (!text) continue
+    const wolf = typeof row.wolf === 'string' && row.wolf.trim() ? row.wolf.trim() : 'Wolf'
+    const at = Number(row.at ?? 0)
+    const state = String(row.state ?? '')
+    const isRunning = state === 'running' || state === 'queued' || state === 'waiting_for_teammate'
+    const seenInRow = new Set<string>()
+    for (const match of text.matchAll(PR_REF_RE)) {
+      const repo = (match[1] ?? match[2])?.toLowerCase()
+      const prNum = Number(match[3])
+      const lane = repo ? laneByRef.get(`${repo}#${prNum}`) : laneByNumber.get(prNum)
+      if (!lane || seenInRow.has(lane.id)) continue
+      seenInRow.add(lane.id)
+      const shortText = text.length > 160 ? `${text.slice(0, 159)}…` : text
+      if (!lane.lastActivity) {
+        lane.lastActivity = {
+          wolf,
+          text: shortText,
+          at,
+          active: isRunning || now - at <= ACTIVE_WINDOW_MS,
+        }
+      }
+      if (activity.length < MAX_ACTIVITY) {
+        activity.push({
+          id: `${row.id}-${lane.id}`,
+          prNumber: prNum,
+          prUrl: lane.url,
+          wolf,
+          text: shortText,
+          at,
+          state,
+        })
+      }
+    }
+  }
+
+  const activeCount = allLanes.filter((lane) => lane.lastActivity?.active).length
   allLanes.sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] || b.number - a.number)
 
   return {
@@ -398,15 +555,18 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
       ready,
       moving,
       blocked,
+      active: activeCount,
       buckets,
       lanes: allLanes,
     },
+    activity,
     queue,
     scorecard: {
       merged7d: Number(mergedRow?.n ?? 0),
       activeWolves,
       playbooks: pubRows.length,
       latestPlaybook: pubRows[0]?.name ? String(pubRows[0].name) : null,
+      linear: readLinearSnapshot(p, routine),
     },
     squad,
     laps,
