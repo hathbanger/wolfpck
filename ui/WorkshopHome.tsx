@@ -639,6 +639,7 @@ export function WorkshopHome({
               )}
               {slips.map((slip) => {
                 const mine = slip.stage === 'you' && !slip.busy
+                const waiting = slip.stage === 'waiting' && !slip.busy
                 const who = slip.stage === 'engineer' ? 'The engineer' : 'The Workshop'
                 return (
                   <li key={slip.id} data-stage={mine ? 'you' : slip.stage}>
@@ -649,7 +650,9 @@ export function WorkshopHome({
                         {slip.tried > 0 && ` · ${slip.tried === 1 ? '1 fix' : `${slip.tried} fixes`} tried`}
                       </small>
                     </span>
-                    <em>{mine ? 'Needs you' : slip.busy ? `${who} is on it` : 'Starting'}</em>
+                    <em>
+                      {waiting ? 'Waiting for merge' : mine ? 'Needs you' : slip.busy ? `${who} is on it` : 'Starting'}
+                    </em>
                     {(slip.trail?.length ?? 0) > 0 && (
                       <ol className="shop-trail" aria-label={`Steps so far for ${slip.headline}`}>
                         {slip.trail!.map((step, i) => {

@@ -497,6 +497,75 @@ test('a problem that was fixed and checked leaves the page until it happens agai
   assert.equal(home(w, [p], center).slips[0].count, '3 times since the last fix')
 })
 
+test('a fix with an open PR waits for merge instead of escalating to the owner, and resets from merge time', async (t) => {
+  const { p, w, center, rivet, rivetThread } = shop(t)
+  installPermissionCases(w)
+  const { thread } = workshopIdentity(w)!
+  const now = Date.now()
+  const finishedAt = now - 2 * day
+  const mergedAt = now - day
+  let n = 0
+  const block = (resource: string, created: number) => {
+    const task = w.message(thread, 'Permission case')
+    w.run("update tasks set state='completed' where id=?", task)
+    w.run(
+      `insert into workshop_permission_cases(id,source_pack,source_task,source_thread,source_member,source_root,authority,mode,original,request,task,created,target_resource)
+      values(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      randomUUID(),
+      p.id,
+      'source-' + n++,
+      rivetThread,
+      rivet,
+      'root',
+      'requester',
+      'repair',
+      'x',
+      'Rivet was refused.',
+      task,
+      created,
+      resource,
+    )
+  }
+  for (let i = 0; i < 4; i++) block('team.consult', now - 3 * day)
+  const [slip] = home(w, [p], center).slips
+  const key = randomUUID()
+  await workshopAct(w, [p], center, { do: 'slip', id: slip.id }, key, never, now - 3 * day)
+  center.run(
+    'update howl_actions set state=?,finished=?,result=? where id=?',
+    'done',
+    finishedAt,
+    'Reproduced and verified [the existing fix](https://github.com/acme/shops/pull/1603); still unmerged.',
+    key,
+  )
+
+  const [waiting] = home(w, [p], center).slips
+  assert.equal(waiting.stage, 'waiting')
+  assert.deepEqual(waiting.waitingOn, ['acme/shops#1603'])
+  assert.equal(waiting.count, '4 times this week', 'an unmerged PR does not reset the slip counter')
+  assert.deepEqual(await recoverWorkshop(w, [p], center, never, now), [], 'waiting on a PR does not notify the owner')
+  assert.equal(
+    w.rows('select 1 from workshop_repeat_blocks').length,
+    1,
+    'waiting on a PR does not open a duplicate fix',
+  )
+
+  // Failures between PR creation and merge are covered once the PR merges.
+  for (let i = 0; i < 2; i++) block('team.consult', finishedAt + 3_600_000)
+  p.run(
+    `insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at)
+    values('w1',?,?,'acme/shops',1603,'https://github.com/acme/shops/pull/1603','[]',?,'finished',?,?)`,
+    rivet,
+    rivetThread,
+    JSON.stringify({ state: 'MERGED' }),
+    mergedAt,
+    mergedAt,
+  )
+  assert.deepEqual(home(w, [p], center).slips, [], 'merging the PR clears pre-merge occurrences')
+
+  for (let i = 0; i < 3; i++) block('team.consult', mergedAt + 1000)
+  assert.equal(home(w, [p], center).slips[0].count, '3 times since the last fix')
+})
+
 test('a failing habit is fixed without a press, goes to the engineer if it fails again, and only then reaches the owner', async (t) => {
   const { p, w, center } = shop(t)
   habit(w, p.id, 'ask-one-question', ['applied', 'failed', 'failed'], 'pack')
