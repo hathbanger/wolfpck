@@ -62,7 +62,7 @@ const scopedSpecs = new Map(
 )
 export const toolFind = 'tools.find', toolCall = 'tools.call'
 // Native chats register tool schemas when a provider thread starts.
-export const toolSurface = 'discovery-10'
+export const toolSurface = 'discovery-11'
 export const toolFindInput = z.strictObject({
   query: z.string().trim().max(300).optional().describe('What you need to do, in plain words. Leave out to list every tool on this turn.'),
   tools: z.array(z.string().max(80)).max(8).optional().describe('Exact tool ids to return with full inputs.'),
@@ -85,7 +85,7 @@ export const coreTools = new Set<string>([
   'source.read', 'code.inspect', 'knowledge.search', 'project.context', 'assignment.brief',
   'toolkit.list', 'toolkit.check', 'team.consult', 'team.ask_owner', 'team.leave_message',
   'memory.search', 'memory.write', 'pack.query', 'pack.schema', 'sessions.inspect', 'skills.read',
-  'routine.chat', 'work.watch', 'work.proof', 'work.brief',
+  'routine.chat', 'work.watch', 'work.proof', 'work.brief', 'work.side',
 ])
 const contextTools = new Set<string>(['telegram.guest_access', 'runbook.report', 'apps.author'])
 const extensionDirect = (id: string) => { const e = extensionTool(id)?.spec; return !!(e?.direct || e?.context) }

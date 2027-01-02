@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { Pack } from '../runtime/store.ts'
 import { access, agentPrincipal, invoke, toolkitCommand } from '../runtime/toolkit/host.ts'
 import { rememberReviewTarget } from '../runtime/pr-review-handoff.ts'
-import { accountToolkit, piToolkit } from '../runtime/toolkit/adapters.ts'
+import { accountToolkit, piToolkit, taskDirectTools } from '../runtime/toolkit/adapters.ts'
+import { catalog } from '../runtime/toolkit/contracts.ts'
 import { coreTools, dynamicTools, modelSchema, registered, sessionDynamicTools, toolCall, toolFind, toolSurface } from '../runtime/toolkit/native-wire.ts'
 import { recordThreadSurface, threadSurface } from '../runtime/model-usage.ts'
 import type { Principal } from '../runtime/toolkit/contracts.ts'
@@ -527,4 +528,13 @@ test('both provider adapters refresh grants in an existing tool session without 
   }
   const outcomes=p.rows('select outcome from kit_activity where tool=? order by rowid',resource).map(row=>row.outcome)
   assert.deepEqual(outcomes,['denied','denied','ok','ok','denied','denied'])
+})
+
+test('side sessions are offered directly in a main chat, whatever the request is about', () => {
+  const tools = Object.entries(catalog).map(([id, d]) => ({ id, d }))
+  for (const query of [undefined, 'Fix the failing check on the pull request', 'What is on my calendar?'])
+    assert.ok(taskDirectTools(tools as never, query).has('work.side'), String(query))
+  assert.ok(!taskDirectTools(tools.filter(({ id }) => id !== 'work.side') as never).has('work.side'))
+  const named = sessionDynamicTools({ tools: tools.map(({ id }) => ({ id })) }).map((tool) => tool.name)
+  assert.ok(named.includes('pack_work_side'))
 })

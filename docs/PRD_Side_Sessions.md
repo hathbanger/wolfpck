@@ -163,7 +163,7 @@ The commands are `sideList`, `sideRead` and `sideEnd`. Starting and writing use 
 
 ## Agent's tool
 
-One tool, `work.side`: start, list, read and message in the main chat, wait and return in a side session. Search, catch up and waiting for another job follow later. Short text; the shared tool list is within 49 bytes of its 85,000 byte limit, so it is found through search or offered only where it applies, and any text it needs comes out of older tools.
+The `work.side` tool is offered directly where the session allows it. The main chat can start, list, read and message side quests. A work quest can wait or return, and can request a managed check when enabled. The shared tool catalog keeps its existing size limit.
 
 ## Order
 

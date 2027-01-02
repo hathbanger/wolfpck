@@ -67,7 +67,7 @@ function available(p: Pack, c: Principal, onConsult?: () => void) {
 type Available = ReturnType<typeof available>
 
 const generalDirect = new Set(['assignment.brief', 'project.context', 'source.read', 'code.inspect',
-  'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof', 'profile.edit',
+  'computer.run', 'workspace.edit', 'team.consult', 'team.ask_owner', 'work.proof', 'work.side', 'profile.edit',
   'work.swarm_read', 'work.swarm_post', 'work.swarm_wait', 'workshop.permissions',
   // The instructions name skills and say to load them with this, so it cannot depend on the request's words.
   'skills.read'])
