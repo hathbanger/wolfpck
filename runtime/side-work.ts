@@ -12,7 +12,7 @@ import { unreadMessages } from './side-news.ts'
 import { IncompleteAccountTurn } from './account-errors.ts'
 import { owedAnswer } from './side-answered.ts'
 import { SideRefused } from './side-origin.ts'
-import { bringBack, closeReturned, dropReturn, noteStuck, refusedReturn } from './side-returns.ts'
+import { bringBack, closeReturned, dropReturn, lastRefusal, noteStuck, refusedReturn } from './side-returns.ts'
 import { reopenSide } from './side-reopen.ts'
 import { sideTitle } from './side-titles.ts'
 import {
@@ -36,6 +36,7 @@ import {
   metConditions,
   unopenedFiles,
   nothingComes,
+  own,
   progressMark,
   savedPulls,
   standingConditions,
@@ -66,6 +67,9 @@ export function setWait(
   asks = false,
 ) {
   if (side.stage !== 'open') throw new KitError('stale', 'This side session is ending. Finish with a return.')
+  // An explicit empty wait must not turn a temporarily unavailable reader into an owner question.
+  const review = asks && !wanted.length ? refusedReturn(p, side, task) : undefined
+  if (review?.unread && !review.retrySpent && !review.owner) wanted = [{ on: 'time', at: now + unreadFor }]
   // Somebody writing to it always wakes it.
   const conditions = armConditions(p, scopeOf(side), [
     ...wanted.filter((condition) => condition.on !== 'message'),
@@ -147,13 +151,14 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
     t.id,
     t.epoch,
   )[0]
+  const last = lastRefusal(p, side, t)
   if (!wait) {
+    const refused = last?.epoch === t.epoch ? last : undefined
     // It ended its step with neither a wait nor a return. Work it handed out can still finish.
     const unread = hasNews(p, side)
     // Its return was refused in this step, so it sleeps on what could change that.
-    const refused = refusedReturn(p, side, t)
     const asked = asksOwner(p, side)
-    const retry: WaitCondition[] = refused?.unread ? [{ on: 'time', at: now + unreadFor }] : []
+    const retry: WaitCondition[] = refused?.unread && !refused.retrySpent ? [{ on: 'time', at: now + unreadFor }] : []
     // It was told somebody else has the screen, the browser or the homebase, so that is what it waits for.
     const missed = missedTurns(
       side.thread,
@@ -200,6 +205,19 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   passFeedback(p, side.id, now)
   // A message is already there, and it may be the help.
   if (!wait.stuck || hasNews(p, side)) return
+  // After main help and the independent retry, keep the unresolved assessment as progress.
+  // Leave the quest open for new evidence without starting another loop or manufacturing an owner decision.
+  if (
+    last &&
+    !last.owner &&
+    !last.impossible &&
+    ((wait.tried && last.exhausted) || (last.unread && last.retrySpent)) &&
+    !(JSON.parse(wait.conditions) as ArmedCondition[]).some(own)
+  ) {
+    const gap = last.missing?.join(' ') || 'The report is saved but could not be verified.'
+    p.run('update side_waits set missing=? where id=?', gap, wait.id)
+    return
+  }
   // The main session had its turn on this, and so did the session itself. What is left is the owner.
   if (wait.tried) askOwner(p, side, wait, now)
   else p.run('update side_waits set help=? where id=?', noteStuck(p, side, wait.missing, now), wait.id)

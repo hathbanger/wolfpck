@@ -3,6 +3,7 @@ import { runRevoked, toolRevoked } from './side-calls.ts'
 import type { GoalCheck } from './side-goal.ts'
 import { chatMessage } from './side-origin.ts'
 import { currentWait, endedAs, followed, sideState, sideTask, type SideSession } from './side-sessions.ts'
+import type { Woken } from './side-waits.ts'
 import type { Pack } from './store.ts'
 import { KitError, type Row } from './toolkit/contracts.ts'
 
@@ -45,7 +46,20 @@ const revoked = (p: Pack, side: SideSession) =>
   p.rows(`select 1 from segments s where s.thread=? and ${runRevoked('s.id')} limit 1`, side.thread).length > 0
 
 /** What a report that did not close the session still lacked, and the step that wrote it. */
-type Refused = { missing?: string[]; unread?: true; impossible?: true; task: string; epoch: number; tries: number }
+type Refused = {
+  missing?: string[]
+  unread?: true
+  impossible?: true
+  owner?: true
+  task: string
+  epoch: number
+  tries: number
+  checked?: string
+  exhausted?: true
+  extraUsed?: true
+  retrySpent?: true
+  unchecked?: true
+}
 
 function save(
   p: Pack,
@@ -107,18 +121,68 @@ export function dropReturn(p: Pack, side: SideSession) {
   p.run('update side_sessions set met=null where id=? and closed is null', side.id)
 }
 
-const readings = 3
-/** The report that did not close the session, from this same step. */
-export function refusedReturn(p: Pack, side: SideSession, step: Row): Refused | undefined {
+export const ordinaryChecks = 3
+
+export function lastRefusal(p: Pack, side: SideSession, step: Row): Refused | undefined {
   const row = p.rows(
     "select body from side_returns where side=? and kind='progress' order by at desc,rowid desc limit 1",
     side.id,
   )[0]
   const refused = row && (JSON.parse(row.body).refused as Refused | undefined)
-  return refused?.task === step.id && refused?.epoch === step.epoch ? refused : undefined
+  if (!refused || refused.task !== step.id) return
+  if (refused.epoch === step.epoch) return refused
+  // A timer or the automatic try after main help carries the recovery budget forward. A real
+  // change (new message, access, PR state, etc.) starts a separate round.
+  const causes = p
+    .rows(
+      'select woken from side_waits where side=? and task=? and epoch>=? and woken is not null',
+      side.id,
+      step.id,
+      refused.epoch,
+    )
+    .flatMap((row) => JSON.parse(row.woken) as Woken[])
+  if (causes.length && causes.every(({ on }) => on === 'time' || on === 'alone')) return refused
 }
-export const checkedEnough = (p: Pack, side: SideSession, step: Row) =>
-  (refusedReturn(p, side, step)?.tries ?? 0) >= readings
+
+/** Only this step's verdict can decide what it should wait for. */
+export function refusedReturn(p: Pack, side: SideSession, step: Row) {
+  const prior = lastRefusal(p, side, step)
+  return prior?.epoch === step.epoch ? prior : undefined
+}
+
+// Reserve one extra check for evidence recorded after the ordinary checks. Receipt order works
+// even when timestamps tie. Rewording a report or citing another control call earns no extra check.
+export function beginReturn(p: Pack, side: SideSession, step: Row, report: SideReport) {
+  checkEvidence(p, side, report)
+  const prior = refusedReturn(p, side, step)
+  if (!prior || prior.tries < ordinaryChecks) return
+  if (
+    !prior.extraUsed &&
+    prior.checked &&
+    report.evidence?.length &&
+    p.rows(
+      `select 1 from side_calls c where c.side=? and c.tool!='work.side'
+      and c.invocation in (select value from json_each(?))
+      and c.rowid>(select rowid from side_calls where invocation=?) limit 1`,
+      side.id,
+      JSON.stringify(report.evidence),
+      prior.checked,
+    ).length
+  )
+    return
+
+  // Keep the latest submission as unchecked progress. The previous verdict still describes the gap.
+  const refused: Refused = {
+    ...prior,
+    unchecked: true,
+    ...(report.open?.some((item) => item.next === 'owner') && { owner: true }),
+  }
+  p.tx(() => save(p, side, 'progress', { ...report, refused }, Date.now()))
+  throw new KitError(
+    'limited',
+    'Saved as unverified. End the step. Do not repeat completed actions or ask the owner to resolve a check limit.',
+  )
+}
 
 /**
  * The side session's own return. One whose goal is met ends with its step. Any other is kept as progress for the main
@@ -131,6 +195,7 @@ export function returnSide(
   check: GoalCheck,
   step: Row,
   now = Date.now(),
+  checked?: string,
 ) {
   dropReturn(p, side)
   if ('met' in check && check.met) {
@@ -140,10 +205,17 @@ export function returnSide(
   }
   // It was asked to come back, so this is its report either way.
   if (side.stage === 'returning') return void save(p, side, 'return', report, now)
+  const prior = lastRefusal(p, side, step)
+  const tries = (prior && prior.epoch === step.epoch ? prior.tries : 0) + 1
   const refused: Refused = {
     task: step.id,
     epoch: step.epoch,
-    tries: (refusedReturn(p, side, step)?.tries ?? 0) + 1,
+    checked,
+    ...(report.open?.some((item) => item.next === 'owner') && { owner: true }),
+    tries,
+    ...((prior?.exhausted || tries >= ordinaryChecks) && { exhausted: true }),
+    ...((prior?.extraUsed || tries > ordinaryChecks) && { extraUsed: true }),
+    ...((prior?.retrySpent || (prior?.unread && prior.epoch !== step.epoch)) && { retrySpent: true }),
     ...('unread' in check
       ? { unread: true }
       : { missing: check.missing, ...(check.impossible && { impossible: true }) }),

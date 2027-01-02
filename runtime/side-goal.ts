@@ -12,31 +12,70 @@ import { whileReading } from './toolkit/slots.ts'
 // Checks a return before it closes the session: what the goal needs, against saved facts and the session's own receipts.
 
 const room = 60_000
-const clip = (text: string | null, length: number) =>
-  text && text.length > length ? text.slice(0, length) + '…' : text
+const recentRoom = 5000
+const minimumResult = 800
 
-function workOf(p: Pack, side: SideSession, report: SideReport): GoalWork {
+// Keep both ends of a long receipt. Count the escaped JSON, including separators, against the same budget.
+function excerpt(text: string | null, budget: number) {
+  if (!text || JSON.stringify(text).length <= budget) return text
+  let half = Math.floor(Math.min(text.length, budget) / 2)
+  while (half > 0) {
+    const part = text.slice(0, half) + '…[omitted]…' + text.slice(-half)
+    const size = JSON.stringify(part).length
+    if (size <= budget) return part
+    half = Math.floor((half * budget) / size)
+  }
+  return '…'
+}
+
+function history(p: Pack, side: SideSession, report: SideReport) {
   const named = new Set(report.evidence)
+  // Rank before limiting. A citation can refer to the first step of a long quest.
   const calls = p
     .rows(
-      `select c.* from side_calls c join kit_activity a on a.id=c.invocation
-        where c.side=? and c.tool!='work.side' and not (${runRevoked('a.run')} or ${toolRevoked('c.tool', 'a.member')})
-        order by c.at desc,c.rowid desc limit 60`,
+      `with chosen as (
+       select c.rowid n from side_calls c join kit_activity a on a.id=c.invocation
+       where c.side=? and c.tool!='work.side' and not (${runRevoked('a.run')} or ${toolRevoked('c.tool', 'a.member')})
+       order by c.invocation in (select value from json_each(?)) desc,c.at desc,c.rowid desc limit 60
+     )
+     select c.* from chosen join side_calls c on c.rowid=chosen.n order by c.at desc,c.rowid desc`,
       side.id,
+      JSON.stringify([...named]),
     )
     .map((call) => ({
       id: call.invocation as string,
       tool: call.tool as string,
       outcome: call.outcome as string,
       at: new Date(call.at).toISOString(),
-      input: clip(call.input, 600),
-      summary: call.summary,
-      result: clip(call.result, named.has(call.invocation) ? 4000 : 1000),
+      input: excerpt(call.input, 600),
+      summary: excerpt(call.summary, 300),
+      result: call.result as string | null,
     }))
-  // What it names as evidence and the latest results come first when there is not room for all of them.
-  const ordered = [...calls.filter(({ id }) => named.has(id)), ...calls.filter(({ id }) => !named.has(id))]
-  let used = 0
-  const kept = new Set(ordered.filter((call) => (used += JSON.stringify(call).length) <= room))
+
+  // Make as many receipts whole as possible, starting with the first citation. Hold back room for
+  // every other citation (at most 19) and for recent evidence that may contradict the report.
+  const cited = calls.filter((c) => named.has(c.id))
+  const lead = report.evidence?.[0]
+  const priority = (call: (typeof calls)[number]) => (call.id === lead ? -1 : (call.result?.length ?? 0))
+  cited.sort((a, b) => priority(a) - priority(b))
+  let left = room - 2
+  for (const call of cited) left -= JSON.stringify({ ...call, result: '' }).length + 1
+  for (const [i, call] of cited.entries()) {
+    const budget = left - recentRoom - minimumResult * (cited.length - i - 1)
+    call.result = excerpt(call.result, budget)
+    left -= JSON.stringify(call.result).length - 2
+  }
+  return calls
+    .filter((call) => {
+      if (named.has(call.id)) return true
+      call.result = excerpt(call.result, 1000)
+      left -= JSON.stringify(call).length + 1
+      return left >= 0
+    })
+    .reverse()
+}
+
+function workOf(p: Pack, side: SideSession, report: SideReport): GoalWork {
   return {
     goal: side.goal,
     asked: [...new Set([openedBy(p, sideTask(p, side)), sideTask(p, side)])]
@@ -44,7 +83,7 @@ function workOf(p: Pack, side: SideSession, report: SideReport): GoalWork {
       .filter(({ id }, at, all) => all.findIndex((one) => one.id === id) === at)
       .map(({ body }) => String(JSON.parse(body).text ?? '')),
     report,
-    calls: calls.filter((call) => kept.has(call)).reverse(),
+    calls: history(p, side, report),
     pulls: savedPulls(p, side),
   }
 }

@@ -7,7 +7,7 @@ import { holdChange } from '../side-calls.ts'
 import { sideSummaries } from '../side-prompt.ts'
 import { readSide } from '../side-read.ts'
 import { checkGoal } from '../side-goal.ts'
-import { bringBack, checkedEnough, checkEvidence, inheritSide, returnSide } from '../side-returns.ts'
+import { beginReturn, bringBack, checkEvidence, inheritSide, ordinaryChecks, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
 import { repairRunning, sideHolding } from '../side-holds.ts'
 import { githubItemLink } from './evidence-url.ts'
@@ -278,36 +278,58 @@ function fromMain(inv: InvokeState): [Row, string] {
   throw new KitError('failed', 'wait and return are for a side session. From here use start, list, read or message.')
 }
 
+// Tool calls can arrive together. A second report cannot spend the same remaining check.
+const checking = new Set<string>()
 async function returned(inv: InvokeState, side: SideSession): Promise<[Row, string]> {
+  if (checking.has(side.id)) throw new KitError('conflict', 'A report is already being checked. Wait for its result.')
+  checking.add(side.id)
+  try {
+    return await checkReturn(inv, side)
+  } finally {
+    checking.delete(side.id)
+  }
+}
+
+async function checkReturn(inv: InvokeState, side: SideSession): Promise<[Row, string]> {
   const { p, a } = inv
   const report = need(a.report, 'report')
-  checkEvidence(p, side, report)
   const step = sideTask(p, side)
-  if (checkedEnough(p, side, step))
-    throw new KitError(
-      'limited',
-      'Your report was checked three times in this step and the goal is not met. Set a wait for what is missing and end your step.',
-    )
+  inv.c.guard()
+  beginReturn(p, side, step, report)
   const check = await checkGoal(p, side, report, inv.signal)
   const refused = p.tx(() => {
     inv.c.guard()
     const now = sideById(p, side.id)!
     if (now.closed || now.goal !== side.goal)
       throw new KitError('stale', 'The goal changed while your report was checked. Read what is new and go on.')
-    return returnSide(p, now, report, check, step)
+    checkEvidence(p, now, report)
+    return returnSide(p, now, report, check, step, Date.now(), inv.key)
   })
   if (!refused) return [{ met: true }, 'Saved. End your step now; your main session gets this with its next turn.']
+  if (refused.unread && refused.retrySpent)
+    return [
+      { met: false },
+      'Verification is still unavailable. The report is saved as progress. End the step without repeating completed actions.',
+    ]
   if (refused.unread)
     return [
       { met: false },
       'Your report could not be checked now, so this side session stays open. Your report is kept. End your step: you wake in 15 minutes and can return again.',
     ]
+  const gap = { met: false, missing: refused.missing }
+  if (refused.tries >= ordinaryChecks && refused.extraUsed && !refused.impossible && !refused.owner)
+    return [
+      gap,
+      'Saved as unverified. End the step. Do not repeat completed actions or ask the owner to resolve a check limit.',
+    ]
   return [
-    { met: false, missing: refused.missing },
+    gap,
     'The goal is not met yet, so this side session stays open. Your report is kept for your main session as progress. ' +
       (refused.impossible
         ? 'It can no longer be met as it is: wait with no conditions, so your main session decides.'
-        : 'Do what is missing now if you can. Otherwise wait for what it depends on.'),
+        : refused.tries === ordinaryChecks && !refused.extraUsed
+          ? 'One final check is available only for new evidence. Cite the new result first. Do not repeat a completed action. Otherwise end the step or wait for a real dependency.'
+          : 'Do what is missing now if you can. Otherwise wait for what it depends on.'),
   ]
 }
 
@@ -331,7 +353,7 @@ async function fromSide(inv: InvokeState): Promise<[Row, string]> {
     return [
       { now: currentFacts(p, side) },
       !wanted.length
-        ? 'Saved. Your main session is asked to help. End your step now.'
+        ? 'Saved. End your step now. Your main session can see the outstanding work.'
         : stuck
           ? 'Nothing you wait for has changed in a while, so time alone no longer wakes you. Your main session is told what is missing. End your step now.'
           : 'Saved. Compare "now" with what you last read: if something you need already happened, go on instead. Otherwise end your step, and you sleep until a condition is met.',
