@@ -40,6 +40,31 @@ export interface TaskForceQueueItem {
   thread?: string
 }
 
+export interface TaskForceSquadMember {
+  id: string
+  name: string
+  thread: string | null
+  state: 'working' | 'queued' | 'idle'
+  running: number
+  queued: number
+  openPrs: number
+}
+
+export interface TaskForceLap {
+  slot: number
+  taskId: string
+  state: string
+  title: string
+  thread: string
+}
+
+export interface TaskForceScorecard {
+  merged7d: number
+  activeWolves: number
+  playbooks: number
+  latestPlaybook: string | null
+}
+
 export interface TaskForceSnapshot {
   routine: TaskForceRoutine | null
   funnel: {
@@ -50,6 +75,9 @@ export interface TaskForceSnapshot {
     lanes: TaskForceLane[]
   }
   queue: TaskForceQueueItem[]
+  scorecard: TaskForceScorecard
+  squad: TaskForceSquadMember[]
+  laps: TaskForceLap[]
 }
 
 const MAX_LANES = 10
@@ -159,7 +187,7 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
 
   // Match watchObservation's generation and freshness checks in one query for the whole Pack.
   const watchRows = p.rows(
-    `select w.id, w.url, w.snapshot, l.snapshot live, l.observed, a.name owner
+    `select w.id, w.member, w.url, w.snapshot, l.snapshot live, l.observed, a.name owner
      from github_watches w
      left join watch_live l on l.watch=w.id and l.generation=w.generation and l.observed>w.checked
      left join roster_agents a on a.id = w.member
@@ -169,6 +197,7 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
      order by coalesce(l.observed,w.checked) desc, w.number desc`,
   )
 
+  const byMember = new Map<string, Set<string>>()
   const seen = new Set<string>()
   const allLanes: TaskForceLane[] = []
   const queue: TaskForceQueueItem[] = []
@@ -178,7 +207,11 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
 
   for (const row of watchRows) {
     const link = githubItemLink(row.url)
-    if (link?.kind !== 'PR' || seen.has(link.url)) continue
+    if (link?.kind !== 'PR') continue
+    const urls = byMember.get(row.member) ?? new Set<string>()
+    urls.add(link.url)
+    byMember.set(row.member, urls)
+    if (seen.has(link.url)) continue
     seen.add(link.url)
     const baseline = safeJson(row.snapshot) ?? {}
     const snap = safeJson(row.live) ?? baseline
@@ -221,6 +254,65 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
     }
   }
 
+  const mergedCutoff = Date.now() - 7 * 86_400_000
+  const mergedRow = p.rows(
+    `select count(distinct url) n from github_watches
+     where status = 'finished'
+       and json_extract(snapshot, '$.kind') = 'pull_request'
+       and json_extract(snapshot, '$.state') = 'MERGED'
+       and checked >= ?`,
+    mergedCutoff,
+  )[0]
+  const pubRows = p.rows(`select name from memory_publications order by rowid desc`)
+  const squadRows = p.rows(
+    `select a.id, a.name,
+       (select h.id from app_threads h where h.owner = a.id and h.peer is null
+          and not exists (select 1 from groups g where g.id = h.id) limit 1) thread,
+       (select count(*) from tasks t where t.owner = a.id and t.state = 'running') running,
+       (select count(*) from tasks t where t.owner = a.id and t.state = 'queued') queued
+     from roster_agents a
+     order by a.name asc`,
+  )
+  const active = squadRows
+    .map((r) => {
+      const running = Number(r.running ?? 0)
+      const queued = Number(r.queued ?? 0)
+      const openPrs = byMember.get(r.id)?.size ?? 0
+      return {
+        id: String(r.id),
+        name: String(r.name),
+        thread: r.thread == null ? null : String(r.thread),
+        state: running > 0 ? ('working' as const) : queued > 0 ? ('queued' as const) : ('idle' as const),
+        running,
+        queued,
+        openPrs,
+      }
+    })
+    .filter((m) => m.running > 0 || m.queued > 0 || m.openPrs > 0)
+    .sort((a, b) => b.running - a.running || b.openPrs - a.openPrs || b.queued - a.queued)
+  const squad = active.slice(0, 8)
+  const activeWolves = active.filter((m) => m.running > 0 || m.openPrs > 0).length
+
+  const laps: TaskForceLap[] = routine
+    ? p
+        .rows(
+          `select k.slot, k.task taskId, t.state, t.display_title title, t.thread
+           from chat_routine_ticks k
+           join tasks t on t.id = k.task
+           where k.routine = ?
+           order by k.slot desc
+           limit 5`,
+          routine.id,
+        )
+        .map((r) => ({
+          slot: Number(r.slot),
+          taskId: String(r.taskId),
+          state: String(r.state),
+          title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : `Lap ${r.slot}`,
+          thread: String(r.thread),
+        }))
+    : []
+
   return {
     routine,
     funnel: {
@@ -231,5 +323,13 @@ export function dashboardTaskForce(p: Pick<Pack, 'rows'>): TaskForceSnapshot {
       lanes: allLanes,
     },
     queue,
+    scorecard: {
+      merged7d: Number(mergedRow?.n ?? 0),
+      activeWolves,
+      playbooks: pubRows.length,
+      latestPlaybook: pubRows[0]?.name ? String(pubRows[0].name) : null,
+    },
+    squad,
+    laps,
   }
 }

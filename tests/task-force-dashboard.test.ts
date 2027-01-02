@@ -81,12 +81,33 @@ test('dashboardTaskForce summarizes the Task Force routine, PR funnel, and human
     assert.equal(snap.funnel.lanes.find((lane) => lane.number === 41)?.state, 'ready')
     assert.equal(snap.funnel.lanes.find((lane) => lane.number === 49)?.state, 'moving')
 
+    // v2 scorecard, squad, and lap timeline
+    assert.equal(snap.scorecard.merged7d, 0)
+    assert.equal(snap.scorecard.activeWolves, 2)
+    assert.equal(snap.scorecard.playbooks, 0)
+    assert.equal(snap.squad.length, 2)
+    assert.equal(snap.squad.find((member) => member.id === memberId)?.openPrs, 7)
+    assert.equal(snap.laps.length, 1)
+    assert.equal(snap.laps[0]?.slot, 1)
+    assert.equal(snap.laps[0]?.state, 'completed')
+
     // A newer poll for this generation takes priority over the stored baseline.
     const live = JSON.stringify({ ...green, kind: 'pull_request', state: 'OPEN', review: 'CHANGES_REQUESTED' })
     pack.run("insert into watch_care(watch) values('w1')")
     pack.run("insert into watch_live select id,generation,?,? from github_watches where id='w1'", now + 1, live)
     const lane = () => dashboardTaskForce(pack).funnel.lanes.find((row) => row.number === 41)
     assert.equal(lane()?.detail, 'Changes requested')
+    pack.run(
+      "update watch_live set snapshot=? where watch='w1'",
+      JSON.stringify({ kind: 'pull_request', state: 'CLOSED' }),
+    )
+    const closed = dashboardTaskForce(pack)
+    assert.equal(closed.funnel.total, 8)
+    assert.equal(
+      closed.squad.find((member) => member.id === memberId)?.openPrs,
+      6,
+      'squad and lanes use the same live poll',
+    )
     pack.run("update watch_live set generation=generation+1 where watch='w1'")
     assert.equal(lane()?.state, 'ready')
 
