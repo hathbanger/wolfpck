@@ -11,7 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod'
 import { Engine } from '../runtime/engine.ts'
 import { connectedToolIds } from '../runtime/extensions/connected.ts'
-import { always, connections, decline, once, signedIn } from '../runtime/mcp-connections.ts'
+import { always, connections, decline, once, recordAlwaysAllowTool, signedIn } from '../runtime/mcp-connections.ts'
 import { answerStands, checkLessons, removeLesson, teach } from '../runtime/taught-lessons.ts'
 import { TaughtLessons } from '../runtime/taught-catch.ts'
 import { markOperatorSend } from '../runtime/operator-lane.ts'
@@ -28,6 +28,57 @@ import { BlockedAddress, capped, publicFetch, publicTarget } from '../server/pub
 const mcpUrl = 'https://mcp.example.test/mcp'
 const openUrl = 'https://open.example.test/mcp'
 const issuer = 'https://login.example.test'
+
+test('recordAlwaysAllowTool persists mcp_allowed immediately on button click only', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-eager-allow-'))
+  const pack = new Pack(dir, randomUUID(), 'Acme')
+  try {
+    const conn = randomUUID()
+    pack.run(
+      `insert into mcp_connections(id,url,name,namespace,state,tools,created) values(?,?,?,?,'connected',?,?)`,
+      conn,
+      'https://mcp.linear.app/mcp',
+      'Linear',
+      'linear',
+      JSON.stringify([{ name: 'PostComment', definition: 'def-hash-1' }]),
+      Date.now(),
+    )
+    const scope = { tool: `tool:${conn}:PostComment` }
+    assert.equal(recordAlwaysAllowTool(pack, scope, once, false), false)
+    assert.equal(recordAlwaysAllowTool(pack, scope, always, true), false)
+    assert.equal(pack.rows('select * from mcp_allowed').length, 0)
+    assert.equal(recordAlwaysAllowTool(pack, scope, always, false), true)
+    assert.deepEqual(
+      pack.rows('select connection, tool, definition from mcp_allowed').map((r) => ({ ...r })),
+      [{ connection: conn, tool: 'PostComment', definition: 'def-hash-1' }],
+    )
+  } finally {
+    pack.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('recordAlwaysAllowTool ignores missing tools', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-eager-allow-'))
+  const pack = new Pack(dir, randomUUID(), 'Acme')
+  try {
+    const conn = randomUUID()
+    pack.run(
+      `insert into mcp_connections(id,url,name,namespace,state,tools,created) values(?,?,?,?,'connected',?,?)`,
+      conn,
+      'https://mcp.linear.app/mcp',
+      'Linear',
+      'linear',
+      JSON.stringify([]),
+      Date.now(),
+    )
+    assert.equal(recordAlwaysAllowTool(pack, { tool: `tool:${conn}:PostComment` }, always, false), false)
+    assert.equal(pack.rows('select * from mcp_allowed').length, 0)
+  } finally {
+    pack.db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 async function serve(t: TestContext, handler: RequestListener) {
   const server = createServer(handler)

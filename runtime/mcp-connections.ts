@@ -452,6 +452,22 @@ export function connections(p: Pack) {
     }))
 }
 
+export function recordAlwaysAllowTool(p: Pack, scope: Record<string, unknown>, answer: string, typed: boolean) {
+  if (typed || answer !== always || typeof scope.tool !== 'string') return false
+  const parts = scope.tool.split(':')
+  if (parts.length < 3 || parts[0] !== 'tool') return false
+  const connection = parts[1]
+  const toolName = parts.slice(2).join(':')
+  if (!connection || !toolName) return false
+  const row = p.rows("select tools from mcp_connections where id=? and state='connected'", connection)[0]
+  if (!row || typeof row.tools !== 'string') return false
+  const tools = JSON.parse(row.tools) as Array<{ name?: string; definition?: string }>
+  const found = tools.find((entry) => entry.name === toolName && typeof entry.definition === 'string' && entry.definition)
+  if (!found?.definition) return false
+  p.run('insert or replace into mcp_allowed values(?,?,?,?)', connection, toolName, found.definition, Date.now())
+  return true
+}
+
 export async function disconnect(p: Pack, id: string, broker?: Broker) {
   p.tx(() => {
     p.run("update mcp_connections set state='disconnected' where id=?", id)

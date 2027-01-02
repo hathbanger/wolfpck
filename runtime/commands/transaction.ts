@@ -1,3 +1,4 @@
+import { recordAlwaysAllowTool } from '../mcp-connections.ts'
 import { checkMember, setCheckMember } from '../side-checks.ts'
 import { noteInstructed } from '../taught-stops.ts'
 import { byOwner, recordStop } from '../watch-stops.ts'
@@ -620,10 +621,14 @@ async function commitCommand(rt: RuntimeContext, p: Pack, action: string, a: Rec
           z.number().int().parse(a.version),
         )
         const answer = rt.str(a.answer, 2000)
-        if (JSON.parse(c.scope).assignmentQuestion) {
+        const scope = JSON.parse(c.scope)
+        if (scope.assignmentQuestion) {
           const signedIn = a.signedInOwner === true && a.operator === undefined
           p.answerAssignmentQuestion(c,answer,a.typed===true,{signedIn})
-          if (signedIn) pickedProposal(p,c,answer)
+          if (signedIn) {
+            recordAlwaysAllowTool(p, scope, answer, a.typed === true)
+            pickedProposal(p,c,answer)
+          }
           return
         }
         const behaviorDecision = JSON.parse(c.scope).behaviorDecision === true
