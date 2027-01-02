@@ -6,6 +6,8 @@ import type { Row } from '../toolkit/contracts.ts'
 import { log } from './skills.ts'
 import { workshopIdentity, workshopOf } from './workspace.ts'
 
+const ASSIGN_DEDUP_WINDOW = 24 * 3600000
+
 // A paused monitor or new observation must never hold an unrelated repair.
 export function engineeringOwnsRepair(
   source: Pack,
@@ -59,6 +61,26 @@ export function workshopEngineer(w: Pack) {
   })
 }
 
+// Always protect a live repair, including when a different incident resumes.
+// Only new handoffs also wait a day after the last assignment or replay.
+function duplicateRepair(w: Pack, incident: Row, signature: string, since: number | null) {
+  return w.rows(
+    `select 1 from dexter_engineering e
+    join dexter_watch_incidents prev on prev.id=e.incident
+    join tasks t on t.id=e.task
+    where prev.pack=? and prev.watch=? and e.signature=? and e.incident!=?
+    and t.state not in ('failed','cancelled') and (
+      (e.state='assigned' and t.state in ('queued','running')) or
+      (e.checked>=? and (e.state='assigned' or (e.state='verifying' and prev.resolved is null)))
+    ) limit 1`,
+    incident.pack,
+    incident.watch,
+    signature,
+    incident.id,
+    since,
+  ).length > 0
+}
+
 function assign(
   w: Pack,
   i: Row,
@@ -67,6 +89,7 @@ function assign(
   now: number,
   previous?: Row,
 ) {
+  if (duplicateRepair(w, i, care.signature, previous ? null : now - ASSIGN_DEDUP_WINDOW)) return
   const { owner, thread } = workshopEngineer(w)
   const facts = JSON.parse(i.facts)
   const input = [
@@ -324,6 +347,7 @@ export function reconcileWatchEngineering(w: Pack, p: Pack, now: number) {
         ticket.task,
       ).length
     ) {
+      if (duplicateRepair(w, i, ticket.signature, null)) continue
       w.retry(ticket.task)
       w.run(
         'update dexter_engineering set attempts=attempts+1,checked=? where incident=?',

@@ -23,13 +23,14 @@ export function sweepStaleWorkshopQueues(w: Pack, packs: Set<Pack>, now = Date.n
       left join dexter_replay_blockers b on b.incident=e.incident
       where (e.state='verifying' and b.incident is not null and (
           (i.resolved is null and e.checked<?) or (i.resolved<=? and e.checked<=?)))
-        or (e.state='assigned' and e.checked<? and t.state in ('completed','failed','cancelled')
-          and coalesce((select max(at) from events where task=t.id),e.checked)<?)`, cutoff, resolvedCutoff, resolvedCutoff, cutoff, cutoff)) {
+        or (e.state='assigned' and t.state in ('completed','failed','cancelled') and (
+          (i.resolved is null and e.checked<? and coalesce((select max(at) from events where task=t.id),e.checked)<?)
+          or (i.resolved<=? and e.checked<=? and coalesce((select max(at) from events where task=t.id),e.checked)<=?)))`, cutoff, resolvedCutoff, resolvedCutoff, cutoff, cutoff, resolvedCutoff, resolvedCutoff, resolvedCutoff)) {
       const source = [...packs].find(p => p.id === e.pack)
       if (!source) continue
       const watch = source.rows('select status,checked from github_watches where id=?', e.watch)[0]
       if (watch?.status === 'watching' || watch?.status === 'paused') continue
-      if (e.state === 'verifying' && e.resolved != null) {
+      if (e.resolved != null) {
         if (watch && watch.checked > resolvedCutoff) continue
         resolvedReplays++
       }

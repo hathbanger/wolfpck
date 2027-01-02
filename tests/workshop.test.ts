@@ -18,7 +18,7 @@ import { sessionAllows, type Row } from '../runtime/toolkit/contracts.ts'
 import { setBabysittingMonitor } from '../runtime/workshop/babysitting.ts'
 import { appsCommand } from '../runtime/apps/runtime.ts'
 import { createCouncil, openSession, startAssessment } from '../runtime/council.ts'
-import { workshopEngineer } from '../runtime/workshop/watch-engineering.ts'
+import { reconcileWatchEngineering, workshopEngineer } from '../runtime/workshop/watch-engineering.ts'
 import { setAutonomy, dispatchAutonomy } from '../runtime/workshop/autonomy.ts'
 import { sweepStaleWorkshopQueues } from '../runtime/workshop/janitor.ts'
 import { inboxUpdates, pendingNotifications, reviewUpdates } from '../runtime/pack-inbox.ts'
@@ -1314,6 +1314,53 @@ test('a blocked third repair raises one incident; a changed head or an ordinary 
   )
 })
 
+test('Gauge sends one assignment per watch and signature during the day, then allows a fresh attempt', t => {
+  const { pack, w, member, thread, system } = fixture(t)
+  const now = Date.now(), day = 24 * 3600000
+  const source = pack.message(thread, 'Investigate the failed checks.')
+  const watch = randomUUID()
+  pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',17,'private-url','[]','{}','watching',?,?)", watch, member, thread, now, now)
+  pack.run("insert into watch_care(watch,signature,attempts,task,disposition,next_work) values(?,'stable',4,?,'waiting',?)", watch, source, now)
+  const incident = () => {
+    const id = randomUUID(), task = w.message(system.thread, 'Review an incident.')
+    w.run("insert into improvement_reviews values(?,?,?,?,?,'{}',?,'engineering',?)", id, pack.id, 'babysitting/' + id, member, id, task, now)
+    w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,review) values(?,?,?,?,'1','{}',?,?)", id, pack.id, id, watch, now, id)
+    return id
+  }
+  const first = incident()
+  reconcileWatchEngineering(w, pack, now)
+  const handoff = w.one('select task from dexter_engineering where incident=?', first).task
+  const second = incident()
+  reconcileWatchEngineering(w, pack, now + 1)
+  assert.deepEqual(w.rows('select task from dexter_engineering').map(r => r.task), [handoff])
+  // The clock alone cannot free the slot while the original engineer is still working.
+  w.run("update tasks set state='running' where id=?", handoff)
+  reconcileWatchEngineering(w, pack, now + day + 1)
+  assert.equal(w.one('select count(*) n from dexter_engineering').n, 1)
+  w.run("update tasks set state='completed' where id=?", handoff)
+  w.run("update dexter_engineering set state='verifying',checked=? where incident=?", now + day + 2, first)
+  reconcileWatchEngineering(w, pack, now + day + 3)
+  assert.equal(w.one('select count(*) n from dexter_engineering').n, 1)
+  reconcileWatchEngineering(w, pack, now + 2 * day + 3)
+  const next = w.one('select task from dexter_engineering where incident=?', second).task
+  assert.notEqual(next, handoff)
+  // An old incident waking up cannot assign a second engineer over the new repair.
+  w.run("update dexter_engineering set state='paused' where incident=?", first)
+  reconcileWatchEngineering(w, pack, now + 2 * day + 4)
+  assert.equal(w.one('select task from dexter_engineering where incident=?', first).task, handoff)
+  w.run("update dexter_engineering set state='verifying' where incident=?", first)
+  w.run("update tasks set state='completed' where id=?", next)
+  w.run("update dexter_engineering set state='verifying' where incident=?", second)
+  w.run("update dexter_watch_incidents set resolved=? where id=?", now + 2 * day + 4, second)
+  const third = incident()
+  reconcileWatchEngineering(w, pack, now + 2 * day + 5)
+  assert.equal(w.one('select signature from dexter_engineering where incident=?', third).signature, 'stable')
+  const changed = incident()
+  pack.run("update watch_care set signature='changed' where watch=?", watch)
+  reconcileWatchEngineering(w, pack, now + 2 * day + 6)
+  assert.equal(w.one('select signature from dexter_engineering where incident=?', changed).signature, 'changed')
+})
+
 for (const archived of [false, true]) test(`Dexter hands a runner defect to one engineer and verifies every source suite (archived=${archived})`, async (t) => {
   const {dir, pack, packs, thread, member, w} = fixture(t)
   const watch=randomUUID(), now=Date.now(), head='a'.repeat(40), nextHead='b'.repeat(40)
@@ -2185,6 +2232,7 @@ test('janitor promptly expires cancelled reviews and resolved replay blockers wh
   const addTicket = (resolved: number | null, checked = twoDaysAgo, status = 'finished') => {
     const watch = randomUUID(), incident = randomUUID(), repair = w.message(system.thread, 'Repair')
     w.run("update tasks set state='completed' where id=?", repair)
+    w.run('update events set at=? where task=?', twoDaysAgo, repair)
     pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}',?,?,0)", watch, member, thread, ++number, status, checked)
     w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,resolved) values(?,?,?,?,'1','{}',0,?)", incident, pack.id, randomUUID(), watch, resolved)
     w.run("insert into dexter_engineering(incident,task,opened,signature,state,attempts,checked) values(?,?,0,'s','verifying',1,?)", incident, repair, twoDaysAgo)
@@ -2211,6 +2259,29 @@ test('janitor promptly expires cancelled reviews and resolved replay blockers wh
   assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now + 24 * 3600000), { reviews: 0, replays: 2 })
   assert.deepEqual([justResolved, justFinished].map(state), ['expired', 'expired'])
   assert.deepEqual([unresolvedRecent, stillWatching, paused].map(state), ['verifying', 'verifying', 'verifying'])
+})
+
+test('janitor expires completed assigned tickets for resolved incidents after 24h', t => {
+  const { pack, w, member, thread } = fixture(t)
+  const system = workshopIdentity(w)!
+  const packs = new Set([pack])
+  const now = 30 * 24 * 3600000
+  const twoDaysAgo = now - 2 * 24 * 3600000
+  const addAssigned = (resolved: number | null) => {
+    const watch = randomUUID(), incident = randomUUID(), repair = w.message(system.thread, 'Repair')
+    w.run("update tasks set state='completed' where id=?", repair)
+    w.run('update events set at=? where task=?', twoDaysAgo, repair)
+    pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}','finished',?,0)", watch, member, thread, Math.floor(Math.random() * 1e6), twoDaysAgo)
+    w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,resolved) values(?,?,?,?,'1','{}',0,?)", incident, pack.id, randomUUID(), watch, resolved)
+    w.run("insert into dexter_engineering(incident,task,opened,signature,state,attempts,checked) values(?,?,0,'s','assigned',1,?)", incident, repair, twoDaysAgo)
+    return incident
+  }
+  const resolvedZombie = addAssigned(twoDaysAgo)
+  const openRecent = addAssigned(null)
+
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now), { reviews: 0, replays: 1 })
+  assert.equal(w.one('select state from dexter_engineering where incident=?', resolvedZombie).state, 'expired')
+  assert.equal(w.one('select state from dexter_engineering where incident=?', openRecent).state, 'assigned')
 })
 
 test('one investigation covers a repeated runtime fault, and recovery closes it and its question', async t => {
