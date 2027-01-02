@@ -25,7 +25,7 @@ import {
 import { escalateRepeatBlocks } from '../runtime/workshop/repeat-blocks.ts'
 import { installPermissionCases } from '../runtime/workshop/permissions-cases.ts'
 import { installOwnerHandoffs } from '../runtime/workshop/owner-handoffs.ts'
-import { settleOwnerActions } from '../runtime/owner-actions.ts'
+import { ownerAct, settleOwnerActions } from '../runtime/owner-actions.ts'
 import { commandCenterDeck } from '../runtime/command-center-home.ts'
 import { roleFor } from '../server/roles.ts'
 import { pendingNotificationItems } from '../runtime/pack-inbox.ts'
@@ -239,6 +239,44 @@ test('Fix it starts one real job, and its result comes back to the page', async 
   const [fix] = home(w, [p], center).fixes
   assert.equal(fix.state, 'done')
   assert.equal(fix.result, 'Agents now open the page first.')
+})
+
+test('Clear dismisses automatic fixes alone and alongside manual reports without losing their chats', async (t) => {
+  const { p, w, center } = shop(t)
+  const { dexter, thread } = workshopIdentity(w)!
+  const reports = () => home(w, [p], center).fixes
+  const clear = (ids: string[]) => ownerAct(center, { do: 'dismiss', ids }, randomUUID(), [], never)
+  const finish = () => {
+    for (const { task } of center.rows("select task from howl_actions where state='working'")) {
+      w.run("update tasks set state='completed' where id=?", task)
+      w.event(thread, task, dexter, 'text', { text: 'Done: Checked the change.' })
+    }
+    settleOwnerActions(center, [w, p])
+  }
+
+  for (const name of ['ask-one-question', 'check-the-result'])
+    habit(w, p.id, name, ['applied', 'failed', 'failed'], 'pack')
+  await recoverWorkshop(w, [p], center, never)
+  finish()
+  const [single, other] = reports()
+  assert.equal(single.state, 'done')
+  await clear(single.ids)
+  assert.deepEqual(
+    reports().map((row) => row.ids),
+    [other.ids],
+  )
+
+  const manual = randomUUID()
+  await workshopAct(w, [p], center, { do: 'fix', text: other.title }, manual, never)
+  finish()
+  const [group] = reports()
+  assert.deepEqual(group.ids, [manual, ...other.ids])
+  await assert.rejects(clear([...group.ids, 'auto:invalid']))
+  assert.deepEqual(reports()[0].ids, group.ids)
+  await clear(group.ids)
+  assert.deepEqual(reports(), [])
+  for (const row of [single, other, group])
+    assert.equal(w.one('select thread from events where id=?', row.event!).thread, thread)
 })
 
 test('without a Command Center the Workshop follows its own fixes', async (t) => {

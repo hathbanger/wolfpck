@@ -315,6 +315,9 @@ export function packActions(ledger: Pack, p: Pack, kind: string, now = Date.now(
   })
 }
 
+// Manual reports use the request UUID. recoverWorkshop stores auto:<slip digest>:<step>:<prior creation time>.
+const fixId = z.union([z.uuid(), z.string().regex(/^auto:[0-9a-f]{20}:\d{1,16}:\d{1,16}$/)])
+
 const ownerAction = z.discriminatedUnion('do', [
   z.object({
     do: z.literal('answer'),
@@ -324,7 +327,7 @@ const ownerAction = z.discriminatedUnion('do', [
     version: z.number().int(),
     answer: z.string().trim().min(1).max(2000),
   }),
-  z.object({ do: z.literal('dismiss'), ids: z.array(z.uuid()).min(1).max(200) }),
+  z.object({ do: z.literal('dismiss'), ids: z.array(fixId).min(1).max(200) }),
 ])
 
 /** Answers one question, or clears finished rows from the page. A repeated key does nothing. */
