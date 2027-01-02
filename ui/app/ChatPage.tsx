@@ -197,7 +197,7 @@ export function ChatRoom({
   const { queueItems, queueBatch } = work
   const { upNext } = upcoming
   return (
-    <ChatSides pack={pack} thread={lineup.ownerChat ? thread : ''} version={data}>
+    <ChatSides pack={pack} thread={lineup.ownerChat ? thread : ''} version={data} timeline={lineup.timeline}>
       {upNext && <UpNext next={upNext} open={openReceipt} paused={!!data.pack.paused} />}
       {!!queueItems.length && (
         <IssueQueue

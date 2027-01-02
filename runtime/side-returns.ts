@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { runRevoked, toolRevoked } from './side-calls.ts'
 import type { GoalCheck } from './side-goal.ts'
-import { chatMessage } from './side-origin.ts'
+import { chatMessage, mainChat } from './side-origin.ts'
 import { currentWait, endedAs, followed, sideState, sideTask, type SideSession } from './side-sessions.ts'
 import type { Woken } from './side-waits.ts'
 import type { Pack } from './store.ts'
@@ -51,6 +51,7 @@ type Refused = {
   unread?: true
   impossible?: true
   owner?: true
+  external?: { what: string; since: string }[]
   task: string
   epoch: number
   tries: number
@@ -59,6 +60,7 @@ type Refused = {
   extraUsed?: true
   retrySpent?: true
   unchecked?: true
+  advanced?: true
 }
 
 function save(
@@ -123,13 +125,19 @@ export function dropReturn(p: Pack, side: SideSession) {
 
 export const ordinaryChecks = 3
 
-export function lastRefusal(p: Pack, side: SideSession, step: Row): Refused | undefined {
+function savedRefusal(p: Pack, side: SideSession, step: Row): Refused | undefined {
   const row = p.rows(
     "select body from side_returns where side=? and kind='progress' order by at desc,rowid desc limit 1",
     side.id,
   )[0]
   const refused = row && (JSON.parse(row.body).refused as Refused | undefined)
   if (!refused || refused.task !== step.id) return
+  return refused
+}
+
+export function lastRefusal(p: Pack, side: SideSession, step: Row): Refused | undefined {
+  const refused = savedRefusal(p, side, step)
+  if (!refused) return
   if (refused.epoch === step.epoch) return refused
   // A timer or the automatic try after main help carries the recovery budget forward. A real
   // change (new message, access, PR state, etc.) starts a separate round.
@@ -141,7 +149,17 @@ export function lastRefusal(p: Pack, side: SideSession, step: Row): Refused | un
       refused.epoch,
     )
     .flatMap((row) => JSON.parse(row.woken) as Woken[])
-  if (causes.length && causes.every(({ on }) => on === 'time' || on === 'alone')) return refused
+  if (causes.length && causes.every((w) => w.on === 'time' || w.on === 'alone' || (w.on === 'message' && w.mainHelp)))
+    return refused
+  // Starting another round clears the assessment budget, not the unresolved work.
+  if (refused.external)
+    return {
+      task: step.id,
+      epoch: refused.epoch,
+      tries: 0,
+      external: refused.external,
+      missing: refused.external.map((item) => item.what),
+    }
 }
 
 /** Only this step's verdict can decide what it should wait for. */
@@ -150,30 +168,71 @@ export function refusedReturn(p: Pack, side: SideSession, step: Row) {
   return prior?.epoch === step.epoch ? prior : undefined
 }
 
-// Reserve one extra check for evidence recorded after the ordinary checks. Receipt order works
-// even when timestamps tie. Rewording a report or citing another control call earns no extra check.
-export function beginReturn(p: Pack, side: SideSession, step: Row, report: SideReport) {
-  checkEvidence(p, side, report)
-  const prior = refusedReturn(p, side, step)
-  if (!prior || prior.tries < ordinaryChecks) return
-  if (
-    !prior.extraUsed &&
-    prior.checked &&
-    report.evidence?.length &&
-    p.rows(
-      `select 1 from side_calls c where c.side=? and c.tool!='work.side'
+function freshEvidence(p: Pack, side: SideSession, report: SideReport, after: string) {
+  if (!report.evidence?.length) return []
+  return p
+    .rows(
+      `select c.invocation from side_calls c where c.side=? and c.tool!='work.side'
       and c.invocation in (select value from json_each(?))
-      and c.rowid>(select rowid from side_calls where invocation=?) limit 1`,
+      and c.rowid>(select rowid from side_calls where invocation=?)`,
       side.id,
       JSON.stringify(report.evidence),
-      prior.checked,
-    ).length
+      after,
+    )
+    .map(({ invocation }) => invocation as string)
+}
+
+// Messages reset the review budget. They do not resolve a dependency. Keep the original
+// evidence boundary until the quest can cite a newer result and both readers confirm it.
+export function beginReturn(p: Pack, side: SideSession, step: Row, report: SideReport, invocation: string) {
+  checkEvidence(p, side, report)
+  const saved = savedRefusal(p, side, step)
+  const prior = saved?.epoch === step.epoch ? saved : undefined
+  // The cut-off belongs to the individual dependency. Reporting B again must not
+  // invalidate a receipt for A that arrived while they were both open.
+  const declared = new Set(report.open?.filter((item) => item.next === 'someone else').map((item) => item.what))
+  const owner = report.open?.some((item) => item.next === 'owner')
+  const pending = new Map(saved?.external?.map((item) => [item.what, item]))
+  for (const what of declared) if (!pending.has(what)) pending.set(what, { what, since: invocation })
+  const external = pending.size ? [...pending.values()] : undefined
+  const receipts = new Map<string, string[]>()
+  const fresh = external?.map(({ what, since }) => {
+    if (declared.has(what)) return []
+    if (!receipts.has(since)) receipts.set(since, freshEvidence(p, side, report, since))
+    return receipts.get(since)!
+  })
+  if (external && !fresh?.some((ids) => ids.length)) {
+    const missing = external.map((item) => item.what)
+    // An unsupported resubmission must not replace the saved partial answer.
+    if (!declared.size && !owner) return { waiting: missing }
+    const refused: Refused = {
+      tries: 0,
+      ...prior,
+      task: step.id,
+      epoch: step.epoch,
+      missing,
+      external,
+      ...(owner && { owner: true }),
+    }
+    p.tx(() => {
+      dropReturn(p, side)
+      save(p, side, 'progress', { ...report, refused }, Date.now())
+    })
+    return { waiting: missing }
+  }
+
+  // Reserve one extra check for evidence recorded after the ordinary checks.
+  if (
+    !prior ||
+    prior.tries < ordinaryChecks ||
+    (!prior.extraUsed && prior.checked && freshEvidence(p, side, report, prior.checked).length)
   )
-    return
+    return { external, fresh }
 
   // Keep the latest submission as unchecked progress. The previous verdict still describes the gap.
   const refused: Refused = {
     ...prior,
+    external,
     unchecked: true,
     ...(report.open?.some((item) => item.next === 'owner') && { owner: true }),
   }
@@ -196,8 +255,22 @@ export function returnSide(
   step: Row,
   now = Date.now(),
   checked?: string,
+  external?: Refused['external'],
 ) {
   dropReturn(p, side)
+  let advanced = false
+  if (external && 'met' in check) {
+    const { met, cleared } = check
+    const remaining = external.filter(
+      (item, i) =>
+        report.open?.some((o) => o.next === 'someone else' && o.what === item.what) ||
+        (!met && !cleared?.includes(i + 1)),
+    )
+    advanced = remaining.length < external.length
+    external = remaining.length ? remaining : undefined
+    if (external)
+      check = { ...check, met: false, missing: [...new Set([...external.map((item) => item.what), ...check.missing])] }
+  }
   if ('met' in check && check.met) {
     save(p, side, 'return', report, now)
     p.run('update side_sessions set met=1 where id=?', side.id)
@@ -211,6 +284,8 @@ export function returnSide(
     task: step.id,
     epoch: step.epoch,
     checked,
+    external,
+    ...((advanced || (prior?.epoch === step.epoch && prior?.advanced)) && { advanced: true }),
     ...(report.open?.some((item) => item.next === 'owner') && { owner: true }),
     tries,
     ...((prior?.exhausted || tries >= ordinaryChecks) && { exhausted: true }),
@@ -316,6 +391,27 @@ export function bodyOfReturn(p: Pack, side: SideSession, row: Row): Row {
     : body
 }
 
+// A scheduled task has no direct owner message. Match the actual tick to this agent's
+// private conversation. A routine mentioned in message text is never sufficient.
+function scheduledInChat(p: Pack, side: SideSession) {
+  return (
+    side.kind === 'work' &&
+    p.rows(
+      `select 1 from chat_routine_ticks x join chat_routines r on r.id=x.routine
+       join tasks t on t.id=x.task
+       where x.task=? and t.thread=? and t.owner=? and r.thread=t.thread and r.member=t.owner
+       and not exists(select 1 from hidden_messages h join events e on e.id=h.event
+         where e.task in (x.task,r.request_task) and e.author='owner')
+       and exists(${mainChat})`,
+      side.origin,
+      side.parent,
+      side.member,
+      side.parent,
+      side.member,
+    ).length > 0
+  )
+}
+
 /** Eligibility for an inline answer does not tell us whether the owner has read it. */
 export function canShowAnswer(p: Pack, side: SideSession, row: Row, body: Row) {
   return Boolean(
@@ -323,12 +419,13 @@ export function canShowAnswer(p: Pack, side: SideSession, row: Row, body: Row) {
     side.closed &&
     side.met === 1 &&
     body.outcome &&
-    p.rows(
-      `select 1 from events where thread=? and task=? and ${chatMessage} and json_extract(body,'$.peopleOwner')=1
+    (scheduledInChat(p, side) ||
+      p.rows(
+        `select 1 from events where thread=? and task=? and ${chatMessage} and json_extract(body,'$.peopleOwner')=1
         and not exists(select 1 from hidden_messages where event=events.id) limit 1`,
-      side.parent,
-      side.origin,
-    ).length,
+        side.parent,
+        side.origin,
+      ).length),
   )
 }
 

@@ -6,7 +6,9 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { sideAttachments } from '../runtime/chat-uploads.ts'
-import { bringBack, returnSide } from '../runtime/side-returns.ts'
+import { dispatchChatRoutine } from '../runtime/chat-routines.ts'
+import { createOwnerRoutine } from '../runtime/owner-routines.ts'
+import { beginReturn, bringBack, returnSide } from '../runtime/side-returns.ts'
 import { setSideSessions, sideById, startSide } from '../runtime/side-sessions.ts'
 import { ownerToSide } from '../runtime/side-work.ts'
 import { limits, Pack } from '../runtime/store.ts'
@@ -49,6 +51,18 @@ const p = new Pack(join(profile, 'packs'), randomUUID(), 'Side quests proof')
 try {
   const thread = p.agent('Bolt', 'Engineer', 'B', { provider: 'ollama', model: 'fixture' })
   const maya = p.agent('Maya', 'Designer', 'M', { provider: 'ollama', model: 'fixture' })
+  // Prepare the scheduled task before launching the desktop. No model runs.
+  const member = p.one('select owner from threads where id=?', thread).owner
+  const firstAt = Date.now() + 60000
+  const routine = createOwnerRoutine(p, {
+    member,
+    instruction: 'Run the daily inventory',
+    everyMinutes: 1440,
+    firstAt,
+    occurrences: 1,
+  })
+  const scheduledTask = dispatchChatRoutine(p, firstAt, String(routine.id))!
+  p.run("update tasks set state='completed' where id=?", scheduledTask)
   p.run('update pack set paused=1')
   setSideSessions(p, true)
   p.tx(() => {
@@ -146,6 +160,46 @@ try {
   await expect(page.getByRole('complementary', { name: 'Side quest' }).getByRole('log')).toContainText('East 8 °C')
   await page.keyboard.press('Escape')
   await composer.fill('')
+  // One scheduled run, in this private chat, with a result longer than the summary preview.
+  p.tx(() => {
+    const { side } = startSide(p, { id: scheduledTask, owner: member, thread }, { goal: 'Daily inventory' })
+    const outcome =
+      Array.from({ length: 12 }, (_, i) => 'Station ' + (i + 1) + ' reported normal conditions.').join(' ') +
+      ' **All twelve checked.**'
+    const task = p.one('select * from tasks where root=?', side.root)
+    returnSide(p, side, { outcome }, { met: true, missing: [] }, task)
+    bringBack(p, side)
+  })
+  const daily = page.locator('.transcript .quest-answer', { hasText: 'All twelve checked.' })
+  await expect(daily).toHaveCount(1, { timeout: 20000 })
+  await expect(daily.locator('strong')).toBeVisible()
+  await expect(daily).toContainText('Station 1 reported')
+  await shot('scheduled-result')
+
+  const blocked = sideById(p, (await start('Confirm the upstream correction')).id)!
+  const dependency = 'Waiting for the maintainer to publish the correction.'
+  {
+    const task = p.one('select * from tasks where root=?', blocked.root)
+    beginReturn(
+      p,
+      blocked,
+      task,
+      { outcome: 'Release pending.', open: [{ what: dependency, next: 'someone else' }] },
+      randomUUID(),
+    )
+    set(blocked, 'waiting_for_event', { missing: dependency, stuck: true })
+  }
+  await expect(page.locator('.quest-status', { hasText: blocked.goal })).toContainText('Blocked', { timeout: 20000 })
+  await expect(strip.getByText('Blocked', { exact: true })).toBeVisible({ timeout: 20000 })
+  await lines.first().click()
+  const details = page.getByRole('complementary', { name: 'Side quest' })
+  await details.locator('.side-own-note summary').click()
+  await expect(details.getByText(dependency, { exact: true })).toBeVisible()
+  await shot('external-blocker')
+  await page.keyboard.press('Escape')
+  p.tx(() => bringBack(p, blocked))
+  await expect(strip).toHaveCount(0, { timeout: 20000 })
+
   const questionSide = await start('Babysit PR #15202 through the staging merge')
   const lead = p.one('select * from tasks where root=?', questionSide.root)
   p.tx(() => {
@@ -290,7 +344,7 @@ try {
   await strip.getByRole('button', { name: '2 more' }).click()
   const all = page.getByRole('complementary', { name: 'Side quests' })
   await expect(all.locator('.side-line:visible')).toHaveCount(5)
-  await expect(all.locator('details .side-line')).toHaveCount(2)
+  await expect(all.locator('details .side-line')).toHaveCount(4)
   const parserRow = all.locator('.side-line').filter({ has: page.getByTitle(parser.goal, { exact: true }) })
   const lastEvent = p.one('select max(at) at from events where thread=?', parser.thread).at
   const lastWait = p.one('select max(max(at,coalesce(slept,at))) at from side_waits where side=?', parser.id).at
@@ -302,8 +356,8 @@ try {
   const stuckRow = all.locator('.side-line').filter({ hasText: stuck.goal })
   await expect(stuckRow.getByText('Stuck', { exact: true })).toBeVisible()
   await all.getByText('Ended', { exact: true }).click()
-  await expect(all.locator('details').getByText('Done', { exact: true })).toBeVisible()
-  await expect(all.locator('details').getByText('Ended before it was done')).toBeVisible()
+  await expect(all.locator('details').getByText('Done', { exact: true })).toHaveCount(2)
+  await expect(all.locator('details').getByText('Ended before it was done')).toHaveCount(2)
   await page.setViewportSize({ width: 620, height: 430 })
   const overflow = await all.locator('.side-list').evaluate((list) => {
     list.scrollTop = list.scrollHeight

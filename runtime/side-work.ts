@@ -68,7 +68,8 @@ export function setWait(
 ) {
   if (side.stage !== 'open') throw new KitError('stale', 'This side session is ending. Finish with a return.')
   // An explicit empty wait must not turn a temporarily unavailable reader into an owner question.
-  const review = asks && !wanted.length ? refusedReturn(p, side, task) : undefined
+  const progressReport = refusedReturn(p, side, task)
+  const review = asks && !wanted.length ? progressReport : undefined
   if (review?.unread && !review.retrySpent && !review.owner) wanted = [{ on: 'time', at: now + unreadFor }]
   // Somebody writing to it always wakes it.
   const conditions = armConditions(p, scopeOf(side), [
@@ -79,10 +80,11 @@ export function setWait(
   dropReturn(p, side)
   const last = p.rows('select * from side_waits where side=? order by id desc limit 1', side.id)[0]
   const progress = progressMark(p, scopeOf(side), conditions)
-  const answered = last && (JSON.parse(last.woken ?? '[]') as Woken[]).some(({ on }) => news.includes(on))
-  const same = !!last && !answered && last.progress === progress
+  const woken = JSON.parse(last?.woken ?? '[]') as Woken[]
+  const answered = woken.some((w) => news.includes(w.on) && !(w.on === 'message' && w.mainHelp))
+  const same = !!last && !answered && !progressReport?.advanced && last.progress === progress
   const repeats = same ? last.repeats + 1 : 0
-  const alone = !!last && (last.tried || (JSON.parse(last.woken ?? '[]') as Woken[]).some(({ on }) => on === 'alone'))
+  const alone = last?.tried || woken.some((w) => w.on === 'alone' || (w.on === 'message' && w.mainHelp))
   // It looked for another way and is where it was, or has nothing left to wait for.
   const tried = alone && !answered && (same || !wanted.length)
   // Waiting for nothing at all asks the main session for help.
@@ -205,16 +207,19 @@ function fallAsleep(p: Pack, side: SideSession, t: Row, now: number) {
   passFeedback(p, side.id, now)
   // A message is already there, and it may be the help.
   if (!wait.stuck || hasNews(p, side)) return
-  // After main help and the independent retry, keep the unresolved assessment as progress.
+  // An external dependency stays open for evidence. A review disagreement first gets main help and one retry.
   // Leave the quest open for new evidence without starting another loop or manufacturing an owner decision.
   if (
     last &&
     !last.owner &&
     !last.impossible &&
-    ((wait.tried && last.exhausted) || (last.unread && last.retrySpent)) &&
-    !(JSON.parse(wait.conditions) as ArmedCondition[]).some(own)
+    (last.external ||
+      (((wait.tried && (last.exhausted || last.missing?.length)) || (last.unread && last.retrySpent)) &&
+        !(JSON.parse(wait.conditions) as ArmedCondition[]).some(own)))
   ) {
-    const gap = last.missing?.join(' ') || 'The report is saved but could not be verified.'
+    const gap =
+      (last.external?.map((item) => item.what) ?? last.missing)?.join(' ') ||
+      'The report is saved but could not be verified.'
     p.run('update side_waits set missing=? where id=?', gap, wait.id)
     return
   }
@@ -348,6 +353,12 @@ export function renewAllowance(p: Pack, side: SideSession, task: string, now: nu
 }
 
 function wake(p: Pack, side: SideSession, wait: Row, woken: Woken[], now: number) {
+  // A plain response to our own request for help spends that retry. Owner input and new goals start a new round.
+  if (wait.help && !wait.told && woken.some((w) => w.on === 'message') && !unopenedFiles(p, side.thread)) {
+    const messages = unreadMessages(p, side)
+    if (messages.length && messages.every((m) => m.author === side.member && !m.steer))
+      for (const w of woken) if (w.on === 'message') w.mainHelp = true
+  }
   p.run('update side_waits set ended=?,woken=? where id=? and ended is null', now, JSON.stringify(woken), wait.id)
   for (const one of woken)
     if (one.on === 'feedback')
@@ -424,7 +435,17 @@ function noteQuiet(p: Pack, now: number) {
     if (!why) continue
     p.tx(() => {
       const missing = `${wait.missing} ${why}`
-      const help = noteStuck(p, sideById(p, wait.side)!, missing, now)
+      const side = sideById(p, wait.side)!
+      const last = lastRefusal(p, side, sideTask(p, side))
+      if (last?.external && !last.owner && !last.impossible) {
+        p.run(
+          'update side_waits set stuck=1,missing=? where id=?',
+          last.external.map((item) => item.what).join(' '),
+          wait.id,
+        )
+        return
+      }
+      const help = noteStuck(p, side, missing, now)
       p.run('update side_waits set stuck=1,missing=?,help=? where id=?', missing, help, wait.id)
     })
   }

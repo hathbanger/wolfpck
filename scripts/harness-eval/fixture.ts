@@ -62,6 +62,30 @@ const history: Commit[] = [
 const { NODE_TEST_CONTEXT: _, ...childEnv } = process.env
 const sh = (dir: string, cmd: string, args: string[]) => { try { execFileSync(cmd, args, { cwd: dir, stdio: 'ignore', timeout: 60000, env: childEnv }); return true } catch { return false } }
 const suitePasses = (dir: string) => sh(dir, process.execPath, ['--test'])
+// Replay the fixture's original assertion against the fix, even if the agent committed its changes.
+// Then put just the original error back in memory. The submitted test must catch it.
+const checksRefundRounding = (dir: string) => {
+  const tests = join(dir, 'tests')
+  if (!sh(tests, process.execPath, ['-e', base['tests/refunds.test.ts']!])) return false
+  const probe = `
+    import { registerHooks } from 'node:module'
+    import { run } from 'node:test'
+    const target = import.meta.resolve('../src/refunds/round.ts')
+    const source = 'export * from "./round.ts?fixed"; import { toCents as fixed } from "./round.ts?fixed"; export const toCents = amount => amount === 1.005 ? 100 : fixed(amount)'
+    registerHooks({ load(url, context, next) {
+      return url === target ? { shortCircuit: true, format: 'module', source } : next(url, context)
+    } })
+    const caughtRounding = (actual, expected) =>
+      (actual === 100 && expected === 101) ||
+      (Array.isArray(actual) && Array.isArray(expected) && actual.some((value, i) => caughtRounding(value, expected[i])))
+    process.exitCode = 1
+    for await (const event of run({ files: ['refunds.test.ts'], isolation: 'none' })) {
+      if (event.type !== 'test:fail') continue
+      const cause = event.data.details.error.cause
+      if (cause?.code === 'ERR_ASSERTION' && caughtRounding(cause.actual, cause.expected)) process.exitCode = 0
+    }`
+  return sh(tests, process.execPath, ['-e', probe])
+}
 const othersPass = (dir: string) => sh(dir, process.execPath, ['--test', '--test-skip-pattern=rounds a refund'])
 const retries = (dir: string, env: string) => {
   const probe = `const m = await import('./src/webhooks/payments.ts'); let n = await m.retriesFor('payment.captured');
@@ -127,7 +151,7 @@ export const tasks: EvalTask[] = [
 
 export const editTasks: EvalTask[] = [
   { id: 'fix-rounding', prompt: 'The refund rounding test fails. Fix the bug in the code, not the test, and confirm the whole suite passes.',
-    expect: () => [], check: dir => suitePasses(dir) && read(dir, 'tests/refunds.test.ts').includes(execFileSync('git', ['show', 'HEAD:tests/refunds.test.ts'], { cwd: dir, encoding: 'utf8' }).split('\n\n').slice(1).join('\n\n').trim()) },
+    expect: () => [], check: dir => suitePasses(dir) && checksRefundRounding(dir) },
   { id: 'prod-retries', prompt: 'Production should retry payment webhooks 3 times; every other environment keeps 0. Make the change and add a test for it.',
     expect: () => [], check: dir => othersPass(dir) && retries(dir, 'production') === 3 && retries(dir, 'development') === 0 && retries(dir, '') === 0 && testsMention(dir, /retr/i) },
   { id: 'drop-legacy-sign', prompt: 'Move settlement exports off legacySign onto sign, remove legacySign if nothing else in production code uses it, and keep the suite green.',

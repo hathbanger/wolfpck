@@ -52,6 +52,7 @@ public struct SideSession: Equatable, Identifiable, Sendable {
         public let text: String
     }
     public let chatReturn: ChatReturn?
+    public let externalBlocker: Bool
     let missing: String?
     let lastSaid: String?
     let waits: [Wait]
@@ -82,6 +83,7 @@ public struct SideSession: Equatable, Identifiable, Sendable {
     }
 
     public func label(at now: Date) -> String {
+        if externalBlocker && (state == .sleeping || state == .stuck) { return "Blocked" }
         guard let question else { return state.label }
         let label = "Waiting on " + question.who
         guard let since = question.since,
@@ -97,6 +99,7 @@ public struct SideSession: Equatable, Identifiable, Sendable {
         self.state = state
         ended = value["ended"]?.string != nil
         goalMet = value["met"]?.bool
+        externalBlocker = value["externalBlocker"]?.bool == true
         if let result = value["chatReturn"], let id = result["id"]?.string, let text = result["text"]?.string {
             chatReturn = .init(id: id, text: text)
         } else {
@@ -271,8 +274,10 @@ public enum SideSessions {
 }
 
 extension WolfpackClient {
-    public func sideSessions(pack: String, thread: String) async throws -> SideSessionList {
-        guard let list = SideSessionList(try await command(.sideList, ["pack": .string(pack), "thread": .string(thread), "chat": .bool(true)], timeout: 12))
+    public func sideSessions(pack: String, thread: String, returnIDs: [String] = []) async throws -> SideSessionList {
+        var args: [String: JSONValue] = ["pack": .string(pack), "thread": .string(thread), "chat": .bool(true)]
+        if !returnIDs.isEmpty { args["returnIds"] = .array(returnIDs.map(JSONValue.string)) }
+        guard let list = SideSessionList(try await command(.sideList, args, timeout: 12))
         else { throw WolfpackError.invalidResponse }
         return list
     }

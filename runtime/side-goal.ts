@@ -1,6 +1,7 @@
 import { bothMet, goalReader, type GoalVerdict, type GoalWork } from './authority/goal-reader.ts'
 import { sharingCheckMs } from './authority/reader.ts'
 import { runRevoked, toolRevoked } from './side-calls.ts'
+import { mainGuidance } from './side-news.ts'
 import { openedBy, ownerMessages } from './side-origin.ts'
 import type { SideReport } from './side-returns.ts'
 import { sideTask, type SideSession } from './side-sessions.ts'
@@ -78,6 +79,7 @@ function history(p: Pack, side: SideSession, report: SideReport) {
 function workOf(p: Pack, side: SideSession, report: SideReport): GoalWork {
   return {
     goal: side.goal,
+    guidance: mainGuidance(p, side),
     asked: [...new Set([openedBy(p, sideTask(p, side)), sideTask(p, side)])]
       .flatMap((task) => ownerMessages(p, task))
       .filter(({ id }, at, all) => all.findIndex((one) => one.id === id) === at)
@@ -96,10 +98,11 @@ export async function checkGoal(
   side: SideSession,
   report: SideReport,
   outer: AbortSignal,
+  dependency?: Pick<GoalWork, 'blockedOn' | 'fresh'>,
 ): Promise<GoalCheck> {
   const read = goalReader(p)
   if (!read) return { unread: true }
-  const work = workOf(p, side, report)
+  const work = { ...workOf(p, side, report), ...dependency }
   const scope = { root: side.root, member: side.member, task: sideTask(p, side).id as string }
   const signal = AbortSignal.any([outer, AbortSignal.timeout(sharingCheckMs)])
   const one = () =>

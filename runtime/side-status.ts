@@ -1,6 +1,7 @@
 import { conversationHasUnconfirmedEffects } from './conversation-work.ts'
 import { jobToolAllowance, jobToolkitCalls } from './job-budget-renewals.ts'
 import { pausedBy } from './paused-jobs.ts'
+import { lastRefusal } from './side-returns.ts'
 import { currentWait, sideState, sideTask, sideWakeTimes, type SideSession } from './side-sessions.ts'
 import { waitingFor } from './side-teammates.ts'
 import { limits, type Pack } from './store.ts'
@@ -51,6 +52,7 @@ type SideStatus = {
   waitingOn?: { name: string; state: string; at: number | null }[]
   question?: string
   restart?: string
+  externalBlocker?: boolean
   heldBy?: string
 }
 
@@ -74,6 +76,7 @@ export function sideStatus(p: Pack, side: SideSession): SideStatus {
     )[0]?.question
   return {
     ...(wait && { note: wait.missing }),
+    ...(wait && lastRefusal(p, side, sideTask(p, side))?.external && { externalBlocker: true }),
     ...(wait &&
       wait.slept && {
         waits: ownerWaits(p, sideWakeTimes(JSON.parse(wait.conditions))),

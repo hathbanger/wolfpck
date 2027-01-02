@@ -41,7 +41,7 @@ export type Woken =
   | { on: 'pull_request'; watch: string; changed: PullChange[] }
   | { on: 'pull_request'; watch: string; ended: true }
   | { on: 'job'; task: string; state: string }
-  | { on: 'message' }
+  | { on: 'message'; mainHelp?: true }
   | { on: 'turn'; what: Shared }
   | { on: 'time' }
   | { on: 'access'; gained: string[] }

@@ -262,7 +262,10 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
   if (action === 'chatCommands') return chatCommands(p, uid(a.thread))
   if (action === 'sideList' && a.reportCopy !== undefined)
     return reportDestination(p,uid(a.reportCopy)) ?? null
-  if (action === 'sideList') return listSides(p, uid(a.thread), a.chat === true)
+  if (action === 'sideList') {
+    const returns = a.returnIds === undefined ? [] : z.array(z.uuid()).parse(a.returnIds)
+    return listSides(p, uid(a.thread), a.chat === true, returns)
+  }
   if (action === 'sideRead')
     return showSide(p, uid(a.id), a.from === undefined ? undefined : z.number().int().min(0).parse(a.from))
   if (action === 'agentSkills') {

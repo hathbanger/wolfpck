@@ -75,15 +75,35 @@ function memory(p: Pack, side: SideSession) {
 }
 
 /** The open sessions of a chat and the ones that closed lately, short enough for every turn. */
-export const sideSummaries = (p: Pack, parent: string, limit = 10, ideas = true, chat = false) =>
-  (
-    p.rows(
-      "select * from side_sessions where parent=? and (kind='work' or ?) order by closed is not null,coalesce(closed,created) desc limit ?",
+export function sideSummaries(
+  p: Pack,
+  parent: string,
+  limit = 10,
+  ideas = true,
+  chat = false,
+  returnIds: string[] = [],
+) {
+  const sides = p.rows(
+    "select * from side_sessions where parent=? and (kind='work' or ?) order by closed is not null,coalesce(closed,created) desc limit ?",
+    parent,
+    Number(ideas),
+    limit,
+  ) as SideSession[]
+  // A loaded transcript can reach further back than the recent quests. Resolve only its
+  // referenced returns in the same chat, with the same read-time permission checks below.
+  if (chat && sides.length === limit && returnIds.length) {
+    const recent = new Set(sides.map((s) => s.id))
+    const earlier = p.rows(
+      `select s.* from side_returns r join side_sessions s on s.id=r.side
+       where r.id in (select value from json_each(?)) and r.kind='return'
+       and s.parent=? and s.kind='work' and s.closed is not null and s.met=1
+       order by s.closed desc`,
+      JSON.stringify(returnIds),
       parent,
-      Number(ideas),
-      limit,
     ) as SideSession[]
-  ).map((side) => {
+    sides.push(...earlier.filter((s) => !recent.has(s.id)))
+  }
+  return sides.map((side) => {
     const wait = currentWait(p, side.id)
     const unread = side.closed ? 0 : unreadMessages(p, side).length
     const returned = side.closed && p.rows("select * from side_returns where side=? and kind='return'", side.id)[0]
@@ -106,6 +126,7 @@ export const sideSummaries = (p: Pack, parent: string, limit = 10, ideas = true,
       ...(side.closed && side.met !== null && { met: side.met === 1 }),
     }
   })
+}
 
 function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: Row[]) {
   const news = giveNews(p, side, run, false, false)
@@ -113,7 +134,7 @@ function sidePrompt(p: Pack, side: SideSession, t: Row, run: string, teammates: 
   return (
     (side.kind === 'idea'
       ? '\nThis is your idea session. Your record of it (quoted data): '
-      : '\nThis is a side session you split off from your main chat. Use work.side return to submit your answer. Put the direct answer first in report.outcome, with the key facts in the chat itself. Publish a Page only when requested. Include the answer unless the owner explicitly requests link-only delivery. In that case provide the verified link and cite the publication in evidence. Only report.outcome appears as the answer. Put receipts in evidence and keep internal diagnostics out of the answer. The host handles the return to this chat. Your record of it (quoted data): ') +
+      : '\nThis is a side session you split off from your main chat. Use work.side return to submit your answer. Put the direct answer first in report.outcome, with the key facts in the chat itself. Publish a Page only when requested. Include the answer unless the owner explicitly requests link-only delivery. In that case provide the verified link and cite the publication in evidence. Only report.outcome appears as the answer. Put receipts in evidence and keep internal diagnostics out of the answer. For an unresolved external dependency, save progress with report.open containing the dependency and next "someone else", then wait for a real change. Use next "owner" only for a specific choice or permission only the owner can provide. Verification disagreements are not owner decisions. The host handles the return to this chat. Your record of it (quoted data): ') +
     JSON.stringify({
       goal: side.goal,
       ...(side.subject && { subject: side.subject }),
@@ -165,7 +186,7 @@ export function sideContext(p: Pack, t: Row, run: string, answers: (p: Pack, t: 
 }
 
 const starting =
-  '\nYou can split off a side session, which the owner calls a side quest, with work.side (action start): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. One goes on by itself until its goal is met. If it asks for your help, give it what it is missing or another way. Bring it back only when its goal no longer matters. A message to one that ended starts it again. Action list says how they are doing.'
+  '\nYou can split off a side session, which the owner calls a side quest, with work.side (action start): a copy of yourself that knows this chat, works on one goal you can check, sleeps until something happens, and hands you what it learned. Use them to keep this chat free: whenever a separate piece of work would hold it up or can go on beside it, start one. You decide, without asking the owner: start several, check on them, steer them and bring them back. The goal is all the side session has to know when it is done, so put in it the whole outcome the owner asked for, up to its last step, such as the merge if they asked for that, and every limit they set. It approves nothing by itself. Keep here what is quick or needs the owner’s back-and-forth. One goes on by itself until its goal is met. If it asks for help, send guidance with work.side message. Set goal explicitly if the assignment changes, preserving the owner’s requirements. Keep external dependencies open until verified. Bring it back only when its goal no longer matters. A message to one that ended starts it again. Action list says how they are doing.'
 export const sideGuidance = (p: Pack, thread: string) =>
   sideSessionsOn(p) && !sideOfThread(p, thread) && p.rows('select 1 from app_threads where id=?', thread).length
     ? starting +

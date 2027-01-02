@@ -262,7 +262,12 @@ test('twenty wakes with nothing new cost no model call, and a permission it gets
     }
   }
   await claims(Date.now())
-  assert.equal(f.state(id), 'needs you')
+  assert.equal(f.state(id), 'stuck')
+  assert.equal(
+    f.p.rows("select 1 from cards where kind='input'").length,
+    0,
+    'a rejected claim requires no owner decision',
+  )
   const before = [steps, reads.length]
   assert.ok(steps <= 4, steps + ' steps')
   assert.ok(reads.length <= 4, reads.length + ' readings')
@@ -272,7 +277,7 @@ test('twenty wakes with nothing new cost no model call, and a permission it gets
   f.p.run("delete from kit_denials where resource='github.pr_open'")
   tickSides(f.p, Date.now() + 30 * 60 * minute)
   assert.equal(f.state(id), 'working')
-  assert.equal(f.p.rows("select 1 from cards where state='pending'").length, 0, 'the question is withdrawn')
+  assert.equal(f.p.rows("select 1 from cards where state='pending'").length, 0)
   await f.run(async (call, prompt) => {
     assert.match(prompt, /You can now use github\.pr_open/)
     await call('work.side', { action: 'wait', conditions: [{ on: 'time', minutes: 5 }], missing: 'The upload' })

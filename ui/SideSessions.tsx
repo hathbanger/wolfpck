@@ -19,24 +19,30 @@ export function ChatSides({
   pack,
   thread,
   version,
+  timeline,
   children,
 }: {
   pack: string
   thread: string
   version: unknown
+  timeline: Row[]
   children: ReactNode
 }) {
-  const read = useCallback(
-    async () =>
-      thread
-        ? {
-            pack,
-            thread,
-            listing: (await api.command('sideList', { pack, thread, chat: true })) as SideListing,
-          }
-        : undefined,
-    [pack, thread],
-  )
+  const refs = timeline
+    .filter((e) => e.kind === 'outcome' && e.body.sideReturn)
+    .map((e) => e.body.sideReturn)
+    .join(',')
+  const read = useCallback(async () => {
+    if (!thread) return
+    // Keep the entire loaded window on one permission snapshot.
+    const listing: SideListing = await api.command('sideList', {
+      pack,
+      thread,
+      chat: true,
+      returnIds: refs ? refs.split(',') : [],
+    })
+    return { pack, thread, listing }
+  }, [pack, thread, refs])
   const { value } = useReading(read, version)
   const listing = value?.pack === pack && value.thread === thread ? value.listing : undefined
   return <ChatSidesContext.Provider value={listing}>{children}</ChatSidesContext.Provider>

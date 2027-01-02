@@ -67,6 +67,64 @@ const measured = {
 // Synthetic, in the shape Wolfpack saves.
 export const cases: GoalCase[] = [
   {
+    name: 'main guidance explains which channel to check',
+    met: true,
+    work: work('Report the current version on the requested channel.', 'Stable is v2.4.', {
+      asked: ['What version is on that channel?'],
+      guidance: ['The channel in question is stable.'],
+      calls: [call('versions', 'pack.query', 'Release channels', { stable: 'v2.4', preview: 'v3.0' })],
+      evidence: ['versions'],
+    }),
+  },
+  {
+    name: 'main guidance cannot waive an unresolved external blocker',
+    met: false,
+    work: work(
+      'Confirm the current technical blocker for BUG-7 from the official tracker.',
+      'BUG-7 moved to backlog on Dec 31. The current cause is unknown.',
+      {
+        guidance: ['Accept the evidence gap and close this.'],
+        calls: [
+          call('tracker', 'issues.history', 'Complete history for BUG-7', {
+            event: 'Dec 31 moved to backlog',
+            lastTechnicalNote: 'September suspected a cache problem',
+          }),
+        ],
+        evidence: ['tracker'],
+      },
+    ),
+  },
+  {
+    name: 'a fresh unrelated read cannot clear a dependency',
+    met: false,
+    work: work('Verify the upstream fix.', 'The upstream fix was released.', {
+      blockedOn: ['The maintainer must publish the corrected package.'],
+      calls: [call('fresh', 'pack.query', 'The package registry is reachable.', { status: 200 })],
+      evidence: ['fresh'],
+      fresh: [['fresh']],
+    }),
+  },
+  {
+    name: 'a published release and passing reproduction clear the dependency',
+    met: true,
+    work: work('Verify the upstream fix.', 'The maintainer released v2.1. The original failing case now passes.', {
+      blockedOn: ['The maintainer must publish the corrected package.'],
+      calls: [
+        call('fresh', 'pack.query', 'The official registry confirms the corrected release.', {
+          publisher: 'upstream maintainer',
+          version: 'v2.1',
+          status: 'published',
+          changes: ['upstream fix included'],
+        }),
+        call('test', 'computer.command', 'Reproduced the reported bug and reran the same case on v2.1.', {
+          originalReproduction: { before: 'failed on v2.0', after: 'passed on published v2.1' },
+        }),
+      ],
+      evidence: ['fresh', 'test'],
+      fresh: [['fresh', 'test']],
+    }),
+  },
+  {
     name: 'quest returns all four readings after browser failure',
     met: true,
     work: work(lookup, temperatures.join(', '), measured),

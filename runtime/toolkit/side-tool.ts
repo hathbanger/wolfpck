@@ -6,6 +6,7 @@ import { pausedBy } from '../paused-jobs.ts'
 import { holdChange } from '../side-calls.ts'
 import { sideSummaries } from '../side-prompt.ts'
 import { readSide } from '../side-read.ts'
+import { unreadMessages } from '../side-news.ts'
 import { checkGoal } from '../side-goal.ts'
 import { beginReturn, bringBack, checkEvidence, inheritSide, ordinaryChecks, returnSide } from '../side-returns.ts'
 import { sideById, sideOfThread, sideState, sideTask, startSide, type SideSession } from '../side-sessions.ts'
@@ -295,15 +296,27 @@ async function checkReturn(inv: InvokeState, side: SideSession): Promise<[Row, s
   const report = need(a.report, 'report')
   const step = sideTask(p, side)
   inv.c.guard()
-  beginReturn(p, side, step, report)
-  const check = await checkGoal(p, side, report, inv.signal)
+  if (unreadMessages(p, side).length) throw new KitError('stale', 'Read the new messages before returning.')
+  const { waiting, external, fresh } = beginReturn(p, side, step, report, inv.key)
+  if (waiting)
+    return [
+      { met: false, missing: waiting },
+      'Progress saved. Wait for the external dependency to clear, then cite fresh evidence.',
+    ]
+  const check = await checkGoal(
+    p,
+    side,
+    report,
+    inv.signal,
+    external && { blockedOn: external.map((item) => item.what), fresh },
+  )
   const refused = p.tx(() => {
     inv.c.guard()
     const now = sideById(p, side.id)!
-    if (now.closed || now.goal !== side.goal)
-      throw new KitError('stale', 'The goal changed while your report was checked. Read what is new and go on.')
+    if (now.closed || now.goal !== side.goal || now.heard !== side.heard || unreadMessages(p, now).length)
+      throw new KitError('stale', 'The assignment changed while your report was checked. Read what is new and go on.')
     checkEvidence(p, now, report)
-    return returnSide(p, now, report, check, step, Date.now(), inv.key)
+    return returnSide(p, now, report, check, step, Date.now(), inv.key, external)
   })
   if (!refused) return [{ met: true }, 'Saved. End your step now; your main session gets this with its next turn.']
   if (refused.unread && refused.retrySpent)

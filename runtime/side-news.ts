@@ -29,6 +29,23 @@ export const unreadMessages = (p: Pack, side: SideSession, after = side.heard) =
     after,
   )
 
+// A main-chat message can explain the goal. It is never an owner instruction or a receipt.
+// Only include guidance this quest read, starting at the latest explicit change of goal.
+export function mainGuidance(p: Pack, side: SideSession): string[] {
+  const recent = p.rows(
+    `select json_extract(body,'$.text') text,json_extract(body,'$.steer') steer
+       from events where thread=? and author=? and rowid<=? and kind='text'
+       and json_extract(body,'$.sideMessage')=1 and ${visible} order by rowid desc limit 8`,
+    side.thread,
+    side.member,
+    side.heard,
+  )
+  const changed = recent.findIndex((row) => row.steer && JSON.parse(row.steer).goal)
+  return fitting(changed < 0 ? recent : recent.slice(0, changed + 1), 8000)
+    .reverse()
+    .map((row) => row.text)
+}
+
 const plain = ({ author, text, at, steer, quote, files }: Row) => ({
   at: new Date(at).toISOString(),
   from: author === 'owner' ? 'owner' : 'your main session',

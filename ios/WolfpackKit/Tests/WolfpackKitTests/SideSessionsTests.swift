@@ -7,6 +7,29 @@ final class SideSessionsTests: XCTestCase {
         try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
+    func testExternalDependencyRemainsInTheStripWithItsReason() throws {
+        let list = try XCTUnwrap(SideSessionList(json("""
+        {"on":true,"sides":[{"id":"q","goal":"Verify the release","state":"stuck","externalBlocker":true,
+         "missing":"Awaiting the upstream release."}]}
+        """)))
+        let quest = try XCTUnwrap(list.open.first)
+        XCTAssertEqual(quest.label(at: Date()), "Blocked")
+        XCTAssertEqual(quest.wait, "Awaiting the upstream release.")
+        XCTAssertTrue(list.ended.isEmpty)
+    }
+
+    func testReloadDropsInaccessibleReports() throws {
+        let original = try XCTUnwrap(SideSessionList(json("""
+        {"on":true,"sides":[{"id":"old","goal":"Earlier","state":"returned","ended":"yesterday",
+         "chatReturn":{"id":"r","text":"Earlier report."}}]}
+        """)))
+        XCTAssertEqual(original.ended.first?.chatReturn?.text, "Earlier report.")
+        let reloaded = try XCTUnwrap(SideSessionList(json("""
+        {"on":true,"sides":[{"id":"old","goal":"Earlier","state":"returned","ended":"yesterday"}]}
+        """)))
+        XCTAssertNil(reloaded.ended.first?.chatReturn)
+    }
+
     private func list() throws -> SideSessionList {
         try XCTUnwrap(SideSessionList(json("""
         {"on":true,"sides":[

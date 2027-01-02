@@ -2186,7 +2186,8 @@ public struct WolfpackChat: View {
             let open: (() -> Void)? = actions.sides == nil ? nil : { openSide(.init(side: side)) }
             if phase == "start" {
                 let goal = session?.goal ?? String(text.dropFirst("Started a side quest: ".count))
-                let status = session?.ended != true ? "Started" : session?.goalMet == true ? "Done" : "Ended before it was done"
+                let status = session?.externalBlocker == true ? "Blocked" :
+                    session?.ended != true ? "Started" : session?.goalMet == true ? "Done" : "Ended before it was done"
                 SideOutcomeRow(text: "Side quest · \(status) — \(goal)", singleLine: true, palette: palette, open: open)
             } else if phase == "end", let answer = session?.chatReturn, answer.id == returnID {
                 SideOutcomeRow(text: answer.text, answer: true, palette: palette, open: open)

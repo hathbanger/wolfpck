@@ -24,8 +24,9 @@ export const sideLabels: Record<string, string> = {
 }
 
 /** An ended one says whether its goal was met, where that is known. */
-export function sideLabel({ state, met, waitingOn, restart }: Row, now = Date.now()): string {
+export function sideLabel({ state, met, waitingOn, restart, externalBlocker }: Row, now = Date.now()): string {
   if (met !== undefined && met !== null) return met ? 'Done' : 'Ended before it was done'
+  if (externalBlocker && (state === 'sleeping' || state === 'stuck')) return 'Blocked'
   if (state === 'stuck' && restart === 'help') return 'Getting help'
   if (state !== 'waiting' || !waitingOn?.length) return sideLabels[state]
   const { name, at } = waitingOn[0]
@@ -119,6 +120,8 @@ export function sideWait(side: Row): string {
     const asked = side.question ?? side.lastSaid
     return asked ? quoteSnippet(asked) : ''
   }
+  if (side.state === 'stuck' && side.externalBlocker && side.restart === 'message')
+    return 'Waiting for an update outside Wolfpack'
   if (side.state === 'stuck') return restarts[side.restart]?.(side) ?? ''
   return side.state === 'sleeping' ? waitLine(side.waits) : ''
 }

@@ -19,7 +19,7 @@ export function QuestEntry({
   const frame = { id: event.id, ...actions.props(event) }
   if (questPhase(event) === 'start') {
     const goal = side?.goal ?? String(event.body.text).replace(/^Started a side quest: /, '')
-    const status = side?.ended ? sideLabel(side) : 'Started'
+    const status = side?.ended || side?.externalBlocker ? sideLabel(side) : 'Started'
     return (
       <article {...frame} className="entry entry-outcome quest-status" title={goal}>
         Side quest · {status} — {goal}

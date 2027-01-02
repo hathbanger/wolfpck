@@ -188,12 +188,12 @@ function chatTools(p: Pack, thread: string) {
   return { questions: contact.member !== alpha?.member, reportQuests: sideSessionsOn(p) }
 }
 
-export function listSides(p: Pack, thread: string, chat = false) {
+export function listSides(p: Pack, thread: string, chat = false, returnIds: string[] = []) {
   p.one('select id from app_threads where id=?', thread)
   return {
     ...(chat && { tools: chatTools(p, thread) }),
     on: sideSessionsOn(p),
-    sides: sideSummaries(p, thread, 40, true, chat).map((summary) => {
+    sides: sideSummaries(p, thread, 40, true, chat, returnIds).map((summary) => {
       const side = sideById(p, summary.id)!
       // Use timestamps from the same record as the detail panel, not the time the list was fetched.
       const { at } = p.one(

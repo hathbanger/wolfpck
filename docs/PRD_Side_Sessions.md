@@ -62,7 +62,9 @@ Tool inputs and results are stored for side sessions only, with credentials remo
 7. **It goes on until the goal is met.** A session never ends itself unmet. After every step it goes on when there is something new to try, and otherwise sleeps on something that can change its situation. Waking twice with the same blocker and nothing new must not lead to a third attempt. It becomes **stuck**: time alone no longer wakes it. Then, once each and in this order:
     1. The main session is told what is missing and gets a turn to help. A wait with no conditions asks for that at once.
     2. The session gets one step to find a different approach or a teammate.
-    3. The owner gets one question. The answer wakes the session.
+    3. If the owner needs to make a decision, the session asks once. The answer wakes the session.
+
+   A disagreement about verification alone stays in the work record after main help and the retry. A reply from the main session to that request for help spends the retry. An external dependency stays **Blocked** until fresh evidence shows it cleared. Neither case needs a generic question for the owner.
 
    Meanwhile it costs nothing, and it wakes by itself when something changes: the pull request, a teammate's job, a message, a tool or source it was denied and now has, or a Wolfpack version that raises an ability in `runtime/apps/repair-restarts.ts` while it waits on a pull request. The owner's question is then withdrawn. A step that stopped on an error and stays stopped for 10 minutes gets the main session's turn and then the owner's question. A sleep that nothing would end is handled like a stuck one: its watch is paused, or nothing happened for 24 hours. A time the agent set itself is left alone.
 8. **Restart.** State, conditions and unread events survive a server restart, and nothing is done twice.
@@ -90,6 +92,10 @@ An agent starts one whenever a separate piece of work would hold up its chat or 
 Its own return means that the goal is met. Only the owner or the main session can end it before that, with **Bring back** or **Stop**. Bringing it back lets the current step finish safely, then ends the session.
 
 **A return is checked before it closes the session** (`runtime/side-goal.ts`). A model reads the goal, what the owner asked, the report and the session's receipts, and lists what the goal needs. Code decides the rest. A merge or a close counts only from the watch's saved state of that pull request, whatever the report or the model says. Anything else needs receipts of successful calls, or the report itself where an answer or a text was the goal. Two readings have to agree that it is met.
+
+Both reviewers see the guidance the quest has read from main chat. Guidance can clarify the goal, but cannot override the owner, grant permission or prove completion. A new message to the quest during verification invalidates the pending verdict.
+
+When an item in `report.open` has `next` set to `"someone else"`, the quest saves the partial report. Each dependency needs a successful result recorded after it was reported and agreement from both reviewers. If one of two releases ships, that progress survives another check and a restart while the quest waits for the other release.
 
 - **Not met:** the return is refused with what is missing. The report is kept as progress for the main session, and the session goes on in the same step or sleeps. If it sets no wait, it sleeps on its open pull requests. A report is checked at most three times in one step.
 - **No answer from the model:** the session stays open and wakes in 15 minutes. It never closes unchecked.
@@ -148,6 +154,8 @@ It reads the stored record directly. It does not wake the side session, interrup
 It is the same agent, so reading is never refused between the two. What the main session then tells other people follows the sharing rules that already apply to it.
 
 ## Owner's view
+
+A verified quest from a scheduled routine shows its full answer once in the originating private chat, just like a direct request. Mac and iPhone resolve the reports referenced by loaded messages even after they leave the recent quest list. Each read checks that the owner still has access to the supporting material.
 
 Right above the chat box in the agent's own chat, a strip shows one line per open side session: goal, state and what it waits for. The ones that need the owner come first, then stuck ones. It shows three lines at most, then "2 more", and nothing when none are open. It keeps its height while somebody types, so the chat does not move.
 

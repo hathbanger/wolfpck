@@ -1262,7 +1262,7 @@ struct WolfpackRootView: View {
         openChat(member: target.owner, thread: target.id, entry: destination.entry, quoteTrail: trail)
     }
 
-    private func sideActions(pack: String, thread: String, revision: Int) -> SideSessionActions {
+    private func sideActions(pack: String, thread: String, revision: Int, returnIDs: [String]) -> SideSessionActions {
         let client = model.client
         let drafts = sideDrafts
         let maySend = session.device.role != "viewer"
@@ -1287,7 +1287,7 @@ struct WolfpackRootView: View {
         }
         return .init(
             chat: pack + "/" + thread, revision: revision, drafts: drafts,
-            list: { try await current { try await client.sideSessions(pack: pack, thread: thread) } },
+            list: { try await current { try await client.sideSessions(pack: pack, thread: thread, returnIDs: returnIDs) } },
             read: { id, from in try await current { try await client.sideRecord(pack: pack, id: id, from: from) } },
             start: maySend && pack != chiefPack?.id ? start : nil, send: maySend ? send : nil, end: maySend ? end : nil
         )
@@ -1336,7 +1336,13 @@ struct WolfpackRootView: View {
             }
         } else { commands = nil }
         let sides = isGroup || showingChatPreview || source?.peer != nil || source?.surface != nil ? nil
-            : source.map { sideActions(pack: pack.id, thread: $0.id, revision: timeline.snapshot.rev) }
+            : source.map { thread in
+                let returnIDs = timeline.snapshot.events.compactMap { event -> String? in
+                    guard event.thread == thread.id, event.kind == "outcome", event.hidden != 1 else { return nil }
+                    return event.body["sideReturn"]?.string
+                }
+                return sideActions(pack: pack.id, thread: thread.id, revision: timeline.snapshot.rev, returnIDs: returnIDs)
+            }
         let askPage: WolfpackChat.Actions.AskPage?
         let ownerPage: (@MainActor (String) async throws -> WolfpackOwnerPage)?
         if session.device.role == "admin", !isGroup, let source, source.peer == nil, source.surface == nil {
