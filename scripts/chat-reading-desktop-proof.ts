@@ -2,7 +2,7 @@ import { publishPage } from '../runtime/pages.ts'
 import { routineLeadershipReports, syncRoutineLeadershipReports } from '../runtime/routine-page-reports.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect } from '@playwright/test'
 import { setPackAlpha } from '../runtime/command-center-home.ts'
 import { SideQuestTitles } from '../runtime/side-titles.ts'
@@ -80,11 +80,13 @@ try {
   )
   const lastReply = exchange(
     'What would you do next?',
-    'I’d keep the release on staging until Sage signs off. Then run one final smoke test against `main`.\n\nThe five PRs are still being watched. No handoff is needed.',
+    'I’d keep the release on staging until Sage signs off. Then run one final smoke test against `main`.\n\n' +
+      'Keep the receipts under review and note any unexpected results from the smoke test. '.repeat(6) +
+      '\n\nThe five PRs are still being watched. No handoff is needed.',
   )
   const lastTask = p.one('select task from events where id=?', lastReply).task
   p.event(thread, lastTask, 'system', 'status', { inputBudgetCheckpoint: { input: 1521000, budget: 1500000 } })
-  app = await launchDesktop(profile)
+  app = await launchDesktop(profile, process.env.WOLFPACK_APP ? {} : { WOLFPACK_DEV_RENDERER: resolve('dist') })
   const page = await app.firstWindow()
   page.setDefaultTimeout(20000)
   const shot = async (name: string) => {
@@ -95,10 +97,7 @@ try {
   }
   await page.setViewportSize({ width: 1380, height: 940 })
   await page.emulateMedia({ colorScheme: 'light' })
-  await page
-    .getByRole('navigation', { name: 'Packs' })
-    .getByRole('button', { name: 'Launch crew' })
-    .click({ timeout: 60_000 })
+  await page.locator(`[data-pack-choice="${id}"]`).click({ timeout: 20_000 })
   const open = (name: string) =>
     page
       .getByRole('button', { name: 'Chat with ' + name, exact: true })
@@ -107,6 +106,7 @@ try {
   await open('HathBot')
   const chat = page.locator('.chat-stage .transcript')
   await expect(chat.getByText('The five PRs', { exact: false })).toBeVisible()
+  await expect(chat.getByRole('button', { name: /Work record|Read full reply|Show less/ })).toHaveCount(0)
   const questions = page.getByRole('group', { name: 'Ask HathBot' })
   await expect(questions.getByRole('button')).toHaveCount(4)
   const finder = page.getByRole('button', { name: 'Find in chat', exact: true })

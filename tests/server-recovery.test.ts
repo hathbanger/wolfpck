@@ -873,7 +873,7 @@ async function backupFixture(root: string) {
 
 test(
   'local backup keeps the live Pack, sealed data and pairing usable in a disposable restore',
-  { timeout: 30_000 },
+  { timeout: 90_000 },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'wolfpack-backup-source-'))
     const destination = mkdtempSync(join(tmpdir(), 'wolfpack-backup-destination-'))

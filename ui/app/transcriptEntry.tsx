@@ -206,7 +206,6 @@ export function transcriptEntry({
       e,
       data,
       agent,
-      liveTask,
       ch,
     }),
   )

@@ -27,7 +27,18 @@ const rivet = member(shop, 'Rivet'),
   juno = member(app2, 'Juno')
 // A real read can document an unconfirmed outcome. The reviewer can still flag a miss.
 const chat = shop.one('select id from threads where owner=?', rivet).id
-const job = shop.message(chat, 'Check if the release is available.')
+// Only a personal DM belongs in the tuner's reply review.
+const job = shop.message(
+  chat,
+  'Check if the release is available.',
+  true,
+  undefined,
+  false,
+  undefined,
+  undefined,
+  undefined,
+  { peopleOwner: true },
+)
 const claimed = shop.claim()!
 assert.equal(claimed.id, job)
 const run = randomUUID()
@@ -288,6 +299,36 @@ await new WorkshopWords(async (_, wanted) => ({
   }),
   slips: wanted.slips.map(({ id }) => ({ id, headline: 'Bug reports bury the broken screen' })),
 })).refresh(w, [shop, app2])
+// A week of model use, two thirds of it on a subscription and the last day busier than the rest.
+for (const [p, millions] of [
+  [shop, 41],
+  [app2, 12],
+  [w, 6],
+] as const) {
+  const care = p.rows('select id from tasks limit 1')[0]?.id ?? null
+  if (p === shop) {
+    p.db.exec('pragma foreign_keys=off')
+    p.run("insert into watch_care_jobs(task,watch,feedback) values(?,'fixture','')", care)
+    p.db.exec('pragma foreign_keys=on')
+  }
+  for (let d = 0; d < 9; d++)
+    for (const part of [0, 1, 2]) {
+      const total = Math.round((millions * 1e6 * (d === 0 ? 1.5 : 1)) / 3)
+      p.run(
+        `insert into model_usage(id,at,task,surface,provider,model,input,cached,output,total,outcome)
+        values(?,?,?,'task',?,?,?,?,?,?,'ok')`,
+        randomUUID(),
+        at(d * 24 + 5 + part),
+        part === 0 ? care : null,
+        part === 2 && p === w ? 'anthropic' : 'codex-account',
+        part === 2 && p === w ? 'claude-opus-5-5' : 'fixture',
+        total * 0.99,
+        total * 0.88,
+        total * 0.01,
+        total,
+      )
+    }
+}
 // Run a real recovery pass before freezing the fixture so no provider can pick up the jobs.
 const retried: unknown[] = []
 await recoverWorkshop(w, [shop, app2], w, async (action, args) => {
@@ -316,6 +357,11 @@ try {
   await expect(impact.getByRole('button', { name: /Helpful uses 122/ })).toBeVisible()
   await expect(home.getByRole('button', { name: /Sage.*12 preferences saved/ })).toBeVisible()
   await expect(home.getByRole('button', { name: /Gauge.*27 model comparisons/ })).toBeVisible()
+  const rate = home.getByRole('region', { name: 'Run rate' })
+  await expect(rate).toContainText('63.2M tokens a day')
+  await expect(rate).toContainText('40% above average')
+  await expect(rate).toContainText('estimated')
+  await expect(rate.getByRole('listitem').first()).toContainText('Storefront')
   const chart = impact.getByRole('slider')
   await chart.focus()
   await chart.press('ArrowLeft')
@@ -414,6 +460,11 @@ try {
     await page.setViewportSize({ width, height: 980 })
     await page.waitForTimeout(400)
     if (shot) await page.screenshot({ path: `${shot}-${name}.png` })
+    if (shot) {
+      await rate.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await page.screenshot({ path: `${shot}-rate-${name}.png` })
+      await home.evaluate((el) => (el.parentElement!.scrollTop = 0))
+    }
     assert.ok(
       await home.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth),
       name + ' has no sideways scroll',

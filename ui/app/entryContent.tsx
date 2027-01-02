@@ -52,7 +52,6 @@ export function entryContent({
   e,
   data,
   agent,
-  liveTask,
   ch,
 }: {
   shell: ShellState
@@ -74,7 +73,6 @@ export function entryContent({
   e: Row
   data: NonNullable<ShellState['data']>
   agent: NonNullable<ShellState['agent']>
-  liveTask: Row | undefined
   ch: NonNullable<ShellState['ch']>
 }) {
   const { agents, pack, E, thread, centerAccess, member } = shell
@@ -246,7 +244,7 @@ export function entryContent({
       onError={E}
     />
   ) : e.kind === 'text' ? (
-    textContent({ shell, compose, navigation, links, actions, talk, agentApps, relays, e, liveTask, ch })
+    textContent({ shell, compose, navigation, links, actions, talk, agentApps, relays, e, ch })
   ) : (
     noticeContent({ shell, navigation, actions, talk, progress, e })
   )

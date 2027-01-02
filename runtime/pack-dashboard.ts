@@ -7,6 +7,7 @@ import { dashboardOutcomes } from './pack-outcomes.ts'
 import { packWorkload } from './pack-workload.ts'
 import { capacityHiringPolicy } from './pack-capacity-hire.ts'
 import { packSecondContacts } from './command-center-home.ts'
+import { dashboardTaskForce } from './task-force.ts'
 
 const shippedVerbs: Record<string, string> = {
   add: 'Added', allow: 'Allowed', fix: 'Fixed', improve: 'Improved',
@@ -136,6 +137,7 @@ export async function packDashboard(p: Pack, engine: Pick<Engine, 'peers'>) {
     work,
     capacityHiring: capacityHiringPolicy(p),
     leadership: packSecondContacts(p) as ReturnType<typeof packSecondContacts> | null,
+    taskForce: dashboardTaskForce(p),
     checked: Date.now(),
   }
 }

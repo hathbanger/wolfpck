@@ -398,13 +398,16 @@ test('wolfpackd enforces roles, remote access, lockdown, refresh rotation and th
   assert.equal(points.days, 14)
   assert.ok(Array.isArray(points.wolves))
   assert.ok(Array.isArray((await (await call('/v1/command', dashboard)).json()).result.routines))
+  assert.ok(Array.isArray((await (await call('/v1/command', dashboard)).json()).result.runRate.packs))
   for (const device of [viewer, phone]) {
     assert.equal((await call('/v1/command', feed, device.access)).status,403)
     assert.equal((await call('/v1/command', {...feed,action:'workshopDeliveryReview'}, device.access)).status,403)
     assert.equal((await call('/v1/command', scores, device.access)).status,403)
     const view = await call('/v1/command', dashboard, device.access)
     assert.equal(view.status, 200)
-    assert.equal((await view.json()).result.routines, undefined)
+    const { result } = await view.json()
+    assert.equal(result.routines, undefined)
+    assert.equal(result.runRate, undefined)
   }
   const costView={action:'commandCenterCost',args:{}}
   assert.equal((await call('/v1/command',costView)).status,200)

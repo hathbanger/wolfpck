@@ -34,65 +34,41 @@ registerHooks({
 const record = 'Fixed refund rounding. ' + 'Every spot check is listed in this record. '.repeat(12)
 const line = 'Fixed refund rounding; nothing merged yet.'
 
-test('a finished Alpha reply shows its summary with the untouched record behind Work record', async () => {
+test('a transcript reply shows the complete record without a disclosure', async () => {
   const { textContent } = await import('../ui/app/textContent.tsx')
-  const render = (task: object) =>
-    renderToStaticMarkup(
-      textContent({
-        shell: { pack: 'p', thread: 't', data: { groups: [] }, E() {}, member: () => undefined },
-        compose: { addPreviewToDraft() {} },
-        navigation: {},
-        links: {},
-        actions: {},
-        talk: { events: [], messageFiles: new Map() },
-        agentApps: {},
-        relays: { recoverableMessage: () => undefined },
-        e: { id: 'reply', task: 'task', author: 'alpha', body: { text: record, defaultView: 'full' } },
-        liveTask: task,
-        ch: {},
-      } as any),
-    )
-  const summarized = render({ id: 'task', result: 'reply', ownerSummary: line })
-  assert.ok(summarized.includes(line))
-  assert.ok(!summarized.includes('Every spot check'))
-  assert.match(summarized, /<button[^>]*aria-expanded="false"[^>]*>Work record<\/button>/)
-  for (const task of [
-    { id: 'task', result: 'reply', ownerSummary: null },
-    { id: 'task', result: 'newer-reply', ownerSummary: line },
-  ]) {
-    const html = render(task)
-    assert.ok(html.includes('Every spot check'))
-    assert.ok(!html.includes('Work record') && !html.includes(line))
-  }
-})
-
-test('opening the work record shows the whole reply', async () => {
-  const { ChatReply } = await import('../ui/ChatReply.tsx')
   const html = renderToStaticMarkup(
-    createElement(ChatReply, {
-      text: record,
-      summary: line,
-      before: null,
-      agentReply: true,
-      initiallyExpanded: true,
-      pack: 'p',
-      sharedOnly: false,
-      onError() {},
-    }),
+    textContent({
+      shell: { pack: 'p', thread: 't', data: { groups: [] }, E() {}, member: () => undefined },
+      compose: { addPreviewToDraft() {} },
+      navigation: {},
+      links: {},
+      actions: {},
+      talk: { events: [], messageFiles: new Map() },
+      agentApps: {},
+      relays: { recoverableMessage: () => undefined },
+      e: { id: 'reply', task: 'task', author: 'alpha', body: { text: record } },
+      ch: {},
+    } as any),
   )
   assert.ok(html.includes(record.trim()))
-  assert.match(html, /aria-expanded="true"[^>]*>Hide work record<\/button>/)
+  assert.doesNotMatch(html, /reply-disclosure|Work record/)
 })
 
-test('a task card names its disclosure Work record only when it shows a summary', async () => {
+test('task card records and rows are inline, without repeating a fallback preview', async () => {
   const { LiveMessage } = await import('../ui/LiveMessage.tsx')
-  const render = (source: string, summary: string) =>
+  const render = (source: string, summary: string, details?: string) =>
     renderToStaticMarkup(
       createElement(LiveMessage, {
         message: {
           id: 'card',
           source,
-          body: { title: 'Refunds', status: 'succeeded', summary, details: record, rows: [] },
+          body: {
+            title: 'Refunds',
+            status: 'succeeded',
+            summary,
+            details,
+            rows: [{ label: 'Task', value: 'Completed' }],
+          },
         },
         pack: 'p',
         act: async () => {},
@@ -100,7 +76,12 @@ test('a task card names its disclosure Work record only when it shows a summary'
         fail() {},
       } as any),
     )
-  assert.match(render('task/one', line), /<summary>Work record<\/summary>/)
-  assert.match(render('task/one', record.slice(0, 4000)), /<summary>Details<\/summary>/)
-  assert.match(render('build-pool/one', line), /<summary>Details<\/summary>/)
+  const summarized = render('task/one', line, record)
+  assert.ok(summarized.includes(line) && summarized.includes(record.trim()))
+  assert.match(summarized, /<dt>Task<\/dt><dd>Completed<\/dd>/)
+  assert.doesNotMatch(summarized, /<details|reply-disclosure/)
+  const preview = render('task/one', record.slice(0, 100), record)
+  assert.equal(preview.match(/Fixed refund rounding\./g)?.length, 1)
+  assert.ok(render('task/one', record).includes(record.trim()))
+  assert.match(render('build-pool/one', line, record), /<summary>Details<\/summary>/)
 })

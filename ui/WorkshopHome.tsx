@@ -10,6 +10,7 @@ import { WorkshopFeedbackCases } from './WorkshopFeedbackCases'
 import { WorkshopEvidence } from './WorkshopEvidence'
 import { WorkshopDeliverables } from './WorkshopDeliverables'
 import { WorkshopRoutines } from './WorkshopRoutines'
+import { WorkshopRunRate } from './WorkshopRunRate'
 import { SkillDecision } from './agent-apps/SkillDecision'
 import type { Row } from './cards'
 import { SayBox } from './SayBox'
@@ -543,6 +544,7 @@ export function WorkshopHome({
           {progress ? (
             <>
               <Impact progress={progress} />
+              {view.runRate && <WorkshopRunRate rate={view.runRate} />}
               {view.evidenceXP && <WorkshopFeedbackCases key={pack} pack={pack} />}
               {view.routines && <WorkshopRoutines routines={view.routines} days={progress.days} now={progress.now} />}
               {view.evidenceXP && (

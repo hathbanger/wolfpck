@@ -115,9 +115,9 @@ export function LiveMessage({
   }>()
   const [sending, setSending] = useState(false)
   const body = message.body
-  // An unsummarized task card repeats the start of its reply; anything else is the owner summary over it.
-  const summarized = message.source?.startsWith('task/') && !!body.summary && !!body.details
-    && body.summary !== body.details.slice(0, 4000)
+  const taskRecord = message.source?.startsWith('task/')
+  // The task fallback summary repeats the beginning of the record.
+  const summary = taskRecord && body.details?.startsWith(body.summary) ? undefined : body.summary
   const workWatch = message.source?.startsWith('work-watch/') ? message.source.slice('work-watch/'.length) : null
   const canCheck = workWatch && ['waiting','blocked','queued'].includes(body.status)
   const chosen =
@@ -127,15 +127,43 @@ export function LiveMessage({
       (item: Row) =>
         item.id === selected.id && JSON.stringify(item) === selected.intent,
     )
+  const record = (body.details || body.rows?.length > 0) && (
+    <>
+      {body.rows?.length > 0 && (
+        <dl>
+          {body.rows.map((row: Row, index: number) => (
+            <div key={index}>
+              <dt>{row.label}</dt>
+              <dd>{row.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {body.details && (
+        <ChatReply
+          text={body.details}
+          full={taskRecord}
+          initiallyExpanded
+          before={null}
+          agentReply
+          pack={pack}
+          member={message.author}
+          sharedOnly={false}
+          onError={fail}
+        />
+      )}
+    </>
+  )
   return (
     <section className="pack-operations" aria-label={body.title}>
       <header>
         <strong>{body.title}</strong>
         <span role="status">{labels[body.status]}</span>
       </header>
-      {body.summary && (
+      {summary && (
         <ChatReply
-          text={body.summary}
+          text={summary}
+          full={taskRecord}
           initiallyExpanded={false}
           before={null}
           agentReply
@@ -213,33 +241,7 @@ export function LiveMessage({
           <Button onClick={() => setSelected(undefined)}>Cancel</Button>
         </div>
       )}
-      {(body.details || body.rows?.length > 0) && (
-        <details>
-          <summary>{summarized ? 'Work record' : 'Details'}</summary>
-          {body.rows?.length > 0 && (
-            <dl>
-              {body.rows.map((row: Row, index: number) => (
-                <div key={index}>
-                  <dt>{row.label}</dt>
-                  <dd>{row.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {body.details && (
-            <ChatReply
-              text={body.details}
-              initiallyExpanded
-              before={null}
-              agentReply
-              pack={pack}
-              member={message.author}
-              sharedOnly={false}
-              onError={fail}
-            />
-          )}
-        </details>
-      )}
+      {record && (taskRecord ? record : <details><summary>Details</summary>{record}</details>)}
     </section>
   )
 }

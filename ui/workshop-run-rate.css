@@ -1,0 +1,16 @@
+.shop-rate h2 small { margin-left: auto; font-weight: 450; letter-spacing: 0; text-align: end; }
+.shop-rate-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 32px; margin-top: 12px; }
+.shop-rate-now { color: var(--shop-soft); }
+.shop-rate-now b { font-size: clamp(24px, 2.6cqi, 33px); font-weight: 660; letter-spacing: -0.04em; line-height: 1.15; color: var(--ink); }
+.shop-rate dl { margin: 8px 0 0; display: grid; gap: 5px; }
+.shop-rate dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.shop-rate dt { color: var(--shop-soft); }
+.shop-rate dd { margin: 0 0 0 auto; font-weight: 580; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
+.shop-rate li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 4px 0 6px; }
+.shop-rate li b { font-weight: 580; }
+.shop-rate li i { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--blue) 62%, var(--surface)); }
+@container shop (max-width: 620px) {
+  .shop-rate-body { grid-template-columns: minmax(0, 1fr); }
+  .shop-rate h2 { flex-wrap: wrap; }
+  .shop-rate h2 small { margin-left: 0; flex-basis: 100%; text-align: start; }
+}

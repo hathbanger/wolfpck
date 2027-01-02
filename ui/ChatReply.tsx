@@ -87,7 +87,6 @@ function PageDiscussion({pack, initial}: {pack: string; initial: OwnerPage}) {
 
 export function ChatReply({
   text,
-  summary,
   mentions,
   before,
   children,
@@ -101,8 +100,6 @@ export function ChatReply({
   onError,
 }: {
   text: string
-  /** Short owner-facing line over an unchanged work record. The full text stays one click away. */
-  summary?: string
   mentions?: AgentMention[]
   before: ReactNode
   children?: ReactNode
@@ -126,8 +123,8 @@ export function ChatReply({
   // Every click reveals the outcome again, including a Page that is already open.
   useEffect(() => revealOwnerPage(pagePanel.current), [pageOpens])
   const preview = useMemo(
-    () => (agentReply && !full ? summary ?? replyPreview(text) : undefined),
-    [agentReply, full, summary, text],
+    () => (agentReply && !full ? replyPreview(text) : undefined),
+    [agentReply, full, text],
   )
   async function openMemory(ref: string, version: number) {
     try {
@@ -242,7 +239,7 @@ export function ChatReply({
           className="reply-disclosure"
           onClick={() => setExpanded(!expanded)}
         >
-          {summary ? (expanded ? 'Hide work record' : 'Work record') : expanded ? 'Show less' : 'Read full reply'}
+          {expanded ? 'Show less' : 'Read full reply'}
         </button>
       )}
       {pageUnavailable && <section ref={pagePanel} tabIndex={-1} className="reply-memory-detail" role="alert">

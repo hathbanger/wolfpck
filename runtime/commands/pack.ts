@@ -62,6 +62,8 @@ import { previewDM } from '../workshop/dm-preview.ts'
 import { recentDMs, rateWolfReply, wolfReplies } from '../workshop/wolf-activity.ts'
 import { blueprintRoster, blueprintState, reviewBlueprint, saveBlueprint } from '../workshop/blueprint.ts'
 import { workshopAct, workshopAction, workshopHome } from '../workshop/home.ts'
+import { runRate } from '../workshop/run-rate.ts'
+import { pricing, readPrices } from '../model-prices.ts'
 import { ownerAct } from '../owner-actions.ts'
 import { commandCenterDeck } from '../command-center-home.ts'
 import { setCapacityHiringPolicy } from '../pack-capacity-hire.ts'
@@ -344,7 +346,13 @@ export async function packCommands(rt: RuntimeContext, p: Pack, action: string, 
     const sources = workshopPacks(p).filter(source => source !== rt.commandCenter && source !== p)
     const ledger = rt.commandCenter ?? p
     if (action === 'workshopHome')
-      return workshopHome(p, sources, (await commandCenterDeck([p])).items, ledger, { all: a.all === true, days: a.days, routines: a.connectedOwner === true })
+      return {
+        ...workshopHome(p, sources, (await commandCenterDeck([p])).items, ledger, { all: a.all === true, days: a.days, routines: a.connectedOwner === true }),
+        // It names every Pack, so only the owner gets it.
+        ...(a.connectedOwner === true && a.all !== true && {
+          runRate: runRate([...rt.packs, p, ledger], rt.engine.oracles, pricing(readPrices(dirname(rt.base)).file)),
+        }),
+      }
     if (a.connectedOwner !== true) throw Error('Only the owner can do this.')
     const key = uid(a.key)
     const act = z.record(z.string(), z.unknown()).parse(a.act)

@@ -19,6 +19,7 @@ import { humanize, stripFrontmatter } from './crew-feed.ts'
 import { workshopTerminalDenials } from './terminal-denials.ts'
 import { installRepeatBlocks, repeatBlockBrief } from './repeat-blocks.ts'
 import { workshopEngineer } from './watch-engineering.ts'
+import type { RunRate } from './run-rate.ts'
 import { workshopIdentity } from './workspace.ts'
 import { routineResults } from './routine-results.ts'
 import { workshopBrief, workshopProgress } from './progress.ts'
@@ -616,7 +617,7 @@ export function workshopHome(
     paused: !!w.one('select paused from pack').paused,
   }
 }
-export type WorkshopHomeView = ReturnType<typeof workshopHome>
+export type WorkshopHomeView = ReturnType<typeof workshopHome> & { runRate?: RunRate }
 
 export const workshopAction = z.discriminatedUnion('do', [
   z.object({ do: z.literal('fix'), text: z.string().trim().min(1).max(4000) }),

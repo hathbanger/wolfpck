@@ -11,6 +11,7 @@ import { PackIcon } from './PackIcon'
 import { displayTime } from './display-time'
 import { startVisibleInterval } from './visible-interval'
 import { NetworkMap } from './NetworkMap'
+import { TaskForceCard } from './TaskForceCard'
 import type { packDashboard } from '../runtime/pack-dashboard'
 import './pack-dashboard.css'
 
@@ -28,6 +29,7 @@ const wireKind = (kind: string | null) => kind
 function useDashboard(pack: string) {
   const [view, setView] = useState<Dashboard>()
   const [error, setError] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
   useEffect(() => {
     let disposed = false
     let reading = false
@@ -68,8 +70,8 @@ function useDashboard(pack: string) {
       clearTimeout(timer)
       stop()
     }
-  }, [pack])
-  return { view, error, setView }
+  }, [pack, refreshTick])
+  return { view, error, setView, refresh: () => setRefreshTick(n => n + 1) }
 }
 
 function DeliveryList({ rows, chat, compact = false }: {
@@ -117,7 +119,7 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
   go: (page: string) => void
   chat: (thread: string) => void
 }) {
-  const { view, error, setView } = useDashboard(pack)
+  const { view, error, setView, refresh } = useDashboard(pack)
   const [selected, setSelected] = useState<string>()
   const [filter, filterBy] = useState('all')
   const [outcomeLinkFailed, setOutcomeLinkFailed] = useState(false)
@@ -130,7 +132,7 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
     {error ? 'Couldn’t load Pack activity. Retrying…' : 'Connecting to Pack activity…'}
   </p>
 
-  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, capacityHiring, leadership, outcomes = [] } = view
+  const { metrics, peers, flow, traffic, routes, work, week, wins, sentryPrReviews, capacityHiring, leadership, outcomes = [], taskForce } = view
   async function chooseSecond(member: string) {
     if (!leadership || secondSaving) return
     setSecondSaving(true)
@@ -204,6 +206,8 @@ export function PackDashboard({ pack, info, agents, network, go, chat }: {
           </div>
         ))}
       </div>
+
+      {!network && taskForce && <TaskForceCard pack={pack} data={taskForce} chat={chat} onChanged={refresh} />}
 
       {!network && <section className="dash-card" aria-label="Outcomes">
         <header><div><CheckCheck size={16} /><h3>Outcomes</h3></div></header>

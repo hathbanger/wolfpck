@@ -63,10 +63,10 @@ main > .command-center-live { flex: 1; }
 .stream-row { display: grid; grid-template-rows: 1fr; margin-bottom: 3px; border-radius: 11px; animation: stream-arrive .42s cubic-bezier(.16, 1, .3, 1); }
 .stream-line {
   min-height: 0; width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 11px;
-  padding: 5px 9px 5px 6px; border: 0; border-radius: 11px; background: color-mix(in oklab, var(--brand) 9%, transparent);
+  padding: 5px 9px 5px 6px; border: 0; border-radius: 11px; background: none;
   color: var(--ink); text-align: left; font-size: 13.5px; line-height: 1.35;
 }
-.stream-line:hover, .stream-row[data-open] .stream-line { background: color-mix(in oklab, var(--brand) 20%, transparent); }
+.stream-line:hover, .stream-row[data-open] .stream-line { background: color-mix(in oklab, var(--brand) 9%, transparent); }
 .stream-tile {
   position: relative; display: grid; place-content: center; width: 34px; height: 34px; border-radius: 9px;
   background: var(--brand); color: oklch(.99 .005 260); animation: stream-beat .5s cubic-bezier(.16, 1, .3, 1);
@@ -86,15 +86,10 @@ main > .command-center-live { flex: 1; }
 .stream-from time { min-width: 26px; text-align: right; color: var(--quiet); font-size: 12px; font-variant-numeric: tabular-nums; }
 .stream-row[data-wrong] .stream-tile { box-shadow: 0 0 0 2.5px var(--canvas), 0 0 0 4.5px oklch(.58 .21 28); }
 
-/* Big moments wear a deeper tint than the steady run of tool calls. Only the green of work that went well is solid. */
-.stream-row[data-loud] { margin-block: 5px 8px; }
-.stream-row[data-loud] .stream-line { padding-block: 10px; background: color-mix(in oklab, var(--brand) 19%, var(--canvas)); font-size: 14.5px; font-weight: 550; }
-.stream-row[data-loud] .stream-line:hover, .stream-row[data-loud][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 28%, var(--canvas)); }
-.stream-row[data-loud='good'] .stream-line { background: var(--brand); color: oklch(.99 .005 260); }
-.stream-row[data-loud='good'] .stream-line:hover, .stream-row[data-loud='good'][data-open] .stream-line { background: color-mix(in oklab, var(--brand) 88%, black); }
-.stream-row[data-loud='good'] .stream-tile { background: oklch(.99 .005 260); color: var(--brand); }
-.stream-row[data-loud='good'] :is(strong, small, time) { color: inherit; }
-.stream-row[data-loud='good'] .stream-from img { filter: brightness(0) invert(1); }
+/* Big moments stand out by a bold outline in their own colour, not by a filled row. */
+.stream-row[data-loud] { margin-block: 6px 9px; }
+.stream-row[data-loud] .stream-line { padding-block: 9px; box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--brand) 78%, var(--canvas)); font-size: 14.5px; font-weight: 550; }
+.stream-row[data-loud='good'] .stream-line { box-shadow: inset 0 0 0 2.5px var(--brand); }
 
 .stream-more { padding: 8px 9px 12px 51px; font-size: 13px; }
 .stream-more p { margin: 0 0 9px; color: var(--quiet); }
