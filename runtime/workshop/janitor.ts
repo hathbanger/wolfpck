@@ -3,6 +3,7 @@ import { log } from './skills.ts'
 import { workshopIdentity } from './workspace.ts'
 
 export const JANITOR_AGE = 7 * 24 * 3600000
+export const RESOLVED_REPLAY_AGE = 24 * 3600000
 const JANITOR_EVERY = 3600000
 const lastSweep = new WeakMap<Pack, number>()
 
@@ -13,14 +14,15 @@ export function sweepStaleWorkshopQueues(w: Pack, packs: Set<Pack>, now = Date.n
   if (now - (lastSweep.get(w) ?? -Infinity) < JANITOR_EVERY) return swept
   lastSweep.set(w, now)
   const cutoff = now - JANITOR_AGE
+  const resolvedCutoff = now - RESOLVED_REPLAY_AGE
   w.tx(() => {
     for (const e of w.rows(
       `select e.incident,e.state,i.pack,i.watch,i.review,b.reason from dexter_engineering e
       join dexter_watch_incidents i on i.id=e.incident join tasks t on t.id=e.task
       left join dexter_replay_blockers b on b.incident=e.incident
-      where e.checked<? and (e.state='verifying' and b.incident is not null
-        or e.state='assigned' and t.state in ('completed','failed','cancelled')
-          and coalesce((select max(at) from events where task=t.id),e.checked)<?)`, cutoff, cutoff)) {
+      where (e.state='verifying' and b.incident is not null and (e.checked<? or (i.resolved is not null and e.checked<?)))
+        or (e.state='assigned' and e.checked<? and t.state in ('completed','failed','cancelled')
+          and coalesce((select max(at) from events where task=t.id),e.checked)<?)`, cutoff, resolvedCutoff, cutoff, cutoff)) {
       const source = [...packs].find(p => p.id === e.pack)
       if (!source) continue
       const watch = source.rows('select status from github_watches where id=?', e.watch)[0]
@@ -35,12 +37,17 @@ export function sweepStaleWorkshopQueues(w: Pack, packs: Set<Pack>, now = Date.n
     }
     for (const r of w.rows(
       `select r.id,t.root,t.state from improvement_reviews r join tasks t on t.id=r.task left join dexter_jobs j on j.task=r.task
-      where r.status='submitted' and t.state in ('interrupted','blocked') and coalesce(j.retries,2)>=2
-      and coalesce((select max(at) from events where task=t.id),r.created)<?`, cutoff)) {
-      w.cancel(r.root)
+      where r.status='submitted' and (
+        t.state='cancelled'
+        or (t.state in ('interrupted','blocked') and coalesce(j.retries,2)>=2
+          and coalesce((select max(at) from events where task=t.id),r.created)<?)
+      )`, cutoff)) {
+      if (r.state !== 'cancelled') w.cancel(r.root)
       w.run("update improvement_reviews set status='expired' where id=? and status='submitted'", r.id)
       log(w, 'review-expired', r.id, JSON.stringify({
-        reason: `The review task stayed ${r.state} after its retries were used.`,
+        reason: r.state === 'cancelled'
+          ? 'The review task was cancelled before a disposition was recorded.'
+          : `The review task stayed ${r.state} after its retries were used.`,
       }))
       swept.reviews++
     }

@@ -2169,6 +2169,37 @@ test('the Workshop janitor expires stalled reviews and replays whose watch ended
   assert.equal(w.one('select count(*) n from dexter_watch_recoveries').n, 2)
 })
 
+test('janitor promptly expires cancelled reviews and resolved replay blockers whose watch ended over 24h ago', t => {
+  const { pack, w, member, thread } = fixture(t)
+  const system = workshopIdentity(w)!
+  const packs = new Set([pack])
+  const now = 30 * 24 * 3600000
+  const twoDaysAgo = now - 2 * 24 * 3600000
+
+  const cancelledTask = w.message(system.thread, 'Cancelled review.')
+  w.run("update tasks set state='cancelled' where id=?", cancelledTask)
+  const cancelledReview = randomUUID()
+  w.run("insert into improvement_reviews values(?,?,?,?,?,'{}',?,'submitted',?)", cancelledReview, pack.id, randomUUID(), member, randomUUID(), cancelledTask, now)
+
+  const addTicket = (resolved: number | null) => {
+    const watch = randomUUID(), incident = randomUUID(), repair = w.message(system.thread, 'Repair')
+    w.run("update tasks set state='completed' where id=?", repair)
+    pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}','finished',0,0)", watch, member, thread, Math.floor(Math.random() * 1e6))
+    w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,resolved) values(?,?,?,?,'1','{}',0,?)", incident, pack.id, randomUUID(), watch, resolved)
+    w.run("insert into dexter_engineering(incident,task,opened,signature,state,attempts,checked) values(?,?,0,'s','verifying',1,?)", incident, repair, twoDaysAgo)
+    w.run("insert into dexter_replay_blockers values(?,'Recover the original blocked suite and current source revision before replay.')", incident)
+    return incident
+  }
+  const resolvedOld = addTicket(twoDaysAgo)
+  const unresolvedRecent = addTicket(null)
+
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now), { reviews: 1, replays: 1 })
+  assert.equal(w.one('select status from improvement_reviews where id=?', cancelledReview).status, 'expired')
+  assert.equal(w.one('select state from dexter_engineering where incident=?', resolvedOld).state, 'expired')
+  assert.equal(w.one('select state from dexter_engineering where incident=?', unresolvedRecent).state, 'verifying')
+  assert.equal(w.one('select count(*) n from dexter_replay_blockers').n, 1)
+})
+
 test('one investigation covers a repeated runtime fault, and recovery closes it and its question', async t => {
   const { pack: p, w, thread } = fixture(t)
   setAutonomy(w, p, true)
