@@ -311,9 +311,11 @@ for (const [p, millions] of [
     p.run("insert into watch_care_jobs(task,watch,feedback) values(?,'fixture','')", care)
     p.db.exec('pragma foreign_keys=on')
   }
-  for (let d = 0; d < 9; d++)
+  // Before the averaged week, use rises and falls so the graph has a shape.
+  for (let d = 0; d < 26; d++)
     for (const part of [0, 1, 2]) {
-      const total = Math.round((millions * 1e6 * (d === 0 ? 1.5 : 1)) / 3)
+      const busy = d === 0 ? 1.5 : d < 9 ? 1 : 0.3 + Math.abs(Math.sin(d * millions))
+      const total = Math.round((millions * 1e6 * busy) / 3)
       p.run(
         `insert into model_usage(id,at,task,surface,provider,model,input,cached,output,total,outcome)
         values(?,?,?,'task',?,?,?,?,?,?,'ok')`,
@@ -362,6 +364,36 @@ try {
   await expect(rate).toContainText('40% above average')
   await expect(rate).toContainText('estimated')
   await expect(rate.getByRole('listitem').first()).toContainText('Storefront')
+  const burn = rate.getByRole('slider')
+  await expect(burn).toHaveAccessibleName('Tokens used by every Pack')
+  const captureRate = async (label: string) => {
+    if (!process.env.WOLFPACK_HOME_CAPTURE) return
+    await rate.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.screenshot({ path: `${process.env.WOLFPACK_HOME_CAPTURE}-rate-${label}.png`, animations: 'disabled' })
+  }
+  await captureRate('light')
+  await burn.focus()
+  await burn.press('ArrowLeft')
+  await expect(rate.getByRole('tooltip')).toContainText('Storefront')
+  await captureRate('tip')
+  await rate.getByRole('button', { name: /^Mobile app/ }).click()
+  await expect(burn).toHaveAccessibleName('Tokens used by Mobile app')
+  await rate.getByRole('button', { name: 'Day', exact: true }).click()
+  await expect(rate).toContainText('Last 24 hours, by the hour')
+  await captureRate('one-pack')
+  await rate.getByRole('button', { name: /^Mobile app/ }).click()
+  await rate.getByRole('button', { name: 'Week', exact: true }).click()
+  await rate.getByText('Show the numbers').click()
+  await expect(rate.getByRole('row')).toHaveCount(8)
+  await rate.getByText('Show the numbers').click()
+  await rate.getByRole('button', { name: 'Month', exact: true }).click()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await captureRate('dark')
+  await page.setViewportSize({ width: 540, height: 980 })
+  await expect.poll(() => rate.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await captureRate('narrow')
+  await page.setViewportSize({ width: 1360, height: 980 })
+  await page.emulateMedia({ colorScheme: 'light' })
   const chart = impact.getByRole('slider')
   await chart.focus()
   await chart.press('ArrowLeft')

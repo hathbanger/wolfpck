@@ -64,10 +64,9 @@ test('the run rate averages a week across Packs, and leaves older use out', (t) 
 
 test('with less than a week of use, the average covers only the time since the first use', (t) => {
   const [a] = packs(t, 'New')
-  assert.deepEqual(
-    { ...runRate([a], new Map(), pricing, now) },
-    { days: 1, perDay: 0, cached: 0, care: 0, today: 0, packs: [] },
-  )
+  const { graph, ...empty } = runRate([a], new Map(), pricing, now)
+  assert.deepEqual(empty, { days: 1, perDay: 0, cached: 0, care: 0, today: 0, packs: [] })
+  assert.equal(graph.days.length, 1, 'the graph starts at the first use')
   use(a, 2, 300)
   use(a, 0.1, 100)
   const rate = runRate([a], new Map(), pricing, now)
@@ -115,4 +114,56 @@ test('PR care includes metered work delegated on the same job, once, and exclude
   const rate = runRate([p], new Map(), pricing, now)
   assert.equal(rate.today, 600)
   assert.equal(rate.care, 0.5)
+})
+
+test('the graph adds up each Pack by calendar day and rolling hour, and leaves days before the first use out', (t) => {
+  const [a, b, oracle] = packs(t, 'Storefront', 'Mobile app', 'Oracle of Storefront')
+  const noon = new Date(2026, 5, 20, 12, 30).getTime()
+  const at = (back: number, clock: number) => new Date(2026, 5, 20 - back, clock, 10).getTime()
+  use(a, 0, 500, { at: at(3, 0) })
+  use(a, 0, 40, { at: at(3, 23) })
+  use(oracle, 0, 7, { at: at(3, 12) })
+  use(b, 0, 90, { at: at(1, 9) })
+  use(a, 0, 11, { at: at(0, 12) })
+  use(a, 0, 999, { at: at(-1, 12) })
+  const { graph, packs: rows } = runRate([a, b], new Map([[a, oracle]]), pricing, noon)
+  assert.deepEqual(graph.days, ['2026-06-17', '2026-06-18', '2026-06-19', '2026-06-20'])
+  const row = (name: string) => rows.find((r) => r.name === name)!
+  assert.deepEqual(row('Storefront').days, [547, 0, 0, 11])
+  assert.deepEqual(row('Mobile app').days, [0, 0, 90, 0])
+  assert.equal(graph.hours.length, 24)
+  assert.equal(graph.hours.at(-1), noon - 3_600_000)
+  assert.equal(row('Storefront').hours.at(-1), 11)
+  assert.equal(
+    row('Mobile app').hours.reduce((x, y) => x + y),
+    0,
+    'yesterday at nine is more than 24 hours ago',
+  )
+})
+
+test('a Pack keeps its colour when another overtakes it, and a quiet week keeps it in the graph', (t) => {
+  const all = packs(t, 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven')
+  all.forEach((p, i) => use(p, 25 - i, 1000 - i * 100))
+  const colours = () => Object.fromEntries(runRate(all, new Map(), pricing, now).packs.map((p) => [p.name, p.colour]))
+  const before = colours()
+  assert.deepEqual(before, { One: 0, Two: 1, Three: 2, Four: 3, Five: 4, Six: 5, Seven: null })
+  use(all[4], 1, 50_000)
+  assert.deepEqual(colours(), before)
+})
+
+test('the 24 hourly bars cover exactly the rolling day, including use in the oldest partial clock hour', (t) => {
+  const [p] = packs(t, 'Storefront')
+  const end = Date.UTC(2026, 5, 20, 12, 30)
+  use(p, 0, 900, { at: end - day })
+  use(p, 0, 100, { at: end - day + 1 })
+  use(p, 0, 5, { at: end })
+  use(p, 0, 500, { at: end + 1 })
+  const rate = runRate([p], new Map(), pricing, end)
+  assert.equal(rate.today, 105)
+  assert.equal(
+    rate.packs[0].hours.reduce((a, b) => a + b, 0),
+    rate.today,
+  )
+  assert.equal(rate.packs[0].hours[0], 100)
+  assert.equal(rate.packs[0].hours.at(-1), 5)
 })

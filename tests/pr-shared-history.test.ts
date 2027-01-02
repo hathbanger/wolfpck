@@ -181,14 +181,15 @@ test('jobs that start together make one copy, and Packs take turns', async (t) =
   const f = setup(t)
   const other = join(f.dir, 'other-jobs')
   mkdirSync(other)
-  assert.deepEqual(await Promise.all([f.history(), f.history(), f.history()]), [undefined, undefined, undefined])
-  assert.equal(await f.history('main', other), undefined)
+  const both = () => [f.copies().length, readdirSync(other).length]
+  // Everyone asks at once. Asking one after the other lets a quick first copy finish before the second Pack asks.
+  const asked = await Promise.all([f.history(), f.history(), f.history(), f.history('main', other)])
+  assert.deepEqual(asked, [undefined, undefined, undefined, undefined])
   await historiesSettled()
-  assert.equal(f.copies().length, 1)
-  assert.deepEqual(readdirSync(other), [], 'the other Pack had to wait')
-  await f.history('main', other)
+  assert.deepEqual(both().sort(), [0, 1], 'one copy, and one Pack had to wait')
+  await Promise.all([f.history(), f.history('main', other)])
   await historiesSettled()
-  assert.equal(readdirSync(other).length, 1)
+  assert.deepEqual(both(), [1, 1])
 })
 
 test('after a restart a finished copy is used again, and an unfinished one never is', async (t) => {
