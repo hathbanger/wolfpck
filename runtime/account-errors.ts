@@ -45,3 +45,10 @@ export class AccountDeadlineError extends Error {
     super('Codex reached the time allowance for this run before returning a reply.')
   }
 }
+
+/** Native guard declined the launch while the previous account turn was exiting. */
+export class AccountTurnBusy extends ProviderStopped {
+  constructor() {
+    super('Another Codex turn is using this agent. Retry when it finishes.')
+  }
+}

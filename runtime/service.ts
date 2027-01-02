@@ -4,8 +4,7 @@ import { checkLessons } from './taught-lessons.ts'
 import { accountIdeaReader, setRoutineIdeaReader } from './routine-ideas.ts'
 import { SideQuestTitles } from './side-titles.ts'
 import { RoutineTitles } from './routine-titles.ts'
-import { answerPage, ownerSummaryModel } from './fast-conversation.ts'
-import { summarizeAlphaResults } from './owner-summary.ts'
+import { answerPage } from './fast-conversation.ts'
 import type { PageQuestion } from './page-interactions.ts'
 import { tickRooms } from './watering-queue.ts'
 import { tickFollowUps } from './watering-followups.ts'
@@ -753,10 +752,9 @@ const roomTimer = setInterval(() => {
     catch (error) { console.error('Watering Hole queue:', error instanceof Error ? error.message : 'unexpected error') }
   }
 }, 1000)
-const summarizing = new Set<Pack>()
 const routineNames = new RoutineTitles()
 const questNames = new SideQuestTitles()
-const summaryTimer = setInterval(() => {
+const lessonAndTitleTimer = setInterval(() => {
   if (draining()) return
   for (const p of packs) {
     void taughtLessons.settle(p)
@@ -765,11 +763,6 @@ const summaryTimer = setInterval(() => {
       .catch((error) => console.error('Side quest titles:', error instanceof Error ? error.message : 'unexpected error'))
     void routineNames.refresh(p)
       .catch((error) => console.error('Routine titles:', error instanceof Error ? error.message : 'unexpected error'))
-    if (summarizing.has(p)) continue
-    summarizing.add(p)
-    void summarizeAlphaResults(p, (member) => ownerSummaryModel(p, broker, member))
-      .catch((error) => console.error('Owner summary:', error instanceof Error ? error.message : 'unexpected error'))
-      .finally(() => summarizing.delete(p))
   }
 }, 1000)
 let nextLeadershipReportSync = 0
@@ -894,7 +887,7 @@ async function shutdown() {
   clearInterval(timer)
   clearInterval(conversationTimer)
   clearInterval(roomTimer)
-  clearInterval(summaryTimer)
+  clearInterval(lessonAndTitleTimer)
   extensionWork.close()
   conversation.stop()
   for (const p of [...packs, ...engine.oracles.values()]) {

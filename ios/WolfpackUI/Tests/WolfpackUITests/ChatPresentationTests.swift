@@ -3,6 +3,19 @@ import XCTest
 @testable import WolfpackUI
 
 @MainActor final class ChatPresentationTests: XCTestCase {
+    func testLongReplyStaysFullyInlineWhenReaderIsAvailable() {
+        let reply = (1...30).map { "**Update \($0)** The deployment finished and all tests passed." }.joined(separator: "\n\n")
+        func height(reader: (@MainActor @Sendable () -> Void)?) -> CGFloat {
+            let view = ChatMessageText(text: reply, markdown: true, selectable: true,
+                                       palette: .resolve("light", scheme: .light), readFull: reader)
+            let host = UIHostingController(rootView: view)
+            return host.sizeThatFits(in: CGSize(width: 350, height: 10000)).height
+        }
+        let full = height(reader: nil)
+        XCTAssertGreaterThan(full, 800)
+        XCTAssertGreaterThanOrEqual(height(reader: {}), full)
+    }
+
     func testCompactDirectChatOpensFromPreviewAndSwitchesMembers() {
         let first = WolfpackMember(id: "a", name: "Juniper", color: "coral")
         let second = WolfpackMember(id: "b", name: "Moss", color: "mint")

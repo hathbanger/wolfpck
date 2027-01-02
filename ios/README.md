@@ -71,9 +71,9 @@ Installing over a build signed by the same team keeps the app's data and saved s
 
 ## Reading
 
-Chat and Library share the Markdown renderer. Long chat messages keep a preview in the transcript and open in a full-width reader with the sender and time. Copy the full text or reply with a quote directly from the reader. Code blocks scroll horizontally and have a copy control.
+Chat and Library share the Markdown renderer. Replies appear in full in the transcript. For long replies, **Open reader** also opens a full-width view with the sender and time. Copy the full text or reply with a quote directly from the reader. Code blocks scroll horizontally and have a copy control.
 
-Press and hold a reply to open **Message actions**. With VoiceOver, focus the reply and choose **Message actions** from its available actions. **Copy message** includes the full reply, even when the transcript displays only a preview.
+Press and hold a reply to open **Message actions**. With VoiceOver, focus the reply and choose **Message actions** from its available actions. **Copy message** includes the full reply.
 
 For replies and Library documents with multiple headings, open **Sections** in the reader to jump directly to a heading. Close the section list to keep your current reading position.
 

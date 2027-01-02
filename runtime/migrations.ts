@@ -4,6 +4,7 @@ import { messageStartSchema } from './message-starts.ts'
 import { sideGoalSchema, sideKindSchema, sideSchema } from './side-sessions.ts'
 import type { Pack } from './store.ts'
 import { routineTitleSchema } from './routine-titles.ts'
+import { syncConversationLiveMessage } from './conversation-work.ts'
 import { ownerSummarySchema } from './owner-summary.ts'
 import { ownerDecisionSchema } from './authority/decide.ts'
 import { refusalSchema } from './authority/refusals.ts'
@@ -71,6 +72,19 @@ export const migrations: Record<string, Migration> = {
           and (thread in (select thread from held)
             or exists(select 1 from kit_activity a where a.run=segments.id and a.tool='connections.send')
             or exists(select 1 from message_handoffs h where h.task=segments.task))`)
+    },
+  },
+  'inline-conversation-results': {
+    after: ['conversation-owner-summaries'],
+    up(p) {
+      // Refresh cached work on connected clients and update existing native cards in place.
+      // Original reply events remain the source of the full text.
+      p.db.exec(`insert into sync_log(kind,key) select distinct 'work',task from conversation_owner_summaries
+        where method in ('model','fallback')`)
+      for (const { task } of p.rows(`select distinct s.task from conversation_owner_summaries s
+        join live_messages m on m.source='task/'||s.task
+        where s.method in ('model','fallback') and json_extract(m.body,'$.summary')=s.text`))
+        syncConversationLiveMessage(p, task)
     },
   },
   'manual-work-watch-checks': {

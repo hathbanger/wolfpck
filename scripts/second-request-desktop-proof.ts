@@ -110,15 +110,19 @@ try {
 
   app = await _electron.launch({ args: [resolve('.')], env: {
     HOME: process.env.HOME!, PATH: process.env.PATH!, WOLFPACK_PROFILE: profile, WOLFPACK_NODE: process.execPath,
-    WOLFPACK_TEST_WINDOW: 'hidden', WOLFPACK_FAST_CONVERSATION: '1', WOLFPACK_OLLAMA_URL: url,
+    WOLFPACK_DEV_RENDERER: resolve('dist'), WOLFPACK_TEST_WINDOW: 'hidden', WOLFPACK_FAST_CONVERSATION: '1', WOLFPACK_OLLAMA_URL: url,
   } })
   const page = await app.firstWindow()
   const db = new DatabaseSync(join(profile, 'packs', pack, 'state.sqlite'), { readOnly: true })
   const q = (sql: string, ...args: any[]) => db.prepare(sql).all(...args) as any[]
   const one = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as any
 
-  await page.getByRole('button', { name: 'Chat with Dibs', exact: true }).click()
-  const editor = page.getByRole('textbox', { name: 'Message', exact: true })
+  const openChat = async () => {
+    await page.locator(`[data-pack-choice="${pack}"]`).click({ timeout: 20_000 })
+    await page.getByRole('button', { name: 'Chat with Dibs', exact: true }).first().click()
+  }
+  await openChat()
+  const editor = page.getByRole('textbox', { name: /Message/ }).first()
   await editor.fill(first)
   await editor.press('Enter')
   await expect.poll(() => one("select count(*) n from tasks where thread=? and input=?", dibsThread, first).n, { timeout: 30_000 }).toBe(1)
@@ -164,7 +168,7 @@ try {
   )
   await expect.poll(readingOrder, { message: 'Keep handoffs and completed replies in event order' }).toEqual(expectedOrder)
   await page.reload()
-  await page.getByRole('button', { name: 'Chat with Dibs', exact: true }).click()
+  await openChat()
   await expect.poll(readingOrder, { message: 'Keep the same order after reload' }).toEqual(expectedOrder)
   assert.equal(q("select 1 from events where kind='error' and json_extract(body,'$.conversationTurn')=?", turnId).length, 0, 'no timeout error in the chat')
   const tasks = q('select id, parent, state, substr(input,1,60) input from tasks order by rowid')

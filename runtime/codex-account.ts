@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { readConsultationReply, type Teammate } from './consultation.ts'
 import { AccountToolArgumentsError, readAccountPacket } from './account-packet.ts'
-import { AccountDeadlineError, AccountSignedOut, IncompleteAccountTurn, ProviderStopped, accountSignInNeeded, accountSignInExpired, accountReadUnavailable, accountTurnBusy, expiredCodexLogin } from './account-errors.ts'
+import { AccountDeadlineError, AccountSignedOut, AccountTurnBusy, IncompleteAccountTurn, ProviderStopped, accountSignInNeeded, accountSignInExpired, accountReadUnavailable, accountTurnBusy, expiredCodexLogin } from './account-errors.ts'
 import { codexSandbox, codexServer, workspaceFlags } from './codex.ts'
 import { lowPriority } from './agent-priority.ts'
 import { sessionDynamicTools, registered, directTools, toolCall, toolCallInput, toolFind } from './toolkit/native-wire.ts'
@@ -637,7 +637,7 @@ export async function appServerTaskTurn(input: AccountInput, setup: {
   const stopped = app.exited.then((code)=>{
     input.signal.throwIfAborted()
     if (code===124) throw new AccountDeadlineError()
-    if (code===75) throw new ProviderStopped('Another Codex turn is using this agent. Retry when it finishes.')
+    if (code===75) throw new AccountTurnBusy()
     throw new IncompleteAccountTurn('Codex stopped before returning a complete reply. Retry the task.')
   })
   stopped.catch(()=>{})
@@ -1102,7 +1102,7 @@ async function readAccountTurn(input: Pick<AccountInput, 'trace' | 'signal' | 'p
     if (problem === accountSignInNeeded || problem === accountSignInExpired) throw new AccountSignedOut('codex-account', problem)
     if (problem) throw Error(problem)
     if (code === 124) throw new AccountDeadlineError()
-    if (code === 75) throw new ProviderStopped('Another Codex turn is using this agent. Retry when it finishes.')
+    if (code === 75) throw new AccountTurnBusy()
     if (code !== 0 || !completed || !id || !text)
       throw new IncompleteAccountTurn(
         'Codex stopped before returning a complete reply' +

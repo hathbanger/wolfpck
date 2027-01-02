@@ -36,6 +36,8 @@ const line = 'Fixed refund rounding; nothing merged yet.'
 
 test('a transcript reply shows the complete record without a disclosure', async () => {
   const { textContent } = await import('../ui/app/textContent.tsx')
+  const complete = record.repeat(40) + 'Final check passed.'
+  assert.ok(complete.length > 16_000)
   const html = renderToStaticMarkup(
     textContent({
       shell: { pack: 'p', thread: 't', data: { groups: [] }, E() {}, member: () => undefined },
@@ -46,11 +48,12 @@ test('a transcript reply shows the complete record without a disclosure', async 
       talk: { events: [], messageFiles: new Map() },
       agentApps: {},
       relays: { recoverableMessage: () => undefined },
-      e: { id: 'reply', task: 'task', author: 'alpha', body: { text: record } },
+      e: { id: 'reply', task: 'task', author: 'alpha', body: { text: complete } },
       ch: {},
     } as any),
   )
-  assert.ok(html.includes(record.trim()))
+  assert.ok(html.includes(complete))
+  assert.equal(html.split('Final check passed.').length, 2)
   assert.doesNotMatch(html, /reply-disclosure|Work record/)
 })
 

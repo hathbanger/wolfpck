@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { AccountTurnBusy } from '../runtime/account-errors.ts'
 import { Pack } from '../runtime/store.ts'
-import { acceptConversationMessage, FastConversation, retryConversationTurn, setConversationModel } from '../runtime/fast-conversation.ts'
+import { acceptConversationMessage, applyDirectTaskControl, FastConversation, retryConversationTurn, setConversationModel } from '../runtime/fast-conversation.ts'
 import { trackConversationWork } from '../runtime/conversation-work.ts'
 
 test('a provider that ignores cancellation cannot block fallback, leak its error or duplicate a retry', async t => {
@@ -61,6 +62,71 @@ test('a provider that ignores cancellation cannot block fallback, leak its error
   assert.equal(p.one("select count(*) total from events where thread=? and kind='text' and author='owner' and json_extract(body,'$.text')='Keep this original message'", thread).total, 1)
   assert.equal(p.one("select count(*) total from events where thread=? and kind='text' and json_extract(body,'$.conversationTurn')=?", thread, second).total, 1)
   assert.equal(p.one('select count(*) total from tasks where thread=?', thread).total, 0)
+})
+
+for (const [name, outcome] of [
+  ['a busy native guard after a fast timeout lets the same DM reach its fallback once', 'answered'],
+  ['a guard that stays busy leaves an ambiguous steering message retryable without launching another worker', 'account-busy'],
+  ['a timeout after the guard clears leaves steering retryable without launching another worker', 'timeout'],
+] as const) test(name, async t => {
+  const staysBusy = outcome === 'account-busy'
+  const dir = mkdtempSync(join(tmpdir(), 'conversation-guard-'))
+  const p = new Pack(dir, uuid())
+  const thread = p.agent('Scout', 'Investigator', 'S', { provider: 'openai', model: 'execution-fixture' })
+  setConversationModel(p, undefined, 'fast-fixture')
+  const existing = p.tx(() => {
+    const input = 'Review the dashboard.'
+    const id = p.message(thread, input)
+    trackConversationWork(p, thread, id, input)
+    assert.equal(p.claim()?.id, id)
+    return id
+  })
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms === 12_000 ? 10 : ms === 42_000 && outcome === 'timeout' ? 250 : ms))
+  const attempts: { prompt: string; deadline: number }[] = []
+  let late: (() => void) | undefined
+  const fast = new FastConversation(new Set([p]), async () => { throw Error('unexpected broker call') }, () => {},
+    async (_p, _turn, binding, _system, prompt, _signal, deadline) => {
+      if (binding.model === 'fast-fixture') return new Promise(resolve => {
+        late = () => resolve({ text: JSON.stringify({ action: 'work' }) })
+      })
+      attempts.push({ prompt, deadline })
+      if (attempts.length === 1 || staysBusy) throw new AccountTurnBusy()
+      if (outcome === 'timeout') return new Promise(() => {})
+      return { text: JSON.stringify({ action: 'reply', text: 'Morning. All quiet.' }) }
+    })
+  t.after(() => { fast.stop(); p.db.close(); rmSync(dir, { recursive: true, force: true }) })
+  const text = outcome !== 'answered' ? 'Actually, forget the dashboard review. Leave it alone.' : 'Morning. How did last night go?'
+  const { id } = p.tx(() => {
+    const turn = acceptConversationMessage(p, thread, uuid(), text, { peopleOwner: true, connectedOwner: true })
+    assert.equal(applyDirectTaskControl(p, thread, turn.id, text), undefined)
+    return turn
+  })
+  fast.tick()
+  for (let i = 0; i < 200 && fast.inFlight; i++) await delay(10)
+  const turn = p.one('select state,diagnostics from conversation_turns where id=?', id)
+  const diagnostics = JSON.parse(turn.diagnostics).attempts
+  assert.deepEqual(diagnostics.map((a: any) => a.reason ?? a.outcome), ['timeout', outcome])
+  assert.equal(diagnostics[1].busyRetries, staysBusy ? 3 : 1)
+  assert.equal(attempts.length, staysBusy ? 4 : 2)
+  for (const attempt of attempts) assert.deepEqual(attempt, attempts[0])
+  assert.equal(JSON.parse(attempts[0].prompt).request, text)
+  assert(late)
+  late()
+  await delay(10)
+  const events = p.rows("select kind,json_extract(body,'$.text') text from events where thread=? and json_extract(body,'$.conversationTurn')=?", thread, id)
+  assert.equal(events.length, 1)
+  if (outcome !== 'answered') {
+    assert.equal(turn.state, 'failed')
+    assert.equal(events[0].kind, 'error')
+    assert.equal(retryConversationTurn(p, id, thread), true)
+  } else {
+    assert.equal(turn.state, 'completed')
+    assert.equal(events[0].text, 'Morning. All quiet.')
+  }
+  assert.equal(retryConversationTurn(p, id, thread), false)
+  assert.equal(p.one('select state from tasks where id=?', existing).state, 'running')
+  assert.equal(p.one('select count(*) n from tasks where thread=?', thread).n, 1)
 })
 
 test('a personal chat timeout hands off the original message once alongside existing work', async t => {
