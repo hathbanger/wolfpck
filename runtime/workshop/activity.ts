@@ -156,7 +156,7 @@ export function improvementsState(w: Pack) {
         return { ...r, detail: JSON.parse(r.detail).reason }
       if (r.kind === 'janitor-sweep') {
         const d = JSON.parse(r.detail)
-        return { ...r, detail: `${d.reviews} reviews and ${d.replays} source verifications older than ${d.olderThanDays} days` }
+        return { ...r, detail: d.summary ?? `${d.reviews} reviews and ${d.replays} source verifications older than ${d.olderThanDays} days` }
       }
       if (r.kind === 'active' || r.kind === 'disabled')
         return { ...r, detail: r.subject + ' · ' + r.detail }

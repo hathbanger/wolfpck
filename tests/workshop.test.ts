@@ -2181,10 +2181,11 @@ test('janitor promptly expires cancelled reviews and resolved replay blockers wh
   const cancelledReview = randomUUID()
   w.run("insert into improvement_reviews values(?,?,?,?,?,'{}',?,'submitted',?)", cancelledReview, pack.id, randomUUID(), member, randomUUID(), cancelledTask, now)
 
-  const addTicket = (resolved: number | null) => {
+  let number = 0
+  const addTicket = (resolved: number | null, checked = twoDaysAgo, status = 'finished') => {
     const watch = randomUUID(), incident = randomUUID(), repair = w.message(system.thread, 'Repair')
     w.run("update tasks set state='completed' where id=?", repair)
-    pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}','finished',0,0)", watch, member, thread, Math.floor(Math.random() * 1e6))
+    pack.run("insert into github_watches(id,member,thread,repository,number,url,resources,snapshot,status,checked,next_at) values(?,?,?,'private/example',?,'private-url','[]','{}',?,?,0)", watch, member, thread, ++number, status, checked)
     w.run("insert into dexter_watch_incidents(id,pack,episode,watch,version,facts,detected,resolved) values(?,?,?,?,'1','{}',0,?)", incident, pack.id, randomUUID(), watch, resolved)
     w.run("insert into dexter_engineering(incident,task,opened,signature,state,attempts,checked) values(?,?,0,'s','verifying',1,?)", incident, repair, twoDaysAgo)
     w.run("insert into dexter_replay_blockers values(?,'Recover the original blocked suite and current source revision before replay.')", incident)
@@ -2192,12 +2193,24 @@ test('janitor promptly expires cancelled reviews and resolved replay blockers wh
   }
   const resolvedOld = addTicket(twoDaysAgo)
   const unresolvedRecent = addTicket(null)
+  const justResolved = addTicket(now - 1)
+  const justFinished = addTicket(twoDaysAgo, now - 1)
+  const stillWatching = addTicket(twoDaysAgo, twoDaysAgo, 'watching')
+  const paused = addTicket(twoDaysAgo, twoDaysAgo, 'paused')
 
   assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now), { reviews: 1, replays: 1 })
   assert.equal(w.one('select status from improvement_reviews where id=?', cancelledReview).status, 'expired')
   assert.equal(w.one('select state from dexter_engineering where incident=?', resolvedOld).state, 'expired')
-  assert.equal(w.one('select state from dexter_engineering where incident=?', unresolvedRecent).state, 'verifying')
-  assert.equal(w.one('select count(*) n from dexter_replay_blockers').n, 1)
+  const state = (id: string) => w.one('select state from dexter_engineering where incident=?', id).state
+  for (const id of [unresolvedRecent, justResolved, justFinished, stillWatching, paused]) assert.equal(state(id), 'verifying')
+  assert.equal(w.one('select count(*) n from dexter_replay_blockers').n, 5)
+  const activity = improvementsState(w).activity.find((r: Row) => r.kind === 'janitor-sweep')!
+  assert.match(activity.detail, /1 cancelled review and 1 replay for incidents resolved at least a day ago/)
+  assert.doesNotMatch(activity.detail, /older than 7 days/)
+  pack.run("update github_watches set status='watching' where status='paused'")
+  assert.deepEqual(sweepStaleWorkshopQueues(w, packs, now + 24 * 3600000), { reviews: 0, replays: 2 })
+  assert.deepEqual([justResolved, justFinished].map(state), ['expired', 'expired'])
+  assert.deepEqual([unresolvedRecent, stillWatching, paused].map(state), ['verifying', 'verifying', 'verifying'])
 })
 
 test('one investigation covers a repeated runtime fault, and recovery closes it and its question', async t => {
